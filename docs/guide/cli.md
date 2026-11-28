@@ -45,10 +45,11 @@ A tab left out is the one the command is run from.
 
 ```sh
 space window send <space|next|prev> [--silent] [--window <address>]  # the window to another space, on the tab you left it on
+space window focus <address>                                         # go to a window, in its space and its tab, on its monitor, and focus it
 space window tab <n> [--silent] [--window <address>]                 # the window to tab n of its space on this monitor
 ```
 
-These take the focused window. `--window` names another, by the address `hyprctl clients` shows, so a script can say which window it means when focus may move before the command runs. The window's own space and tab are then where it moves from and what "the tab you left it on" means; `next` and `prev` still count from the space you are on. If the window is gone, nothing happens.
+`focus` goes to the window at the address, on the tab it is on and not the one you last left its space on, whichever monitor that is; going back to the space then lands on that tab. The rest take the focused window. `--window` names another, by the address `hyprctl clients` shows, so a script can say which window it means when focus may move before the command runs. The window's own space and tab are then where it moves from and what "the tab you left it on" means; `next` and `prev` still count from the space you are on. If the window is gone, nothing happens.
 
 ## Data of your own
 
@@ -144,7 +145,7 @@ Pass a tab's id as it is rather than reading or making one up: what it's made of
 
 `--type status.changed,space.focused` prints only those, and `--no-snapshot` leaves the snapshot out.
 
-The `snapshot` and the `space.*` events carry each space's `clients`, as `space ls --json` has them.
+The `snapshot` and the `space.*` events carry each space's `clients`, as `space ls --json` has them. A window whose title alone changes raises no `space.*` event, so a script that reads `clients` from the events has them as of the last other change. `space ls --json` is always current.
 
 The events come from `space watch`, which the plugin runs, so they say what the sidebar shows. Without it, `space events` waits for it. When it restarts, as it does after an update, another snapshot comes, as things may have changed in between.
 

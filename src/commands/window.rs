@@ -172,3 +172,41 @@ pub fn send_window(target: SpaceTarget, silent: bool, window: Option<&str>) -> R
     }
     Ok(())
 }
+
+/// `space window focus <address>`: goes to the window at `address`, on its
+/// space and its tab, on whichever monitor that is, and focuses it. The tab
+/// is the one the window is on, not the one you last left the space on. It does
+/// nothing if the window is gone.
+pub fn focus_window(address: &str) -> Result<()> {
+    let hypr = Hypr::from_env()?;
+    let snapshot = live::snapshot(&hypr)?;
+    let Some(window) = snapshot
+        .space_windows
+        .iter()
+        .find(|window| window.address.eq_ignore_ascii_case(address))
+    else {
+        // On a special workspace (the scratchpad), which is in no space, or
+        // gone: Hyprland knows which.
+        let on_special = hypr.clients()?.iter().any(|client| {
+            client.address.eq_ignore_ascii_case(address)
+                && client.workspace.name.starts_with("special:")
+        });
+        if on_special {
+            hypr.dispatch(&hypr::focus_window(address))?;
+        }
+        return Ok(());
+    };
+    let active = hypr.active_workspace()?;
+    let here = name::locate(active.id, &active.name);
+    // Where you leave the space you are in, as going to a tab does.
+    if here.space() != window.space
+        && let Some(left_at) = here.key()
+    {
+        remember(here.space(), left_at);
+    }
+    hypr.dispatch(&hypr::focus_window(&window.address))?;
+    if let Some(key) = window.tab {
+        remember(&window.space, key);
+    }
+    Ok(())
+}

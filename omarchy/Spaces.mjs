@@ -210,58 +210,48 @@ export function filterRows(rows, query) {
     .map((entry) => entry.row)
 }
 
-// What the sidebar lists while you search, in order: the spaces that match
-// `query` by what they're called or by a window they have, each followed by
-// its matching windows. A window matches by its title or its app, scored as a
-// name is. A space comes where its best match puts it, so a window can bring
-// its space up the list; its windows keep the order they score in, then the
-// order they came in. A window is an item of its own, `{ id, window: true,
-// space, address, tab, slot, title, app, label }`, whose id is made of its
-// address alone: a title that changes (browsers retitle all the time) is the
-// same item, so the cursor stays on it. With no query, just the rows, as
-// `filterRows` has them, and no windows.
-export function searchRows(rows, query) {
+// What the sidebar lists in a window search (`spaces.find_window()`): the
+// windows whose title or app matches `query`, scored as a name is, best first,
+// and in the order of the spaces, then of the space's windows, among those
+// that score the same. Each is an item of its own, `{ id, window: true,
+// space, spaceLabel, address, tab, slot, title, app, label }`, which says
+// which space it is in. Its id is made of its address alone: a title that
+// changes (browsers retitle all the time) is the same item, so the cursor
+// stays on it. With no query, every window, in that order.
+export function windowRows(rows, query) {
   const q = String(query || "").trim()
-  if (!q) return rows.slice()
   const found = []
   rows.forEach((row, index) => {
-    const windows = (Array.isArray(row.clients) ? row.clients : [])
-      .map((client, at) => ({ client, at, score: Math.max(score(q, client.title), score(q, client.class)) }))
-      .filter((entry) => entry.score >= 0)
-      .sort((a, b) => b.score - a.score || a.at - b.at)
-    const named = score(q, row.label)
-    if (named < 0 && windows.length === 0) return
-    const best = Math.max(named, windows.length ? windows[0].score : -1)
-    found.push({ row, index, best, windows })
+    const clients = Array.isArray(row.clients) ? row.clients : []
+    clients.forEach((client, at) => {
+      const matched = q ? Math.max(score(q, client.title), score(q, client.class)) : 0
+      if (matched < 0) return
+      found.push({ row, client, index, at, matched })
+    })
   })
-  found.sort((a, b) => b.best - a.best || a.index - b.index)
-  const out = []
-  for (const entry of found) {
-    out.push(entry.row)
-    for (const { client } of entry.windows) {
-      out.push({
-        id: "window:" + client.address,
-        window: true,
-        space: entry.row.id,
-        address: client.address,
-        tab: client.tab,
-        slot: client.slot,
-        title: client.title,
-        app: client.class,
-        label: client.title || client.class,
-        icon: "",
-        active: false,
-        status: "",
-      })
-    }
-  }
-  return out
+  found.sort((a, b) => b.matched - a.matched || a.index - b.index || a.at - b.at)
+  return found.map((entry) => ({
+    id: "window:" + entry.client.address,
+    window: true,
+    space: entry.row.id,
+    spaceLabel: entry.row.label,
+    address: entry.client.address,
+    tab: entry.client.tab,
+    slot: entry.client.slot,
+    title: entry.client.title,
+    app: entry.client.class,
+    label: entry.client.title || entry.client.class,
+    icon: "",
+    active: false,
+    leftAt: 0,
+    status: "",
+  }))
 }
 
 // Whether two lists of what the sidebar shows would look the same. A row's
-// windows are left out: they matter only once a search lists them, and then
-// they are items of their own. So a window retitled while you aren't
-// searching leaves the list as it is.
+// windows are left out: they matter only once a window search lists them, and
+// then they are items of their own. So a window retitled while you search
+// spaces, or aren't searching, leaves the list as it is.
 export function sameRows(a, b) {
   // Only the rows' own `clients`: a key of that name in their metadata is theirs.
   const plain = (items) => JSON.stringify(items.map((item) => {

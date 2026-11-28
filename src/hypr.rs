@@ -344,7 +344,8 @@ pub fn move_window_of(address: &str, selector: &str, follow: bool) -> String {
     )
 }
 
-/// Focus a window, by its address.
+/// Focus the window at `address`. Hyprland shows its workspace first, on the
+/// monitor that has it, and the monitor takes the focus.
 pub fn focus_window(address: &str) -> String {
     format!(
         "hl.dsp.focus({{ window = {} }})",

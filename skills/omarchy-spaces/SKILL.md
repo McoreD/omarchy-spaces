@@ -83,6 +83,7 @@ if package.searchpath("hypr.omarchy-spaces", package.path) then
   spaces.bind_tab_keys()
   o.rebind("SUPER + B", "Show or hide spaces", spaces.toggle_sidebar())
   o.rebind("SUPER + P", "Find space", spaces.find_space())
+  o.rebind("SUPER + SHIFT + P", "Find window", spaces.find_window())
   o.rebind("SUPER + N", "New space", spaces.new_space())
   o.rebind("SUPER + SHIFT + J", "Next space", spaces.next_space())
   o.rebind("SUPER + SHIFT + K", "Previous space", spaces.prev_space())
@@ -90,7 +91,7 @@ end
 ```
 
 Available helpers on `require("hypr.omarchy-spaces")`:
-- **Spaces**: `toggle_sidebar()`, `toggle_rail()`, `find_space()`, `new_space()`, `next_space()`, `prev_space()`, `rename_space()`.
+- **Spaces**: `toggle_sidebar()`, `toggle_rail()`, `find_space()`, `find_window()`, `new_space()`, `next_space()`, `prev_space()`, `rename_space()`.
 - **Tabs**: `bind_tab_keys()`, `new_tab()`, `go_to_tab(n)`, `next_tab()`, `prev_tab()`, `rename_tab()`, `send_tab([target])`.
 - **Windows**: `terminal()`, `move_window_to_tab(n[, follow])`, `send_window([target[, follow]])`.
 
@@ -115,6 +116,7 @@ space status set|clear <state>  # external status (working, waiting/blocked/erro
 space events                    # a line of JSON per change
 space tab go <n|id> | next | prev | rename [tab] <name> | send [tab] <space> | close [tab]
 space window send <space|next|prev> [--silent]
+space window focus <address>
 omarchy-shell shell call com.t4t5.spaces toggleSidebar ''
 omarchy-shell shell call com.t4t5.spaces toggleRail ''
 ```
