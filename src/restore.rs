@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
-use crate::browser::{Browser, Browsers};
+use crate::browser::{self, Browser, Browsers};
 use crate::commands::{
     fresh_space, live_selector, remember, session_selector, session_workspace, wait_for_window,
 };
@@ -32,6 +32,14 @@ const RESTORE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// How long a browser has to show its window: it may be starting.
 const BROWSER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// How long a browser opening its last windows itself has to open another,
+/// after the ones expected.
+const BROWSER_SETTLE: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// Where the windows a browser opens again itself wait, out of sight, until
+/// each is told and moved to where it was.
+const HIDDEN: &str = "special:omarchy-spaces";
 
 /// The browser's windows in sessions, latest first, by address.
 pub(crate) fn known_browsers(sessions: &[&Session]) -> HashMap<String, Browser> {
@@ -278,6 +286,7 @@ pub fn restore(file: Option<PathBuf>, auto: bool) -> Result<()> {
             // In the sidebar, they keep their order.
             order: now + spaces.len() as u64,
             started: now,
+            reopened_itself: HashSet::new(),
         };
         if !space.saved.windows.is_empty() {
             space.open_terminals(&hypr, &config, &mut opened, || {
@@ -306,6 +315,9 @@ pub fn restore(file: Option<PathBuf>, auto: bool) -> Result<()> {
     let back = active.and_then(Restoring::back);
     let mut landed = go_back(&hypr, &start, &opened, back.as_deref(), false)?;
     let mut broken = HashSet::new();
+    if config.restore.browsers {
+        reopen_itself(&hypr, &mut spaces, &mut opened);
+    }
     for space in spaces.iter_mut().filter(|s| s.has_browser(None)) {
         if config.restore.browsers {
             space.open_browsers(&hypr, &mut opened, &mut broken);
@@ -383,6 +395,8 @@ struct Restoring {
     /// When the restore began: a place in the sidebar from before it is one
     /// that a kept space had.
     started: u64,
+    /// The windows of `saved` that their browser opened again itself.
+    reopened_itself: HashSet<usize>,
 }
 
 impl Restoring {
@@ -449,6 +463,9 @@ impl Restoring {
     ) {
         for n in 0..self.saved.windows.len() {
             let window = &self.saved.windows[n];
+            if self.reopened_itself.contains(&n) {
+                continue;
+            }
             let Some(browser) = window.browser().filter(|b| !broken.contains(&b.name)) else {
                 continue;
             };
@@ -627,6 +644,169 @@ fn open_browser(
         eprintln!("space: warning: no browser window yet on {workspace}");
     }
     Ok(opened)
+}
+
+/// Starts each browser that opens its last windows itself and has Spaces put
+/// them where they were, once for all its windows in every space. They open
+/// out of sight, until each is told by what it holds and moved to its tab.
+/// It's first given back the copy of its windows kept as they were saved.
+/// Those it opens that weren't saved go where you are.
+fn reopen_itself(hypr: &Hypr, spaces: &mut [Restoring], opened: &mut HashSet<String>) {
+    let launcher = launch::app_launcher();
+    // What starts each, its browser, and its windows, by space and place.
+    type Start = (String, Browser, Vec<(usize, usize)>);
+    let mut starts: Vec<Start> = Vec::new();
+    for (s, space) in spaces.iter().enumerate() {
+        for (n, window) in space.saved.windows.iter().enumerate() {
+            let Some(browser) = window.browser().filter(|b| b.opens_itself()) else {
+                continue;
+            };
+            let Some(command) = browser.start(launcher) else {
+                continue;
+            };
+            match starts
+                .iter_mut()
+                .find(|(started, _, _)| *started == command)
+            {
+                Some((_, _, windows)) => windows.push((s, n)),
+                None => starts.push((command, browser.clone(), vec![(s, n)])),
+            }
+        }
+    }
+
+    for (command, browser, windows) in starts {
+        for &(s, n) in &windows {
+            spaces[s].reopened_itself.insert(n);
+        }
+        if let Err(e) = browser.put_back(&session::previous_browsers(&paths::state_dir())) {
+            eprintln!("space: warning: {e:#}");
+        }
+        let mut found = open_hidden(hypr, &command, &browser)
+            .inspect_err(|e| eprintln!("space: warning: {e:#}"))
+            .unwrap_or_default();
+        let mut placed: Vec<(usize, usize, String)> = Vec::new();
+        let mut unplaced = Vec::new();
+        for (s, n) in windows {
+            let saved = spaces[s].saved.windows[n].browser().map(|b| &b.urls);
+            match found
+                .iter()
+                .position(|(_, held)| held.as_ref().map(|b| &b.urls) == saved)
+            {
+                Some(i) => placed.push((s, n, found.remove(i).0)),
+                None => unplaced.push((s, n)),
+            }
+        }
+        // Those not told by what they hold, in the order they were saved.
+        for (s, n) in unplaced {
+            if found.is_empty() {
+                break;
+            }
+            placed.push((s, n, found.remove(0).0));
+        }
+        for (s, n, address) in placed {
+            let space = &mut spaces[s];
+            let selector = live_selector(hypr, &space.id, space.saved.windows[n].tab);
+            match hypr.dispatch(&hypr::move_window(Some(&address), &selector, false)) {
+                Ok(()) => space.opened(n, Some(address), opened),
+                Err(e) => eprintln!("space: warning: {e:#}"),
+            }
+        }
+        let here = hypr
+            .active_workspace()
+            .and_then(|ws| Ok(hypr::selector_for(&hypr.workspaces()?, &ws.name)));
+        for (address, _) in found {
+            if let Ok(here) = &here
+                && let Err(e) = hypr.dispatch(&hypr::move_window(Some(&address), here, false))
+            {
+                eprintln!("space: warning: {e:#}");
+            }
+        }
+    }
+}
+
+/// Starts a browser to open its last windows itself, out of sight, and tells
+/// what each holds, if it can.
+fn open_hidden(
+    hypr: &Hypr,
+    command: &str,
+    browser: &Browser,
+) -> Result<Vec<(String, Option<Browser>)>> {
+    let reopening = browser.reopening();
+    let rule = |enabled| {
+        let on = format!("{HIDDEN} silent");
+        hypr.eval(&hypr::open_class_on(&browser.class_pattern(), &on, enabled))
+    };
+    let events = hypr.events()?;
+    rule(true)?;
+    let launched = hypr.dispatch(&hypr::exec(command));
+    let addresses = launched.map(|()| {
+        wait_for_windows(&events, reopening.len().max(1), |class| {
+            browser.is_class(class)
+        })
+    });
+    rule(false)?;
+    let addresses = addresses?;
+    if addresses.is_empty() {
+        eprintln!("space: warning: no {} windows yet", browser.name);
+    }
+    let windows: Vec<browser::Window> = hypr
+        .clients()?
+        .into_iter()
+        .filter(|c| addresses.contains(&c.address))
+        .filter_map(|c| {
+            Some(browser::Window {
+                pid: u32::try_from(c.pid).ok()?,
+                opened: c.opened(),
+                address: c.address,
+                class: c.class,
+                title: c.title,
+            })
+        })
+        .collect();
+    let mut held = reopening.tell(&windows);
+    Ok(addresses
+        .into_iter()
+        .map(|address| {
+            let browser = held.remove(&address);
+            (address, browser)
+        })
+        .collect())
+}
+
+/// The windows of a class that open out of sight: `count` of them, and those
+/// that follow soon after, or what has opened by `BROWSER_TIMEOUT`.
+fn wait_for_windows(
+    events: &std::sync::mpsc::Receiver<String>,
+    count: usize,
+    is_class: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    let deadline = std::time::Instant::now() + BROWSER_TIMEOUT;
+    let mut found = Vec::new();
+    let mut last = std::time::Instant::now();
+    loop {
+        let until = match found.len() >= count {
+            true => (last + BROWSER_SETTLE).min(deadline),
+            false => deadline,
+        };
+        let Some(left) = until.checked_duration_since(std::time::Instant::now()) else {
+            break;
+        };
+        let Ok(event) = events.recv_timeout(left) else {
+            break;
+        };
+        if let Some(data) = event.strip_prefix("openwindow>>") {
+            let mut fields = data.splitn(4, ',');
+            if let (Some(address), Some(on), Some(class)) =
+                (fields.next(), fields.next(), fields.next())
+                && on == HIDDEN
+                && is_class(class)
+            {
+                found.push(format!("0x{}", address.trim_start_matches("0x")));
+                last = std::time::Instant::now();
+            }
+        }
+    }
+    found
 }
 
 /// The command for a saved terminal.
