@@ -262,6 +262,7 @@ Item {
     else if (root.searchMode === "windows") root.endSearch()
     else {
       root.searchMode = "windows"
+      root.pending = false
       root.picked = ""
       root.pickFocused()
     }
@@ -349,6 +350,7 @@ Item {
   function setFilter(next) {
     root.filterText = next
     root.picked = ""
+    root.pickFocused()
   }
 
   function move(delta) {
