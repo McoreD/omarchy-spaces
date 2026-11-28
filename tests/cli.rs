@@ -4837,28 +4837,44 @@ fn config_gets_sets_and_unsets_every_kind_of_setting() {
 }
 
 #[test]
-fn a_bad_value_still_leaves_the_settings_readable_and_fixable() {
+fn a_bad_value_means_the_defaults_for_every_setting_and_is_fixable() {
     let env = Env::new();
     env.write_config("[sounds]\nenabled = \"yes\"\n[restore]\nauto = false\n");
     let schema: Value = serde_json::from_str(&env.ok(&["config", "schema", "--json"])).unwrap();
     let settings = schema["settings"].as_array().unwrap();
     assert_eq!(settings.len(), 4);
-    let sounds = settings
-        .iter()
-        .find(|s| s["key"] == "sounds.enabled")
-        .unwrap();
-    assert!(sounds["problem"].as_str().unwrap().contains("isn't valid"));
-    let auto = settings
-        .iter()
-        .find(|s| s["key"] == "restore.auto")
-        .unwrap();
-    assert_eq!(auto["value"], false);
+    // Spaces can't load the file, so it uses the defaults: so does the panel.
+    for setting in settings {
+        assert_eq!(setting["value"], setting["default"], "{setting}");
+        let problem = setting["problem"].as_str().unwrap();
+        assert!(problem.contains("sounds.enabled"), "{problem}");
+    }
+    assert_eq!(env.ok(&["config", "get", "restore.auto"]), "true\n");
 
     env.ok(&["config", "set", "sounds.enabled", "true"]);
     let text = fs::read_to_string(env.home().join(".config/omarchy-spaces/config.toml")).unwrap();
     assert_eq!(text, "[sounds]\nenabled = true\n[restore]\nauto = false\n");
     let schema: Value = serde_json::from_str(&env.ok(&["config", "schema", "--json"])).unwrap();
     assert!(schema["settings"][3].get("problem").is_none());
+    assert_eq!(schema["settings"][0]["value"], false);
+}
+
+#[test]
+fn config_get_with_no_key_lists_every_setting() {
+    let env = Env::new();
+    env.write_config("[restore]\nbrowsers = false\n");
+    assert_eq!(
+        env.ok(&["config", "get"]),
+        "restore.auto = true\nrestore.agents = true\nrestore.browsers = false\nsounds.enabled = false\n"
+    );
+    let all: Value = serde_json::from_str(&env.ok(&["config", "get", "--json"])).unwrap();
+    assert_eq!(
+        all,
+        json!({
+            "restore.auto": true, "restore.agents": true,
+            "restore.browsers": false, "sounds.enabled": false,
+        })
+    );
 }
 
 #[test]
@@ -4917,11 +4933,5 @@ fn config_schema_lists_every_setting_with_its_value() {
     assert_eq!(browsers["section"], "restore");
     assert_eq!(browsers["section_title"], "Restore");
     assert!(browsers.get("options").is_none());
-    let sections: Vec<&str> = schema["sections"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|s| s["id"].as_str().unwrap())
-        .collect();
-    assert_eq!(sections, ["restore", "sounds"]);
+    assert!(schema.get("sections").is_none());
 }

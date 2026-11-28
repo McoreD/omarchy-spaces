@@ -151,18 +151,20 @@ enum Cmd {
 
 #[derive(Subcommand)]
 enum ConfigCmd {
-    /// Print a setting's value: what the config has, else the default.
+    /// Print a setting's value, as Spaces has it: the config's, else the
+    /// default (all the defaults when the config can't be used as a whole).
+    /// With no setting, every one, as `key = value` lines.
     Get {
         /// The setting, as `section.name` in the config; `space config schema`
         /// lists them.
         #[arg(value_parser = config_key)]
-        key: String,
-        /// Print it as JSON.
+        key: Option<String>,
+        /// Print it as JSON (an object of every setting, with no key).
         #[arg(long)]
         json: bool,
     },
-    /// Set a setting: true or false (or on, off) for a switch, one of its
-    /// choices, or for a list a comma-separated list of them, or `none`.
+    /// Set a setting: true or false (or on, off) for a switch, or one of its
+    /// choices.
     Set {
         #[arg(value_parser = config_key)]
         key: String,
@@ -377,7 +379,7 @@ fn space_target(raw: &str) -> Result<commands::SpaceTarget, String> {
 fn run_config(command: ConfigCmd) -> anyhow::Result<()> {
     use omarchy_spaces::settings;
     match command {
-        ConfigCmd::Get { key, json } => println!("{}", settings::get(&key, json)?),
+        ConfigCmd::Get { key, json } => println!("{}", settings::get(key.as_deref(), json)?),
         ConfigCmd::Set { key, value } => settings::set(&key, &value)?,
         ConfigCmd::Unset { key } => settings::unset(&key)?,
         ConfigCmd::Schema { .. } => println!("{}", settings::schema_json()?),
@@ -428,14 +430,15 @@ fn main() -> ExitCode {
     // `watch` ends whenever Hyprland restarts, and the plugin restarts it: not
     // worth a notification. Nor is `renumber`, which Hyprland runs as every
     // tab comes and goes: one that fails would fail again each time, and the
-    // tabs' numbers show it.
+    // tabs' numbers show it. `config` is run by the Settings screen, which
+    // shows what went wrong under the setting.
     let unseen = !matches!(
         cli.command,
         Cmd::Ls { .. }
             | Cmd::Current { .. }
             | Cmd::Events { .. }
             | Cmd::Meta(MetaCmd::Get { .. })
-            | Cmd::Config(ConfigCmd::Get { .. })
+            | Cmd::Config(_)
             | Cmd::Status(..)
             | Cmd::Watch { .. }
             | Cmd::Shell

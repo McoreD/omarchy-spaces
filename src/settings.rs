@@ -11,14 +11,12 @@
 use std::fs;
 
 use anyhow::{Context, Result, bail};
-use serde_json::{Value as Json, json};
-use toml_edit::{Array, DocumentMut, Item as Node, Table, Value as Toml};
+use serde_json::{Map, Value as Json, json};
+use toml_edit::{DocumentMut, Item as Node, Table, Value as Toml};
 
 use crate::config::Config;
 use crate::paths;
-
-/// The word for an empty list.
-pub const NONE: &str = "none";
+use crate::state;
 
 /// What a setting is now, or by default.
 #[derive(Debug, Clone, PartialEq)]
@@ -26,8 +24,6 @@ pub enum Value {
     Bool(bool),
     /// The value of one of a choice's options.
     Choice(String),
-    /// The values of the options that are on, in the options' order.
-    List(Vec<String>),
 }
 
 /// A setting's default, as a constant.
@@ -35,7 +31,6 @@ pub enum Value {
 pub enum Initial {
     Bool(bool),
     Choice(&'static str),
-    List(&'static [&'static str]),
 }
 
 impl Initial {
@@ -43,41 +38,15 @@ impl Initial {
         match self {
             Initial::Bool(on) => Value::Bool(on),
             Initial::Choice(value) => Value::Choice(value.to_string()),
-            Initial::List(values) => Value::List(values.iter().map(|v| v.to_string()).collect()),
         }
     }
 }
 
-/// One option of a `Choice`, as a constant.
+/// One option of a `Choice`.
 #[derive(Debug, Clone, Copy)]
 pub struct Choice {
     pub value: &'static str,
     pub label: &'static str,
-}
-
-/// One option as the panel shows it, for a setting of several.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Opt {
-    pub value: String,
-    pub label: String,
-    /// A name in the icon theme, or empty.
-    pub icon: String,
-    /// Whether the panel offers it. One that isn't is still a value `set`
-    /// takes (an agent that isn't installed yet).
-    pub available: bool,
-    /// The name of the group of options it is drawn in (one of the setting's
-    /// `groups`), or empty for none. A group's options go together.
-    pub group: String,
-}
-
-/// A group of the options of a list, and how the panel draws it.
-#[derive(Debug, Clone, Copy)]
-pub struct Group {
-    /// Its title, which an option's `group` names.
-    pub name: &'static str,
-    /// Drawn as a grid of icons with short names, in place of rows, for a
-    /// group of many.
-    pub grid: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -86,17 +55,6 @@ pub enum Kind {
     Bool,
     /// One of a fixed list.
     Choice(&'static [Choice]),
-    /// Any of a list that can change from one run to the next, in the order it
-    /// gives. With `none`, the empty list has a word of its own, which is
-    /// exclusive of the others.
-    Multi {
-        options: fn() -> Vec<Opt>,
-        none: bool,
-        /// How the options that name a group are drawn together.
-        groups: &'static [Group],
-        /// What `set` says of a word that isn't an option, `{}` being the word.
-        unknown: &'static str,
-    },
 }
 
 impl Kind {
@@ -104,7 +62,6 @@ impl Kind {
         match self {
             Kind::Bool => "bool",
             Kind::Choice(_) => "choice",
-            Kind::Multi { .. } => "multi",
         }
     }
 }
@@ -131,24 +88,6 @@ impl Setting {
 
     pub fn name(&self) -> &str {
         self.key.split_once('.').map_or("", |(_, name)| name)
-    }
-
-    /// Every option of a `Choice` or `Multi`, unavailable ones too.
-    fn options(&self) -> Vec<Opt> {
-        match self.kind {
-            Kind::Bool => Vec::new(),
-            Kind::Choice(choices) => choices
-                .iter()
-                .map(|choice| Opt {
-                    value: choice.value.to_string(),
-                    label: choice.label.to_string(),
-                    icon: String::new(),
-                    available: true,
-                    group: String::new(),
-                })
-                .collect(),
-            Kind::Multi { options, .. } => options(),
-        }
     }
 }
 
@@ -234,35 +173,6 @@ pub fn parse(setting: &Setting, raw: &str) -> Result<Value> {
                 }
             }
         }
-        Kind::Multi { none, unknown, .. } => {
-            let words: Vec<&str> = word
-                .split(',')
-                .map(str::trim)
-                .filter(|word| !word.is_empty())
-                .collect();
-            if words.iter().any(|w| w.eq_ignore_ascii_case(NONE)) {
-                if !none {
-                    bail!("{key} can't be none");
-                }
-                if words.len() > 1 {
-                    bail!("'none' can't go with anything else");
-                }
-                return Ok(Value::List(Vec::new()));
-            }
-            if words.is_empty() && !none {
-                bail!("{key} needs at least one value");
-            }
-            let known = setting.options();
-            let mut values = Vec::new();
-            for word in words {
-                let word = word.to_lowercase();
-                if !known.iter().any(|opt| opt.value == word) {
-                    bail!("{}", unknown.replace("{}", &word));
-                }
-                values.push(word);
-            }
-            Ok(Value::List(values))
-        }
     }
 }
 
@@ -271,8 +181,6 @@ pub fn show(value: &Value) -> String {
     match value {
         Value::Bool(on) => on.to_string(),
         Value::Choice(value) => value.clone(),
-        Value::List(values) if values.is_empty() => NONE.to_string(),
-        Value::List(values) => values.join(","),
     }
 }
 
@@ -280,19 +188,42 @@ fn json(value: &Value) -> Json {
     match value {
         Value::Bool(on) => json!(on),
         Value::Choice(value) => json!(value),
-        Value::List(values) => json!(values),
     }
 }
 
-/// `space config get <key>`: what the config has now, or the default.
-pub fn get(key: &str, as_json: bool) -> Result<String> {
-    let setting = find(key)?;
-    let value = (setting.get)(&Config::load()?);
-    Ok(if as_json {
-        serde_json::to_string(&json(&value))?
-    } else {
-        show(&value)
+/// `space config get [key]`: what is in effect, which is the config's value,
+/// or the default when it has none. When the file doesn't load as a whole,
+/// Spaces goes by the defaults (`Config::load_or_default`, which says so), so
+/// so does this. With no key, every setting, as `key = value` lines or, with
+/// `--json`, an object.
+pub fn get(key: Option<&str>, as_json: bool) -> Result<String> {
+    let config = Config::load_or_default();
+    Ok(match key {
+        Some(key) => {
+            let value = (find(key)?.get)(&config);
+            if as_json {
+                serde_json::to_string(&json(&value))?
+            } else {
+                show(&value)
+            }
+        }
+        None => all(SETTINGS, &config, as_json)?,
     })
+}
+
+fn all(settings: &[Setting], config: &Config, as_json: bool) -> Result<String> {
+    if as_json {
+        let object: Map<String, Json> = settings
+            .iter()
+            .map(|setting| (setting.key.to_string(), json(&(setting.get)(config))))
+            .collect();
+        return Ok(serde_json::to_string(&object)?);
+    }
+    let lines: Vec<String> = settings
+        .iter()
+        .map(|setting| format!("{} = {}", setting.key, show(&(setting.get)(config))))
+        .collect();
+    Ok(lines.join("\n"))
 }
 
 /// `space config set <key> <value>`: writes the setting, touching nothing else
@@ -310,37 +241,35 @@ pub fn unset(key: &str) -> Result<()> {
     edit(find(key)?, None)
 }
 
+fn read_text() -> Result<String> {
+    let path = paths::config_file();
+    match fs::read_to_string(&path) {
+        Ok(text) => Ok(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(e).with_context(|| format!("can't read {}", paths::tilde(&path))),
+    }
+}
+
 fn edit(setting: &Setting, value: Option<&Value>) -> Result<()> {
     let path = paths::config_file();
-    let text = match fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(e).with_context(|| format!("can't read {}", paths::tilde(&path))),
-    };
+    // Two `space config` at once, as the panel's and a script's, don't undo
+    // each other's change.
+    let _lock = state::lock(&paths::state_dir(), "config.lock")?;
+    let text = read_text()?;
     let edited = with_value(&text, setting.section(), setting.name(), value)
         .with_context(|| format!("can't read {}", paths::tilde(&path)))?;
     if edited == text {
         return Ok(());
     }
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).with_context(|| format!("can't make {}", paths::tilde(dir)))?;
-    }
     // Through a symlink to the real file, keeping its mode.
-    crate::state::write_atomic(&path, &edited)?;
-    Ok(())
+    state::write_atomic(&path, &edited)
+        .with_context(|| format!("can't save {}", paths::tilde(&path)))
 }
 
 fn toml(value: &Value) -> Toml {
     match value {
         Value::Bool(on) => Toml::from(*on),
         Value::Choice(value) => Toml::from(value.as_str()),
-        Value::List(values) => {
-            let mut array = Array::new();
-            for value in values {
-                array.push(value.as_str());
-            }
-            Toml::Array(array)
-        }
     }
 }
 
@@ -424,21 +353,13 @@ fn drop_empty(doc: &mut DocumentMut, section: &str) {
     }
 }
 
-/// `space config schema --json`: every setting, with what it is now, for the
-/// panel to draw.
+/// `space config schema --json`: every setting, with what is in effect, for
+/// the panel to draw.
 pub fn schema_json() -> Result<String> {
-    let path = paths::config_file();
-    let text = match fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(e).with_context(|| format!("can't read {}", paths::tilde(&path))),
-    };
-    Ok(serde_json::to_string(&schema(SETTINGS, &text))?)
+    Ok(serde_json::to_string(&schema(SETTINGS, &read_text()?))?)
 }
 
-/// What the config text says of a setting, or the default when it says
-/// nothing; or why it can't be read, in which case a bad value anywhere else
-/// in the file doesn't count.
+/// What the config text says of one setting, or why it can't be read.
 fn read_value(setting: &Setting, table: &toml::Table) -> Result<Value> {
     let found = match table.get(setting.section()) {
         None => None,
@@ -456,17 +377,42 @@ fn read_value(setting: &Setting, table: &toml::Table) -> Result<Value> {
     Ok((setting.get)(&config))
 }
 
-fn schema(settings: &[Setting], text: &str) -> Json {
-    let parsed: Result<toml::Table, String> = text.parse().map_err(|e: toml::de::Error| {
-        format!(
-            "config.toml can't be read ({}), so nothing here changes until it is fixed",
-            e.message()
-        )
-    });
-    let sections: Vec<Json> = SECTIONS
+/// Why Spaces isn't using the file, if it isn't: it loads the file as a whole
+/// (`Config::load`), and one value it can't read means the defaults for all of
+/// them. `None` when it loads.
+fn unusable(settings: &[Setting], text: &str) -> Option<String> {
+    let table: toml::Table = match text.parse() {
+        Ok(table) => table,
+        Err(e) => {
+            return Some(format!(
+                "config.toml can't be read ({}), so Spaces is using the defaults until it is fixed",
+                e.message()
+            ));
+        }
+    };
+    let why = toml::from_str::<Config>(text).err()?;
+    let culprit = settings
         .iter()
-        .map(|(id, title)| json!({ "id": id, "title": title }))
-        .collect();
+        .find(|setting| read_value(setting, &table).is_err());
+    Some(match culprit {
+        Some(setting) => format!(
+            "config.toml has a value for {} that isn't valid, so Spaces is using the defaults until it is fixed; changing it here replaces it",
+            setting.key
+        ),
+        None => format!(
+            "config.toml has a value that isn't valid ({}), so Spaces is using the defaults until it is fixed",
+            why.message()
+        ),
+    })
+}
+
+fn schema(settings: &[Setting], text: &str) -> Json {
+    let problem = unusable(settings, text);
+    let config = if problem.is_some() {
+        Config::default()
+    } else {
+        toml::from_str(text).unwrap_or_default()
+    };
     let settings: Vec<Json> = settings
         .iter()
         .map(|setting| {
@@ -475,19 +421,6 @@ fn schema(settings: &[Setting], text: &str) -> Json {
                 .iter()
                 .find(|(id, _)| *id == section)
                 .map_or(section, |(_, title)| *title);
-            let (value, problem) = match &parsed {
-                Ok(table) => match read_value(setting, table) {
-                    Ok(value) => (value, None),
-                    Err(_) => (
-                        (setting.get)(&Config::default()),
-                        Some(
-                            "config.toml has a value here that isn't valid, so the default shows; changing it replaces it"
-                                .to_string(),
-                        ),
-                    ),
-                },
-                Err(why) => ((setting.get)(&Config::default()), Some(why.clone())),
-            };
             let mut entry = json!({
                 "key": setting.key,
                 "section": section,
@@ -496,41 +429,22 @@ fn schema(settings: &[Setting], text: &str) -> Json {
                 "help": setting.help,
                 "type": setting.kind.name(),
                 "default": json(&setting.default.value()),
-                "value": json(&value),
+                "value": json(&(setting.get)(&config)),
             });
-            if let Some(problem) = problem {
+            if let Some(problem) = &problem {
                 entry["problem"] = json!(problem);
             }
-            if !matches!(setting.kind, Kind::Bool) {
-                let options: Vec<Json> = setting
-                    .options()
-                    .into_iter()
-                    .filter(|opt| opt.available)
-                    .map(|opt| {
-                        let mut option = json!({ "value": opt.value, "label": opt.label });
-                        if !opt.icon.is_empty() {
-                            option["icon"] = json!(opt.icon);
-                        }
-                        if !opt.group.is_empty() {
-                            option["group"] = json!(opt.group);
-                        }
-                        option
-                    })
+            if let Kind::Choice(choices) = setting.kind {
+                let options: Vec<Json> = choices
+                    .iter()
+                    .map(|choice| json!({ "value": choice.value, "label": choice.label }))
                     .collect();
                 entry["options"] = json!(options);
-            }
-            if let Kind::Multi { none, groups, .. } = setting.kind {
-                entry["none"] = json!(none);
-                let groups: Vec<Json> = groups
-                    .iter()
-                    .map(|group| json!({ "name": group.name, "grid": group.grid }))
-                    .collect();
-                entry["groups"] = json!(groups);
             }
             entry
         })
         .collect();
-    json!({ "version": 1, "sections": sections, "settings": settings })
+    json!({ "version": 1, "settings": settings })
 }
 
 #[cfg(test)]
@@ -547,29 +461,6 @@ mod tests {
             label: "Like Omarchy",
         },
     ];
-
-    fn words(values: &[&str]) -> Vec<String> {
-        values.iter().map(|v| v.to_string()).collect()
-    }
-
-    fn options() -> Vec<Opt> {
-        let opt = |value: &str, label: &str, available: bool| Opt {
-            value: value.to_string(),
-            label: label.to_string(),
-            icon: String::new(),
-            available,
-            group: if value == "b" {
-                "Bs".into()
-            } else {
-                String::new()
-            },
-        };
-        vec![
-            opt("a", "A", true),
-            opt("b", "B", true),
-            opt("gone", "Gone", false),
-        ]
-    }
 
     /// One of each kind, for what the real settings don't have yet.
     static SAMPLE: &[Setting] = &[
@@ -588,35 +479,6 @@ mod tests {
             kind: Kind::Choice(STYLES),
             default: Initial::Choice("browser"),
             get: |_| Value::Choice("omarchy".into()),
-        },
-        Setting {
-            key: "demo.pick",
-            label: "Pick",
-            help: "",
-            kind: Kind::Multi {
-                options,
-                none: false,
-                groups: &[],
-                unknown: "no '{}'",
-            },
-            default: Initial::List(&["a"]),
-            get: |_| Value::List(vec!["a".into(), "b".into()]),
-        },
-        Setting {
-            key: "demo.some",
-            label: "Some",
-            help: "",
-            kind: Kind::Multi {
-                options,
-                none: true,
-                groups: &[Group {
-                    name: "Bs",
-                    grid: true,
-                }],
-                unknown: "no '{}'",
-            },
-            default: Initial::List(&[]),
-            get: |_| Value::List(Vec::new()),
         },
     ];
 
@@ -640,14 +502,9 @@ mod tests {
     #[test]
     fn the_registry_is_well_formed() {
         let mut keys = std::collections::BTreeSet::new();
-        for setting in SETTINGS {
-            assert!(keys.insert(setting.key), "{} twice", setting.key);
+        for setting in SETTINGS.iter().chain(SAMPLE) {
+            keys.insert(setting.key);
             assert!(!setting.section().is_empty() && !setting.name().is_empty());
-            assert!(
-                SECTIONS.iter().any(|(id, _)| *id == setting.section()),
-                "{} has no section",
-                setting.key
-            );
             assert!(!setting.label.is_empty());
             if let Kind::Choice(choices) = setting.kind {
                 let Initial::Choice(default) = setting.default else {
@@ -656,10 +513,16 @@ mod tests {
                 assert!(choices.iter().any(|choice| choice.value == default));
             }
         }
+        for setting in SETTINGS {
+            assert!(
+                SECTIONS.iter().any(|(id, _)| *id == setting.section()),
+                "{} has no section",
+                setting.key
+            );
+        }
         // A section's settings are together.
-        let sections: Vec<&str> = SETTINGS.iter().map(|s| s.section()).collect();
         let mut seen: Vec<&str> = Vec::new();
-        for section in sections {
+        for section in SETTINGS.iter().map(|s| s.section()) {
             if seen.last() != Some(&section) {
                 assert!(!seen.contains(&section), "{section} is split");
                 seen.push(section);
@@ -691,32 +554,12 @@ mod tests {
         );
         let err = parse("demo.style", "tabbed").unwrap_err().to_string();
         assert!(err.contains("browser, omarchy"), "{err}");
-
-        let list = |values: &[&str]| Value::List(words(values));
-        assert_eq!(parse("demo.some", "A, b").unwrap(), list(&["a", "b"]));
-        assert_eq!(
-            parse("demo.some", "gone").unwrap(),
-            list(&["gone"]),
-            "known, not offered"
-        );
-        assert_eq!(parse("demo.some", "none").unwrap(), list(&[]));
-        assert_eq!(parse("demo.some", "").unwrap(), list(&[]));
-        assert!(parse("demo.some", "none,a").is_err());
-        assert_eq!(parse("demo.some", "c").unwrap_err().to_string(), "no 'c'");
-        assert!(parse("demo.pick", "none").is_err(), "this one has no none");
-        assert!(parse("demo.pick", "").is_err());
-        assert_eq!(parse("demo.pick", "b").unwrap(), list(&["b"]));
     }
 
     #[test]
     fn shows_values_as_they_are_set() {
         assert_eq!(show(&Value::Bool(true)), "true");
         assert_eq!(show(&Value::Choice("omarchy".into())), "omarchy");
-        assert_eq!(
-            show(&Value::List(words(&["files", "claude"]))),
-            "files,claude"
-        );
-        assert_eq!(show(&Value::List(Vec::new())), "none");
     }
 
     #[test]
@@ -736,45 +579,35 @@ mod tests {
             let setting = sample(key);
             with_value(text, setting.section(), setting.name(), Some(&value)).unwrap()
         };
-        let open = |text: &str, values: &[&str]| {
-            with_value(text, "demo", "open", Some(&Value::List(words(values)))).unwrap()
-        };
-        assert_eq!(open("", &["files"]), "[demo]\nopen = [\"files\"]\n");
+        let on = |text: &str| set(text, "sounds.enabled", Value::Bool(true));
+        assert_eq!(on(""), "[sounds]\nenabled = true\n");
         let text = "# mine\n[restore]\nauto = false # keep\n\n\
-                    [demo]\n# what opens\nopen = [\"terminal\"] # default\nother = 1\n\n\
-                    [sounds]\nenabled = true\n";
-        let edited = open(text, &["files", "claude"]);
+                    [sounds]\n# loud?\nenabled = false # no\nother = 1\n\n\
+                    [tail]\nx = 1\n";
         assert_eq!(
-            edited,
-            text.replace(
-                "open = [\"terminal\"] # default",
-                "open = [\"files\", \"claude\"] # default"
-            )
+            on(text),
+            text.replace("enabled = false # no", "enabled = true # no")
         );
-        assert!(open(text, &[]).contains("open = [] # default\n"));
         // A table that isn't there yet comes after the rest.
-        let edited = open("[sounds]\nenabled = true # on\n", &["terminal"]);
         assert_eq!(
-            edited,
-            "[sounds]\nenabled = true # on\n\n[demo]\nopen = [\"terminal\"]\n"
+            on("[restore]\nauto = true # on\n"),
+            "[restore]\nauto = true # on\n\n[sounds]\nenabled = true\n"
         );
         // Dotted and inline forms are edited in place.
         assert_eq!(
-            open("demo = { open = [\"files\"] }\n", &["terminal"]),
-            "demo = { open = [\"terminal\"] }\n"
+            on("sounds = { enabled = false }\n"),
+            "sounds = { enabled = true }\n"
         );
-        assert!(with_value("demo = 3\n", "demo", "open", Some(&Value::List(vec![]))).is_err());
-        assert!(with_value("[demo\n", "demo", "open", Some(&Value::List(vec![]))).is_err());
-
-        // Other kinds, with their comments.
-        assert_eq!(
-            set(
-                "[sounds]\n# loud?\nenabled = false # no\n",
-                "sounds.enabled",
-                Value::Bool(true)
-            ),
-            "[sounds]\n# loud?\nenabled = true # no\n"
+        assert!(
+            with_value(
+                "sounds = 3\n",
+                "sounds",
+                "enabled",
+                Some(&Value::Bool(true))
+            )
+            .is_err()
         );
+        assert!(with_value("[sounds\n", "sounds", "enabled", Some(&Value::Bool(true))).is_err());
         assert_eq!(
             set("", "demo.style", Value::Choice("omarchy".into())),
             "[demo]\nstyle = \"omarchy\"\n"
@@ -792,7 +625,7 @@ mod tests {
         );
         // Not there: as it was.
         assert_eq!(unset(text, "restore", "agents"), text);
-        assert_eq!(unset(text, "demo", "open"), text);
+        assert_eq!(unset(text, "sounds", "done"), text);
         // A table with nothing left goes, unless it has a comment of its own.
         assert_eq!(
             unset(
@@ -810,9 +643,9 @@ mod tests {
     fn the_schema_says_everything_the_panel_draws() {
         let schema = schema(SAMPLE, "");
         assert_eq!(schema["version"], 1);
+        assert!(schema.get("sections").is_none());
         let settings = schema["settings"].as_array().unwrap();
-        assert_eq!(settings.len(), 4);
-
+        assert_eq!(settings.len(), 2);
         assert_eq!(
             settings[0],
             json!({
@@ -832,25 +665,11 @@ mod tests {
                 ],
             })
         );
-        assert_eq!(settings[2]["type"], "multi");
-        assert_eq!(settings[2]["none"], false);
-        assert_eq!(settings[2]["value"], json!(["a", "b"]));
-        assert_eq!(
-            settings[2]["options"],
-            json!([{ "value": "a", "label": "A" }, { "value": "b", "label": "B", "group": "Bs" }]),
-            "what isn't available isn't offered, and a group is named"
-        );
-        assert_eq!(settings[2]["groups"], json!([]));
-        assert_eq!(settings[3]["none"], true);
-        assert_eq!(
-            settings[3]["groups"],
-            json!([{ "name": "Bs", "grid": true }])
-        );
     }
 
     #[test]
     fn every_setting_round_trips_through_the_file_and_config() {
-        for setting in SETTINGS {
+        for setting in SETTINGS.iter() {
             let default = setting.default.value();
             let other = match setting.kind {
                 Kind::Bool => Value::Bool(default != Value::Bool(true)),
@@ -861,13 +680,6 @@ mod tests {
                         .find(|value| Value::Choice(value.clone()) != default)
                         .expect("a choice has two options"),
                 ),
-                Kind::Multi { .. } => {
-                    let first = setting
-                        .options()
-                        .into_iter()
-                        .find(|opt| Value::List(vec![opt.value.clone()]) != default);
-                    Value::List(vec![first.expect("an option to differ").value])
-                }
             };
             assert_ne!(other, default, "{}", setting.key);
             let text = with_value("", setting.section(), setting.name(), Some(&other)).unwrap();
@@ -883,20 +695,22 @@ mod tests {
     }
 
     #[test]
-    fn a_bad_value_doesnt_blank_the_other_settings() {
-        let schema = schema(
+    fn a_bad_value_means_the_defaults_everywhere() {
+        let broken = schema(
             SETTINGS,
             "[sounds]\nenabled = \"yes\"\n[restore]\nauto = false\n",
         );
-        let settings = schema["settings"].as_array().unwrap();
+        let settings = broken["settings"].as_array().unwrap();
         assert_eq!(settings.len(), SETTINGS.len());
-        let by = |key: &str| settings.iter().find(|s| s["key"] == key).unwrap();
-        let sounds = by("sounds.enabled");
-        assert_eq!(sounds["value"], false, "the default shows");
-        assert!(sounds["problem"].as_str().unwrap().contains("isn't valid"));
-        assert_eq!(by("restore.auto")["value"], false, "the others are read");
-        assert!(by("restore.auto").get("problem").is_none());
-        assert!(by("restore.agents").get("problem").is_none());
+        for entry in settings {
+            // Spaces loads the file whole, so this is what is in effect.
+            assert_eq!(entry["value"], entry["default"], "{entry}");
+            let problem = entry["problem"].as_str().unwrap();
+            assert!(
+                problem.contains("sounds.enabled") && problem.contains("using the defaults"),
+                "{problem}"
+            );
+        }
 
         // Setting it replaces the bad value, and the rest stays.
         let fixed = with_value(
@@ -911,20 +725,37 @@ mod tests {
             "[sounds]\nenabled = true # hm\n[restore]\nauto = false\n"
         );
 
-        // A file that isn't TOML says so on every setting.
-        let broken = schema_of_broken();
-        assert!(
-            broken
-                .iter()
-                .all(|s| s["problem"].as_str().unwrap().contains("can't be read"))
-        );
+        // A value that isn't one of ours, or isn't TOML, says so too.
+        for text in ["[sounds]\ndone = 3\n", "[restore\nauto = 1\n"] {
+            let bad = schema(SETTINGS, text);
+            for entry in bad["settings"].as_array().unwrap() {
+                assert_eq!(entry["value"], entry["default"]);
+                assert!(entry["problem"].as_str().unwrap().contains("defaults"));
+            }
+        }
+        // A good file has no problem, and its values.
+        let good = schema(SETTINGS, "[restore]\nauto = false\n");
+        let settings = good["settings"].as_array().unwrap();
+        assert_eq!(settings[0]["value"], false);
+        assert!(settings.iter().all(|s| s.get("problem").is_none()));
     }
 
-    fn schema_of_broken() -> Vec<Json> {
-        schema(SETTINGS, "[restore\nauto = 1\n")["settings"]
-            .as_array()
-            .unwrap()
-            .clone()
+    #[test]
+    fn lists_every_setting_for_scripts() {
+        let mut config = Config::default();
+        config.restore.auto = false;
+        assert_eq!(
+            all(SETTINGS, &config, false).unwrap(),
+            "restore.auto = false\nrestore.agents = true\nrestore.browsers = true\nsounds.enabled = false"
+        );
+        let object: Json = serde_json::from_str(&all(SETTINGS, &config, true).unwrap()).unwrap();
+        assert_eq!(
+            object,
+            json!({
+                "restore.auto": false, "restore.agents": true,
+                "restore.browsers": true, "sounds.enabled": false,
+            })
+        );
     }
 
     #[test]
