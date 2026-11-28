@@ -40,9 +40,11 @@ A tab left out is the one the command is run from.
 ## Windows
 
 ```sh
-space window send <space|next|prev> [--silent]  # the window to another space, on the tab you left it on
-space window tab <n> [--silent]                 # the window to tab n of the active space on this monitor
+space window send <space|next|prev> [--silent] [--window <address>]  # the window to another space, on the tab you left it on
+space window tab <n> [--silent] [--window <address>]                 # the window to tab n of its space on this monitor
 ```
+
+These take the focused window. `--window` names another, by the address `hyprctl clients` shows, so a script can say which window it means when focus may move before the command runs. The window's own space and tab are then where it moves from and what "the tab you left it on" means; `next` and `prev` still count from the space you are on. If the window is gone, nothing happens.
 
 ## Data of your own
 
@@ -55,6 +57,17 @@ space meta rm <key>           # remove a key
 ```
 
 Each takes `-s <space>` for a space other than the one it's run from.
+
+## Status
+
+Terminals, scripts, and agents can report their own status into Spaces' status dots, sounds, and `space events` (accepting both Spaces' words and OSC 7501's `blocked`, `error`, and `clear`):
+
+```sh
+space status set <state>   # working, waiting (or blocked/error), done, idle, or clear
+space status clear         # remove an external status report
+```
+
+By default, `space status` acts on the window it is run from (or the space, when `SPACE_ID` is set without a window). Pass `-w <addr>` for a Hyprland window, `-s <space>` for a space directly, or `--pid <pid>` to target a process (or bind cleanup to it). Reports bound to a PID are removed automatically if that process exits or is recycled, and reports are ephemeral (stored in `$XDG_RUNTIME_DIR/omarchy-spaces/status/`, never persisted across restarts).
 
 ## The rest
 

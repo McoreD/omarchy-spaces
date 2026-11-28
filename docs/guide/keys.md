@@ -1,6 +1,6 @@
 # Keys
 
-Spaces binds no keys by itself. Bind the ones you want in `~/.config/hypr/bindings.lua`. The [README](../../README.md#install) has the two to start from:
+Spaces binds no keys by itself. Bind the ones you want in `~/.config/hypr/bindings.lua`. The [README](../../README.md#install) has the recommended ones to start from:
 
 ```lua
 if package.searchpath("hypr.omarchy-spaces", package.path) then
@@ -8,6 +8,7 @@ if package.searchpath("hypr.omarchy-spaces", package.path) then
 
   spaces.bind_tab_keys()
   o.rebind("SUPER + B", "Show or hide spaces", spaces.toggle_sidebar())
+  o.rebind("SUPER + RETURN", "Terminal", spaces.terminal())
 end
 ```
 
@@ -32,7 +33,8 @@ Bind these actions rather than `space` commands: they stay the same if the comma
 | Action | Does |
 |---|---|
 | `spaces.toggle_sidebar()` | Expand or collapse the spaces sidebar |
-| `spaces.find_space()` | Find a space, by its name or a window's title or app: type to filter, Enter to switch, Escape to stop. Expands the sidebar for the search if it's collapsed |
+| `spaces.toggle_rail()` | Hide the rail, so your windows reach the screen's edge, or show it again. The logo stays on the bar, and expanding still shows the whole sidebar |
+| `spaces.find_space()` | Find a space: type to filter, Enter to switch, Escape to stop. Expands the sidebar for the search if it's collapsed |
 | `spaces.next_space()` / `spaces.prev_space()` | Next / previous space, down and up the sidebar. They wrap around, with `home` at the top |
 | `spaces.new_space()` | New space, with a terminal in the folder you are in |
 | `spaces.rename_space()` | Rename the space you are in: type over its name in the sidebar, Enter to keep it, Escape to stop. An empty name has it called after its folder again |
@@ -55,7 +57,7 @@ Bind these actions rather than `space` commands: they stay the same if the comma
 |---|---|
 | `spaces.terminal()` | Terminal in the folder you are in; on an empty tab, the space's folder. If that fails, Omarchy's own |
 | `spaces.move_window_to_tab(n)` | Move the window to tab N, or past the last tab, to a new one after it; with `false` after it, staying where you are |
-| `spaces.send_window()` | Move the focused window to another space: type to filter, press `1`–`0` for instant pick, Enter to send (Shift+Enter silently), Escape to stop. Pass `(nil, false)` to send silently by default |
+| `spaces.send_window()` | Move the focused window to another space (the one that had focus when the picker opened, even if focus moves to another meanwhile): type to filter, press `1`–`0` for instant pick, Enter to send (Shift+Enter silently), Escape to stop. Pass `(nil, false)` to send silently by default |
 | `spaces.send_window("next")` / `spaces.send_window("prev")` | Send the window to the next / previous space, or to one by name, and go with it; with `false` after it, staying where you are |
 
 In `home`, `go_to_tab` and `move_window_to_tab` behave exactly as Omarchy's workspace keys, so a new tab there opens empty.
