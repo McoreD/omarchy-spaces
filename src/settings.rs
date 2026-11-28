@@ -254,7 +254,7 @@ fn edit(setting: &Setting, value: Option<&Value>) -> Result<()> {
     let path = paths::config_file();
     // Two `space config` at once, as the panel's and a script's, don't undo
     // each other's change.
-    let _lock = state::lock(&paths::state_dir(), "config.lock")?;
+    let _lock = state::lock(&paths::state_dir(), ".config.lock")?;
     let text = read_text()?;
     let edited = with_value(&text, setting.section(), setting.name(), value)
         .with_context(|| format!("can't read {}", paths::tilde(&path)))?;

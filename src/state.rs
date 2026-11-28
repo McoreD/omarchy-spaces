@@ -25,11 +25,13 @@ pub fn write_atomic(path: &Path, contents: &str) -> Result<()> {
 
     let path = resolve_links(path)?;
     let path = path.as_path();
-    let dir = path.parent().expect("state files live in a directory");
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+        anyhow::bail!("can't write {}: it isn't a file's name", path.display());
+    };
     fs::create_dir_all(dir).with_context(|| format!("can't create {}", dir.display()))?;
     let tmp = dir.join(format!(
         ".{}.{}",
-        path.file_name().unwrap().to_string_lossy(),
+        name.to_string_lossy(),
         std::process::id()
     ));
     let mode = fs::metadata(path).map_or(0o666, |meta| meta.permissions().mode() & 0o7777);
@@ -342,6 +344,16 @@ mod tests {
         write_atomic(&link, "new").unwrap();
         assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
         assert_eq!(fs::read_to_string(&real).unwrap(), "new");
+    }
+
+    #[test]
+    fn write_atomic_refuses_a_link_that_ends_in_dots() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("config.toml");
+        symlink("..", &link).unwrap();
+        let err = write_atomic(&link, "x").unwrap_err().to_string();
+        assert!(err.contains("isn't a file's name"), "{err}");
     }
 
     #[test]
