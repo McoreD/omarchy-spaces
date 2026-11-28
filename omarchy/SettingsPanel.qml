@@ -134,8 +134,10 @@ PanelWindow {
 
   BorderSurface {
     id: card
-    // Beside the sidebar, as far down as the bar.
-    x: (root.sidebar ? (root.sidebar.opened ? root.sidebar.panelWidth : root.sidebar.railWidth) : 0) + root.edge
+    // Beside the sidebar, as far down as the bar. The sidebar is expanded
+    // only on its own screen; on another it is the rail's room, if it shows.
+    readonly property bool sidebarHere: !!root.sidebar && root.sidebar.opened && !!root.sidebar.screen && !!root.screen && root.sidebar.screen.name === root.screen.name
+    x: (root.sidebar ? (sidebarHere ? root.sidebar.panelWidth : root.sidebar.railRoom) : 0) + root.edge
     y: Style.bar.sizeHorizontal + root.edge
     width: Math.min(Style.space(320), root.width - x - root.edge)
     height: content.implicitHeight + contentTopInset + contentBottomInset

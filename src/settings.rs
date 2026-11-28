@@ -17,6 +17,7 @@ use toml_edit::{Array, DocumentMut, Item as Node, Table, Value as Toml};
 use crate::config::Config;
 use crate::newspace;
 use crate::paths;
+use crate::state;
 
 /// What a setting is now, or by default.
 #[derive(Debug, Clone, PartialEq)]
@@ -322,14 +323,126 @@ fn json(value: &Value) -> Json {
     }
 }
 
-/// `space config get <key>`: what the config has now, or the default.
-pub fn get(key: &str, as_json: bool) -> Result<String> {
-    let setting = find(key)?;
-    let value = (setting.get)(&Config::load()?);
-    Ok(if as_json {
-        serde_json::to_string(&json(&value))?
-    } else {
-        show(&value)
+/// What Spaces uses for each of `settings`, as `Config::load` judges the file:
+/// as a whole. A file that isn't TOML, or has a value that isn't valid, isn't
+/// used at all, so every setting is its default, and each has the `problem`
+/// (naming the setting at fault, where it is one). A value that is read as
+/// another (a `tabs.style` that is neither style is a browser's) has its
+/// `problem` alone.
+fn judge(settings: &[Setting], text: &str) -> Vec<(Value, Option<String>)> {
+    let defaults = |why: String| -> Vec<(Value, Option<String>)> {
+        settings
+            .iter()
+            .map(|setting| ((setting.get)(&Config::default()), Some(why.clone())))
+            .collect()
+    };
+    let table: toml::Table = match text.parse() {
+        Ok(table) => table,
+        Err(e) => {
+            return defaults(format!(
+                "config.toml can't be read ({}), so Spaces uses the defaults until it is fixed",
+                e.message()
+            ));
+        }
+    };
+    match Config::parse(text, &paths::config_file()) {
+        Ok(config) => settings
+            .iter()
+            .map(|setting| {
+                let value = (setting.get)(&config);
+                let problem = not_a_choice(setting, &table, &value);
+                (value, problem)
+            })
+            .collect(),
+        Err(e) => {
+            let bad: Vec<&str> = settings
+                .iter()
+                .filter(|setting| read_value(setting, &table).is_err())
+                .map(|setting| setting.key)
+                .collect();
+            defaults(if bad.is_empty() {
+                format!(
+                    "config.toml has a value that isn't valid ({:#}), so Spaces uses the defaults until it is fixed",
+                    e.root_cause()
+                )
+            } else {
+                format!(
+                    "config.toml has a value for {} that isn't valid, so Spaces uses the defaults until it is fixed; changing it replaces it",
+                    bad.join(", ")
+                )
+            })
+        }
+    }
+}
+
+/// Why a choice's value in the file isn't the one in use, when Spaces reads it
+/// as another instead of refusing the file (`tabs.style`).
+fn not_a_choice(setting: &Setting, table: &toml::Table, used: &Value) -> Option<String> {
+    let Kind::Choice(_) = setting.kind else {
+        return None;
+    };
+    let found = table.get(setting.section())?.get(setting.name())?;
+    if found
+        .as_str()
+        .is_some_and(|word| parse(setting, word).is_ok())
+    {
+        return None;
+    }
+    Some(format!(
+        "{} in config.toml isn't one of its options, so Spaces uses {}; changing it replaces it",
+        setting.key,
+        show(used)
+    ))
+}
+
+fn read_text() -> Result<String> {
+    let path = paths::config_file();
+    match fs::read_to_string(&path) {
+        Ok(text) => Ok(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(e).with_context(|| format!("can't read {}", paths::tilde(&path))),
+    }
+}
+
+/// `space config get [key]`: what Spaces uses now, the config's or the
+/// default, as `Config::load` judges the file (see `judge`), warning of a
+/// problem. With no key, every setting: `key = value` lines, or a JSON object.
+pub fn get(key: Option<&str>, as_json: bool) -> Result<String> {
+    let text = read_text()?;
+    let judged = judge(SETTINGS, &text);
+    let chosen: Vec<(&Setting, &Value)> = match key {
+        Some(key) => {
+            let setting = find(key)?;
+            let at = SETTINGS.iter().position(|s| s.key == setting.key).unwrap();
+            vec![(setting, &judged[at].0)]
+        }
+        None => SETTINGS.iter().zip(judged.iter().map(|(v, _)| v)).collect(),
+    };
+    let mut told: Vec<&str> = Vec::new();
+    for (setting, _) in &chosen {
+        let at = SETTINGS.iter().position(|s| s.key == setting.key).unwrap();
+        if let Some(problem) = &judged[at].1
+            && !told.contains(&problem.as_str())
+        {
+            eprintln!("space: warning: {problem}");
+            told.push(problem);
+        }
+    }
+    Ok(match (key, as_json) {
+        (Some(_), true) => serde_json::to_string(&json(chosen[0].1))?,
+        (Some(_), false) => show(chosen[0].1),
+        (None, true) => {
+            let object: serde_json::Map<String, Json> = chosen
+                .iter()
+                .map(|(setting, value)| (setting.key.to_string(), json(value)))
+                .collect();
+            serde_json::to_string(&object)?
+        }
+        (None, false) => chosen
+            .iter()
+            .map(|(setting, value)| format!("{} = {}", setting.key, show(value)))
+            .collect::<Vec<_>>()
+            .join("\n"),
     })
 }
 
@@ -350,11 +463,10 @@ pub fn unset(key: &str) -> Result<()> {
 
 fn edit(setting: &Setting, value: Option<&Value>) -> Result<()> {
     let path = paths::config_file();
-    let text = match fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(e).with_context(|| format!("can't read {}", paths::tilde(&path))),
-    };
+    // Two `space config` at once, as the panel's and a script's, don't undo
+    // each other's change: the read and the write are one step.
+    let lock = state::lock(&paths::state_dir(), "config.lock")?;
+    let text = read_text()?;
     let edited = with_value(&text, setting.section(), setting.name(), value)
         .with_context(|| format!("can't read {}", paths::tilde(&path)))?;
     if edited == text {
@@ -365,7 +477,9 @@ fn edit(setting: &Setting, value: Option<&Value>) -> Result<()> {
     }
     let was = crate::config::tab_style();
     // Through a symlink to the real file, keeping its mode.
-    crate::state::write_atomic(&path, &edited)?;
+    state::write_atomic(&path, &edited)
+        .with_context(|| format!("can't save {}", paths::tilde(&path)))?;
+    drop(lock);
     // The style of the tabs counts from now: the Lua in Hyprland goes by what
     // `space` has noted of it. Going back to a browser's, the gaps close once
     // (as `space watch` does too, if it's running, so that one's enough).
@@ -506,37 +620,20 @@ fn read_value(setting: &Setting, table: &toml::Table) -> Result<Value> {
 }
 
 fn schema(settings: &[Setting], text: &str) -> Json {
-    let parsed: Result<toml::Table, String> = text.parse().map_err(|e: toml::de::Error| {
-        format!(
-            "config.toml can't be read ({}), so nothing here changes until it is fixed",
-            e.message()
-        )
-    });
+    let judged = judge(settings, text);
     let sections: Vec<Json> = SECTIONS
         .iter()
         .map(|(id, title)| json!({ "id": id, "title": title }))
         .collect();
     let settings: Vec<Json> = settings
         .iter()
-        .map(|setting| {
+        .zip(judged)
+        .map(|(setting, (value, problem))| {
             let section = setting.section();
             let title = SECTIONS
                 .iter()
                 .find(|(id, _)| *id == section)
                 .map_or(section, |(_, title)| *title);
-            let (value, problem) = match &parsed {
-                Ok(table) => match read_value(setting, table) {
-                    Ok(value) => (value, None),
-                    Err(_) => (
-                        (setting.get)(&Config::default()),
-                        Some(
-                            "config.toml has a value here that isn't valid, so the default shows; changing it replaces it"
-                                .to_string(),
-                        ),
-                    ),
-                },
-                Err(why) => ((setting.get)(&Config::default()), Some(why.clone())),
-            };
             let mut entry = json!({
                 "key": setting.key,
                 "section": section,
@@ -965,20 +1062,29 @@ mod tests {
     }
 
     #[test]
-    fn a_bad_value_doesnt_blank_the_other_settings() {
-        let schema = schema(
+    fn a_bad_value_means_the_defaults_everywhere() {
+        let bad = schema(
             SETTINGS,
             "[sounds]\nenabled = \"yes\"\n[restore]\nauto = false\n",
         );
-        let settings = schema["settings"].as_array().unwrap();
+        let settings = bad["settings"].as_array().unwrap();
         assert_eq!(settings.len(), SETTINGS.len());
-        let by = |key: &str| settings.iter().find(|s| s["key"] == key).unwrap();
-        let sounds = by("sounds.enabled");
-        assert_eq!(sounds["value"], false, "the default shows");
-        assert!(sounds["problem"].as_str().unwrap().contains("isn't valid"));
-        assert_eq!(by("restore.auto")["value"], false, "the others are read");
-        assert!(by("restore.auto").get("problem").is_none());
-        assert!(by("new_space.open").get("problem").is_none());
+        // As `Config::load` judges it: the file isn't used, so every setting
+        // is its default, each saying which value is at fault.
+        for entry in settings {
+            let default = SETTINGS
+                .iter()
+                .find(|s| s.key == entry["key"])
+                .unwrap()
+                .default
+                .value();
+            assert_eq!(entry["value"], json(&default), "{}", entry["key"]);
+            let problem = entry["problem"].as_str().unwrap();
+            assert!(
+                problem.contains("sounds.enabled") && problem.contains("defaults"),
+                "{problem}"
+            );
+        }
 
         // Setting it replaces the bad value, and the rest stays.
         let fixed = with_value(
@@ -1000,6 +1106,35 @@ mod tests {
                 .iter()
                 .all(|s| s["problem"].as_str().unwrap().contains("can't be read"))
         );
+
+        // A good file has no problem, and its values.
+        let good = schema(SETTINGS, "[restore]\nauto = false\n");
+        let good = good["settings"].as_array().unwrap();
+        assert!(good.iter().all(|s| s.get("problem").is_none()));
+        let auto = good.iter().find(|s| s["key"] == "restore.auto").unwrap();
+        assert_eq!(auto["value"], false);
+    }
+
+    #[test]
+    fn a_tab_style_that_is_neither_is_a_browsers_with_a_problem_of_its_own() {
+        for text in ["[tabs]\nstyle = \"chrome\"\n", "[tabs]\nstyle = 3\n"] {
+            let judged = judge(SETTINGS, &format!("[restore]\nauto = false\n{text}"));
+            for (setting, (value, problem)) in SETTINGS.iter().zip(&judged) {
+                match setting.key {
+                    "tabs.style" => {
+                        assert_eq!(*value, Value::Choice("browser".into()));
+                        let problem = problem.as_deref().unwrap();
+                        assert!(problem.contains("tabs.style"), "{problem}");
+                    }
+                    // The rest of the file still counts.
+                    "restore.auto" => {
+                        assert_eq!(*value, Value::Bool(false));
+                        assert!(problem.is_none());
+                    }
+                    _ => assert!(problem.is_none(), "{}", setting.key),
+                }
+            }
+        }
     }
 
     fn schema_of_broken() -> Vec<Json> {

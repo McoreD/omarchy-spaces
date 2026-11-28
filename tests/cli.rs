@@ -4830,28 +4830,74 @@ fn config_gets_sets_and_unsets_every_kind_of_setting() {
 }
 
 #[test]
-fn a_bad_value_still_leaves_the_settings_readable_and_fixable() {
+fn a_bad_value_means_the_defaults_for_every_setting_and_is_fixable() {
     let env = Env::new();
     env.write_config("[sounds]\nenabled = \"yes\"\n[restore]\nauto = false\n");
     let schema: Value = serde_json::from_str(&env.ok(&["config", "schema", "--json"])).unwrap();
     let settings = schema["settings"].as_array().unwrap();
     assert_eq!(settings.len(), 6);
-    let sounds = settings
-        .iter()
-        .find(|s| s["key"] == "sounds.enabled")
-        .unwrap();
-    assert!(sounds["problem"].as_str().unwrap().contains("isn't valid"));
-    let auto = settings
-        .iter()
-        .find(|s| s["key"] == "restore.auto")
-        .unwrap();
-    assert_eq!(auto["value"], false);
+    // Spaces can't load the file, so it uses the defaults: so does the panel.
+    for setting in settings {
+        assert_eq!(setting["value"], setting["default"], "{setting}");
+        let problem = setting["problem"].as_str().unwrap();
+        assert!(problem.contains("sounds.enabled"), "{problem}");
+    }
+    assert_eq!(env.ok(&["config", "get", "restore.auto"]), "true\n");
 
     env.ok(&["config", "set", "sounds.enabled", "true"]);
     let text = fs::read_to_string(env.home().join(".config/omarchy-spaces/config.toml")).unwrap();
     assert_eq!(text, "[sounds]\nenabled = true\n[restore]\nauto = false\n");
     let schema: Value = serde_json::from_str(&env.ok(&["config", "schema", "--json"])).unwrap();
-    assert!(schema["settings"][4].get("problem").is_none());
+    assert!(
+        schema["settings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s.get("problem").is_none())
+    );
+    let auto = schema["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["key"] == "restore.auto")
+        .unwrap();
+    assert_eq!(auto["value"], false);
+}
+
+#[test]
+fn a_tab_style_that_is_neither_is_a_browsers_and_the_rest_of_the_file_counts() {
+    let env = Env::new();
+    env.write_config("[restore]\nauto = false\n[tabs]\nstyle = 3\n");
+    assert_eq!(env.ok(&["config", "get", "tabs.style"]), "browser\n");
+    assert_eq!(env.ok(&["config", "get", "restore.auto"]), "false\n");
+    let schema: Value = serde_json::from_str(&env.ok(&["config", "schema", "--json"])).unwrap();
+    let by = |key: &str| {
+        schema["settings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["key"] == key)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(by("tabs.style")["value"], "browser");
+    assert!(by("tabs.style")["problem"].as_str().is_some());
+    assert!(by("restore.auto").get("problem").is_none());
+}
+
+#[test]
+fn config_get_with_no_key_lists_every_setting() {
+    let env = Env::new();
+    env.write_config("[restore]\nbrowsers = false\n");
+    let lines = env.ok(&["config", "get"]);
+    assert!(lines.contains("restore.browsers = false\n"), "{lines}");
+    assert!(lines.contains("new_space.open = terminal\n"), "{lines}");
+    assert!(lines.contains("tabs.style = browser"), "{lines}");
+    assert_eq!(lines.lines().count(), 6, "{lines}");
+    let all: Value = serde_json::from_str(&env.ok(&["config", "get", "--json"])).unwrap();
+    assert_eq!(all["restore.browsers"], false);
+    assert_eq!(all["new_space.open"], json!(["terminal"]));
+    assert_eq!(all.as_object().unwrap().len(), 6);
 }
 
 #[test]

@@ -168,14 +168,7 @@ impl Config {
     pub fn load_from(path: &Path) -> Result<Self> {
         match fs::read_to_string(path) {
             Ok(text) => {
-                let config: Self = toml::from_str(&text)
-                    .with_context(|| format!("can't read {}", paths::tilde(path)))?;
-                let mut config = config;
-                // A style that isn't one is read as a browser's. `tab_style()`
-                // is the one that warns of it, so that it's said once.
-                if TabStyle::of(&config.tabs.style).is_none() {
-                    config.tabs.style = TabStyle::Browser.word().into();
-                }
+                let config = Self::parse(&text, path)?;
                 for setting in config.unknown() {
                     eprintln!(
                         "space: warning: there's no setting '{setting}', in {}",
@@ -187,6 +180,20 @@ impl Config {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e).with_context(|| format!("can't read {}", paths::tilde(path))),
         }
+    }
+
+    /// What `text` of the file at `path` says, as Spaces uses it, with no
+    /// warning of a setting it doesn't know. `Err` if it can't be used as a
+    /// whole.
+    pub fn parse(text: &str, path: &Path) -> Result<Self> {
+        let mut config: Self =
+            toml::from_str(text).with_context(|| format!("can't read {}", paths::tilde(path)))?;
+        // A style that isn't one is read as a browser's. `tab_style()` is the
+        // one that warns of it, so that it's said once.
+        if TabStyle::of(&config.tabs.style).is_none() {
+            config.tabs.style = TabStyle::Browser.word().into();
+        }
+        Ok(config)
     }
 
     /// The style of the tabs. A style that isn't one reads as `browser`.

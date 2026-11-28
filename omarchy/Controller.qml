@@ -105,6 +105,9 @@ Item {
   // couldn't be read, for the panel.
   property var settingsErrors: ({})
   property string settingsReadError: ""
+  // Whether the read that ran last said how it ended: if `space` can't start,
+  // Quickshell says it stopped running but never that it exited.
+  property bool schemaEnded: true
 
   readonly property string home: Quickshell.env("HOME") || ""
   // The colours spaces' badges take, from the theme's colors.toml.
@@ -177,6 +180,7 @@ Item {
       root.readAgain = true
     } else {
       root.readAt = root.ticks
+      root.schemaEnded = false
       schemaProc.running = true
     }
   }
@@ -250,12 +254,30 @@ Item {
     stderr: StdioCollector {
       id: schemaErrors
     }
+    onRunningChanged: if (!schemaProc.running) Qt.callLater(function() {
+      if (root.schemaEnded) return
+      root.schemaEnded = true
+      root.settingsReadError = "Couldn't run space"
+    })
     onExited: function(code) {
+      root.schemaEnded = true
       root.settingsReadError = code === 0 ? "" : (String(schemaErrors.text || "").trim() || "Couldn't read the settings")
       if (!root.readAgain) return
       root.readAgain = false
       root.readSettings()
     }
+  }
+
+  // A write is over: `code` is how it ended, `why` what it said.
+  function finishWrite(code, why) {
+    var key = root.writingKey
+    if (key === "") return
+    root.writingKey = ""
+    if (code !== 0) {
+      console.warn("omarchy-spaces: space config set " + key + " failed: " + why)
+      root.fail(key, why || "Couldn't save the setting")
+    }
+    if (!root.writeNext()) root.readSettings()
   }
 
   Process {
@@ -264,15 +286,13 @@ Item {
       id: writeErrors
     }
     onExited: function(code) {
-      var key = root.writingKey
-      root.writingKey = ""
-      if (code !== 0) {
-        var why = String(writeErrors.text || "").trim()
-        console.warn("omarchy-spaces: space config set " + key + " failed: " + why)
-        root.fail(key, why || "Couldn't save the setting")
-      }
-      if (!root.writeNext()) root.readSettings()
+      root.finishWrite(code, String(writeErrors.text || "").trim())
     }
+    // If `space` can't start, there is no `exited`: this says so, once the
+    // exit, if there is one, has been handled.
+    onRunningChanged: if (!writeProc.running) Qt.callLater(function() {
+      if (root.writingKey !== "" && !writeProc.running) root.finishWrite(-1, "Couldn't run space")
+    })
   }
 
   function closeMenu() {

@@ -68,6 +68,8 @@ Each takes `-s <space>` for a space other than the one it's run from.
 ```sh
 space config get restore.auto                  # what the config has, else the default: true
 space config get new_space.open --json        # as JSON: ["files","claude"]
+space config get                               # every setting, as key = value lines
+space config get --json                        # every setting, as a JSON object
 space config set restore.auto off              # true, false, on or off
 space config set new_space.open files,claude   # a list: comma-separated; or none
 space config unset restore.auto                # back to the default: takes the key out of the file
@@ -81,9 +83,11 @@ A setting is its key in `config.toml`, `section.name`: `new_space.open`, `restor
 - a choice: one of its options, which `schema` lists.
 - a list (`new_space.open`): any of its options, comma-separated, in the order you give, or `none` for the empty list. For `new_space.open` they are `terminal`, `files` and an Omarchy agent's id.
 
+`get` says what Spaces is using: the config's value, else the default. A config that Spaces can't load as a whole, because one value in it isn't valid or it isn't TOML, is not used at all, so every setting is its default (and `get` warns of it) until that is fixed. A `tabs.style` that is neither style doesn't spoil the file: it is read as `browser`, with a warning, and the rest counts.
+
 `set` and `unset` change only that key: the rest of `config.toml`, comments included, stays as it is, a symlinked file is written through, and its mode is kept. A key that isn't a setting, or a value it can't have, is an error and leaves the file as it was. `set` makes `config.toml` if there isn't one; `unset` of a key that isn't in the file does nothing, and a table that it leaves empty goes too (a comment above it stays), unless it has a comment on its own line.
 
-`schema --json` prints `{ "version": 1, "sections": [...], "settings": [...] }`, each setting being `key`, `section`, `section_title`, `label`, `help`, `type` (`bool`, `choice` or `multi`), `default` and `value` (the current one), and for a choice or a list `options` (each `value`, `label` and an `icon` where it has one: a name in the icon theme) an option's `group` where it has one, and for a list `none` (whether the empty list is one of its values) and `groups` (each group's `name` and whether the panel draws it as a `grid`). A setting whose value in the file isn't valid has the default as its `value` and a `problem` saying so; `set` replaces it. Only the options that can be used are listed: an agent that isn't installed isn't. It is what the [Settings screen](sidebar.md#settings) is drawn from, and it runs `set` for each change.
+`schema --json` prints `{ "version": 1, "sections": [...], "settings": [...] }`, each setting being `key`, `section`, `section_title`, `label`, `help`, `type` (`bool`, `choice` or `multi`), `default` and `value` (the current one), and for a choice or a list `options` (each `value`, `label` and an `icon` where it has one: a name in the icon theme) an option's `group` where it has one, and for a list `none` (whether the empty list is one of its values) and `groups` (each group's `name` and whether the panel draws it as a `grid`). `value` is what Spaces is using. When the config can't be loaded as a whole, every setting has the default as its `value` and a `problem` saying that Spaces is using the defaults until the file is fixed, and naming the setting at fault; a `tabs.style` that is neither style has `browser` and a `problem` of its own. `set` replaces a bad value. Only the options that can be used are listed: an agent that isn't installed isn't. It is what the [Settings screen](sidebar.md#settings) is drawn from, and it runs `set` for each change.
 
 ## Status
 

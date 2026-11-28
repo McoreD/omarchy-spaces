@@ -17,10 +17,14 @@ use crate::name;
 /// Replaces a file in one step, so a reader never sees half of it. Writing
 /// back what was read takes a lock too (`lock`), so two `space` processes
 /// racing on a keypress don't undo each other's change.
-/// A symlink is written through to its target, and the file keeps its mode.
+/// A symlink is written through to its target (a dangling one makes the
+/// target), and the file keeps its mode, from the moment it exists.
 pub fn write_atomic(path: &Path, contents: &str) -> Result<()> {
-    let target = fs::canonicalize(path).ok();
-    let path = target.as_deref().unwrap_or(path);
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+    let path = resolve_links(path)?;
+    let path = path.as_path();
     let dir = path.parent().expect("state files live in a directory");
     fs::create_dir_all(dir).with_context(|| format!("can't create {}", dir.display()))?;
     let tmp = dir.join(format!(
@@ -28,11 +32,48 @@ pub fn write_atomic(path: &Path, contents: &str) -> Result<()> {
         path.file_name().unwrap().to_string_lossy(),
         std::process::id()
     ));
-    fs::write(&tmp, contents).with_context(|| format!("can't write {}", tmp.display()))?;
-    if let Ok(meta) = fs::metadata(path) {
-        let _ = fs::set_permissions(&tmp, meta.permissions());
+    let mode = fs::metadata(path).map_or(0o666, |meta| meta.permissions().mode() & 0o7777);
+    let _ = fs::remove_file(&tmp);
+    let mut file = File::options()
+        .write(true)
+        .create_new(true)
+        .mode(mode)
+        .open(&tmp)
+        .with_context(|| format!("can't write in {}", dir.display()))?;
+    if let Err(e) = file.write_all(contents.as_bytes()) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e).with_context(|| format!("can't write {}", tmp.display()));
     }
-    fs::rename(&tmp, path).with_context(|| format!("can't write {}", path.display()))
+    // The umask took bits off the mode the file was made with; the file it
+    // replaces had them.
+    if fs::metadata(path).is_ok() {
+        let _ = file.set_permissions(fs::Permissions::from_mode(mode));
+    }
+    drop(file);
+    fs::rename(&tmp, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        anyhow::Error::new(e).context(format!("can't write {}", path.display()))
+    })
+}
+
+/// Where a write to `path` lands: the end of a chain of symlinks, which may
+/// not exist yet.
+fn resolve_links(path: &Path) -> Result<PathBuf> {
+    let mut path = path.to_path_buf();
+    for _ in 0..40 {
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                let to = fs::read_link(&path)
+                    .with_context(|| format!("can't read the link {}", path.display()))?;
+                path = match path.parent() {
+                    Some(parent) => parent.join(to),
+                    None => to,
+                };
+            }
+            _ => return Ok(path),
+        }
+    }
+    anyhow::bail!("too many links from {}", path.display())
 }
 
 /// Reads a state file, empty when it doesn't exist yet.
@@ -287,6 +328,20 @@ mod tests {
         assert_eq!(fs::read_to_string(&real).unwrap(), "new");
         let mode = fs::metadata(&real).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
+    }
+
+    #[test]
+    fn write_atomic_through_a_dangling_symlink_makes_the_target() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("dotfiles/config.toml");
+        fs::create_dir_all(real.parent().unwrap()).unwrap();
+        let link = dir.path().join("config.toml");
+        symlink("dotfiles/config.toml", &link).unwrap();
+
+        write_atomic(&link, "new").unwrap();
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(fs::read_to_string(&real).unwrap(), "new");
     }
 
     #[test]
