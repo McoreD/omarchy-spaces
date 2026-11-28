@@ -235,8 +235,8 @@ pub(super) fn switch(hypr: &Hypr, target: &str) -> Result<()> {
     // you left it.
     if active.windows == 0
         && here.space() != HOME
-        && !hypr
-            .workspaces()?
+        && let Ok(workspaces) = hypr.workspaces()
+        && !workspaces
             .iter()
             .any(|ws| name::locate(ws.id, &ws.name).space() == here.space())
     {

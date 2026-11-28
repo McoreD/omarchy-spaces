@@ -44,7 +44,7 @@ A tab is found by its name, as the bar shows it, never by a `name:` selector mad
 
 ## An empty space
 
-A space is the workspaces and windows Hyprland has with its name (`src/live.rs`), so one with no window exists only while Hyprland keeps a workspace of it: that of a monitor that shows it. `space new` with nothing to open (`src/newspace.rs`) just goes to the new space's first tab, which Hyprland makes as you arrive, and drops the workspace when you leave it empty. Nothing else keeps it or ends it: its folder is in `spaces.json` from the start, which names it, and `space watch` prunes the entry once the workspace is gone, as for any space that ends. `space emptied` only runs as a window closes, and `space renumber` only closes gaps between a space's tabs, so neither touches it while you are on it. `switch` forgets where you left a space that ended so.
+A space is the workspaces and windows Hyprland has with its name (`src/live.rs`), so one with no window exists only while Hyprland keeps a workspace of it: that of a monitor that shows it. `space new` with nothing to open (`src/newspace.rs`) just goes to the new space's first tab, which Hyprland makes as you arrive, and drops the workspace when you leave it empty. Nothing else keeps it or ends it: its folder is in `spaces.json` from the start, which names it, and `space watch` prunes the entry once the workspace is gone, as for any space that ends. `space renumber` only closes gaps between a space's tabs, so it doesn't touch it while you are on it. `switch` forgets where you left a space that ended so.
 
 What a new space opens is read from the config as it opens (`[new_space]`), and Omarchy's agents from `omarchy-default-agent`'s own list (`src/newspace.rs`).
 

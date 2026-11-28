@@ -44,16 +44,35 @@ pub fn agents() -> Vec<Agent> {
     parse_agents(&script, installed)
 }
 
+/// Where Omarchy keeps its scripts when its folder isn't on the PATH.
+const SHIPPED: &str = "/usr/share/omarchy/bin";
+
 fn default_agent_script() -> Option<PathBuf> {
-    let on_path = std::env::var_os("PATH").and_then(|path| {
+    let script = bin("omarchy-default-agent");
+    let script = PathBuf::from(script);
+    if script.is_absolute() {
+        return script.is_file().then_some(script);
+    }
+    std::env::var_os("PATH").and_then(|path| {
         std::env::split_paths(&path)
-            .map(|dir| dir.join("omarchy-default-agent"))
+            .map(|dir| dir.join(&script))
             .find(|script| script.is_file())
-    });
-    on_path.or_else(|| {
-        let shipped = PathBuf::from("/usr/share/omarchy/bin/omarchy-default-agent");
-        shipped.is_file().then_some(shipped)
     })
+}
+
+/// An Omarchy script as a command: its name if it is on the PATH, else where
+/// Omarchy ships it, if it is there. The list of agents and their launch use
+/// the same, so an agent that is listed is launched.
+pub fn bin(name: &str) -> String {
+    if launch::on_path(name) {
+        return name.to_string();
+    }
+    let shipped = format!("{SHIPPED}/{name}");
+    if PathBuf::from(&shipped).is_file() {
+        shipped
+    } else {
+        name.to_string()
+    }
 }
 
 /// The agents `omarchy-default-agent`'s text lists. `local` is a way to run
@@ -79,19 +98,39 @@ fn is_id(id: &str) -> bool {
         .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-/// Whether the agent's command is on the PATH, not counting the account
-/// dispatchers Omarchy puts in front of it, which aren't the agent itself.
+/// Whether the agent is installed, as Omarchy decides it
+/// (`omarchy-install-ai-cli --check`): its command is on the PATH, not
+/// counting the account dispatchers Omarchy puts in front of it, which aren't
+/// the agent itself. The folders where an agent's own installer puts it are
+/// looked in too, as the PATH of the sidebar, which runs `space new`, may not
+/// have them. OpenClaw counts when its package is, as `omarchy-agent` has it.
 fn installed(id: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|path| {
-        std::env::split_paths(&path)
-            .filter(|dir| !dir.ends_with(".local/share/omarchy/agent-accounts/bin"))
-            .any(|dir| dir.join(id).is_file())
-    })
+    let home = paths::home();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let usual = [".local/bin", ".bun/bin", ".local/share/mise/shims"].map(|dir| home.join(dir));
+    let found = std::env::split_paths(&path)
+        .chain(usual)
+        .filter(|dir| !dir.ends_with(".local/share/omarchy/agent-accounts/bin"))
+        .any(|dir| is_executable(&dir.join(id)));
+    found
+        || (id == "openclaw"
+            && std::process::Command::new("pacman")
+                .args(["-Q", "openclaw"])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success()))
+}
+
+fn is_executable(path: &std::path::Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.metadata()
+        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
 }
 
 /// What `values` mean, as items. A value Spaces doesn't know, or an agent or
 /// Files that isn't installed, has its say in `problems`, and isn't opened.
-/// Each opens once.
+/// One listed twice opens twice.
 pub fn resolve(
     values: &[String],
     agents: &[Agent],
@@ -120,9 +159,7 @@ pub fn resolve(
                 }
             },
         };
-        if let Some(item) = item
-            && !items.contains(&item)
-        {
+        if let Some(item) = item {
             items.push(item);
         }
     }
@@ -194,10 +231,11 @@ fn items_for(values: &[String]) -> Vec<Item> {
 /// so the rest open.
 fn without_none(values: &[String]) -> (Vec<String>, bool) {
     let is_none = |value: &String| value.trim().eq_ignore_ascii_case(NONE);
-    if values.len() == 1 && is_none(&values[0]) {
-        return (Vec::new(), false);
-    }
     let rest: Vec<String> = values.iter().filter(|v| !is_none(v)).cloned().collect();
+    if rest.is_empty() {
+        // Only `none`, however many.
+        return (rest, false);
+    }
     let mixed = rest.len() != values.len();
     (rest, mixed)
 }
@@ -239,7 +277,7 @@ mod tests {
             without_none(&words(&["files", "none", "claude"])),
             (words(&["files", "claude"]), true)
         );
-        assert_eq!(without_none(&words(&["none", "none"])), (Vec::new(), true));
+        assert_eq!(without_none(&words(&["none", "none"])), (Vec::new(), false));
         assert_eq!(items_for(&words(&["none"])), []);
     }
 
@@ -253,7 +291,12 @@ mod tests {
         );
         assert_eq!(
             items,
-            [Item::Terminal, Item::Files, Item::Agent("claude".into())]
+            [
+                Item::Terminal,
+                Item::Files,
+                Item::Agent("claude".into()),
+                Item::Agent("claude".into())
+            ]
         );
         assert_eq!(
             problems,
