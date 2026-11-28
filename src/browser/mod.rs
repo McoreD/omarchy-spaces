@@ -262,14 +262,14 @@ pub fn known_process(pid: u32) -> Known {
 }
 
 impl Known {
-    pub fn new(profiles: Vec<Browser>, noted: Vec<(Browser, &str)>) -> Self {
+    pub fn new(profiles: Vec<Browser>, noted: Vec<(Browser, String)>) -> Self {
         let noted = noted
             .into_iter()
             .enumerate()
             .map(|(id, (browser, title))| Noted {
                 id: id as i32,
                 browser,
-                title: title.to_string(),
+                title,
             })
             .collect();
         Known { profiles, noted }
@@ -285,39 +285,28 @@ impl Known {
         &self.profiles
     }
 
-    /// The profile a window is of, when it's sure: the only one there is, or
-    /// the only one whose windows have its title. A title of none, or of
-    /// several profiles' (as "New Tab" is), says nothing.
-    pub fn profile_of(&self, title: &str) -> Option<Browser> {
-        if let [only] = self.profiles.as_slice() {
-            return Some(only.clone());
+    /// The profile a window is of, when it's sure: the only profile with a
+    /// window noted under exactly its page's title (its class's brand taken
+    /// off), and no more windows of the process, of any space, with that
+    /// title (`same`) than are noted with it. A title of none, of several
+    /// profiles' (as "New Tab" is), or that the files don't have yet says
+    /// nothing, so a new window is opened, whether there is one profile or
+    /// more: the files may not list them all.
+    pub fn profile_of(&self, class: &str, title: &str, same: usize) -> Option<Browser> {
+        let page = page_title(class, title)?;
+        let with: Vec<&Noted> = self.noted.iter().filter(|n| n.title == page).collect();
+        if same > with.len() {
+            return None;
         }
-        let window = Window {
-            address: String::new(),
-            pid: 0,
-            class: String::new(),
-            title: title.to_string(),
-            opened: 0,
-        };
-        let suffix = suffix(&[&window], &self.noted);
-        let stripped = title.strip_suffix(&suffix).unwrap_or(title);
-        let mut found: Vec<&Browser> = Vec::new();
-        for n in &self.noted {
-            if !n.title.is_empty()
-                && (stripped == n.title || title == n.title)
-                && !found.iter().any(|b| b.profile == n.browser.profile)
-            {
-                found.push(&n.browser);
-            }
+        let mut profiles = with.iter().map(|n| &n.browser.profile);
+        let first = profiles.next()?;
+        if profiles.any(|other| other != first) {
+            return None;
         }
-        match found.as_slice() {
-            [one] => self
-                .profiles
-                .iter()
-                .find(|p| p.profile == one.profile && p.name == one.name)
-                .cloned(),
-            _ => None,
-        }
+        self.profiles
+            .iter()
+            .find(|p| &p.profile == first && p.name == with[0].browser.name)
+            .cloned()
     }
 }
 

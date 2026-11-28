@@ -174,13 +174,23 @@ fn browser_windows<'a>(
             let pid = u32::try_from(client.pid).ok()?;
             let process = processes.entry(pid).or_insert_with(|| identify(pid));
             let first = process.profiles().first()?;
+            let same = clients
+                .iter()
+                .filter(|c| c.pid == client.pid && c.title == client.title)
+                .count();
+            // A web app has no profile to tell, nor tabs.
+            let known = if browser::is_web_app(&client.class) {
+                None
+            } else {
+                process.profile_of(&client.class, &client.title, same)
+            };
             Some(Window {
                 client,
                 browser: Browser {
                     profile: None,
                     ..first.clone()
                 },
-                known: process.profile_of(&client.title),
+                known,
             })
         })
         .collect()
@@ -192,7 +202,11 @@ fn browser_windows<'a>(
 /// to choose.
 fn recent_browser(windows: &[Window], had: Option<&Browser>) -> Option<Browser> {
     let first = windows.first()?;
-    if let Some(known) = windows.iter().find_map(|w| w.known.as_ref()) {
+    if let Some(known) = windows
+        .iter()
+        .filter(|w| w.browser.name == first.browser.name)
+        .find_map(|w| w.known.as_ref())
+    {
         return Some(known.clone());
     }
     Some(
@@ -311,6 +325,7 @@ mod tests {
             // Kitty's own process; the browser's otherwise, web apps too.
             "pid": if class == "kitty" { 200 } else { 100 },
             "class": class,
+            "title": format!("Page {address} - Google Chrome"),
             "focusHistoryID": focus,
             "workspace": { "id": 5, "name": workspace },
         }))
@@ -331,7 +346,12 @@ mod tests {
     /// What identifies a process: Chrome's is 100, with one profile.
     fn identify(pid: u32) -> browser::Known {
         if pid == 100 {
-            browser::Known::new(vec![chrome("Default")], Vec::new())
+            // Each window's page is in its session file.
+            let noted = ["0x1", "0x2", "0x3", "0x4", "0x5"]
+                .iter()
+                .map(|a| (chrome("Default"), format!("Page {a}")))
+                .collect();
+            browser::Known::new(vec![chrome("Default")], noted)
         } else {
             browser::Known::default()
         }
@@ -417,7 +437,7 @@ mod tests {
             vec![chrome("Default"), chrome("Profile 3")],
             titles
                 .iter()
-                .map(|(profile, title)| (chrome(profile), *title))
+                .map(|(profile, title)| (chrome(profile), title.to_string()))
                 .collect(),
         )
     }
@@ -439,13 +459,7 @@ mod tests {
                 "Mail - Google Chrome",
             ),
         ];
-        let known = || {
-            two_profiles(&[
-                ("Default", "Mail"),
-                ("Profile 3", "Docs"),
-                ("Default", "Docs elsewhere"),
-            ])
-        };
+        let known = || two_profiles(&[("Default", "Mail"), ("Profile 3", "Docs")]);
         let here = browser_windows(&clients, "s1", |_| known());
         // The window used last is Profile 3's: it takes the tab, and the
         // profile is passed on.
@@ -456,6 +470,105 @@ mod tests {
             address(tab_window(&here, &chrome("Default"))),
             Some("0x2".into())
         );
+    }
+
+    #[test]
+    fn a_title_must_be_the_pages_whole_not_the_start_of_it() {
+        let clients = [titled(
+            client("0x1", "s1:1", "google-chrome", 0),
+            "Mail - Inbox - Google Chrome",
+        )];
+        let here = browser_windows(&clients, "s1", |_| two_profiles(&[("Default", "Mail")]));
+        assert!(here[0].known.is_none());
+        // Nor another brand's.
+        let clients = [titled(
+            client("0x1", "s1:1", "google-chrome", 0),
+            "Mail - Brave",
+        )];
+        let here = browser_windows(&clients, "s1", |_| two_profiles(&[("Default", "Mail")]));
+        assert!(here[0].known.is_none());
+    }
+
+    #[test]
+    fn a_title_more_windows_have_than_are_noted_is_not_told() {
+        // Another space's window has the title too, and the files note one.
+        let mut other = titled(
+            client("0x2", "s2:1", "google-chrome", 1),
+            "Docs - Google Chrome",
+        );
+        other.address = "0x2".into();
+        let clients = [
+            titled(
+                client("0x1", "s1:1", "google-chrome", 0),
+                "Docs - Google Chrome",
+            ),
+            other,
+        ];
+        let here = browser_windows(&clients, "s1", |_| two_profiles(&[("Profile 3", "Docs")]));
+        assert!(here[0].known.is_none());
+        let here = browser_windows(&clients, "s1", |_| {
+            two_profiles(&[("Profile 3", "Docs"), ("Profile 3", "Docs")])
+        });
+        assert_eq!(here[0].known, Some(chrome("Profile 3")));
+    }
+
+    #[test]
+    fn one_profile_is_no_surer_than_its_titles() {
+        let clients = [client("0x1", "s1:1", "google-chrome", 0)];
+        let one =
+            |titles: Vec<(Browser, String)>| browser::Known::new(vec![chrome("Default")], titles);
+        let here = browser_windows(&clients, "s1", |_| one(Vec::new()));
+        assert!(
+            here[0].known.is_none(),
+            "the files may not list every profile"
+        );
+        assert!(tab_window(&here, &chrome("Default")).is_none());
+    }
+
+    #[test]
+    fn a_web_app_is_of_no_profile_and_another_browser_is_not_the_recent_one() {
+        let clients = [
+            titled(
+                client("0x1", "s1:1", "chrome-app.hey.com__-Default", 0),
+                "Hey - Google Chrome",
+            ),
+            client("0x2", "s1:2", "google-chrome", 1),
+        ];
+        let here = browser_windows(&clients, "s1", |_| {
+            browser::Known::new(
+                vec![chrome("Default")],
+                vec![
+                    (chrome("Default"), "Hey".into()),
+                    (chrome("Default"), "Page 0x2".into()),
+                ],
+            )
+        });
+        assert!(here[0].known.is_none());
+        assert_eq!(here[1].known, Some(chrome("Default")));
+        // The most recent window is Firefox's, whose windows aren't sure: not
+        // Chrome's profile from an older one.
+        let mut firefox = chrome("Default");
+        firefox.name = "firefox".into();
+        let windows = vec![
+            Window {
+                client: &clients[0],
+                browser: Browser {
+                    profile: None,
+                    ..firefox
+                },
+                known: None,
+            },
+            Window {
+                client: &clients[1],
+                browser: Browser {
+                    profile: None,
+                    ..chrome("Default")
+                },
+                known: Some(chrome("Default")),
+            },
+        ];
+        let recent = recent_browser(&windows, None).unwrap();
+        assert_eq!((recent.name.as_str(), recent.profile), ("firefox", None));
     }
 
     #[test]
