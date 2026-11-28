@@ -12,6 +12,19 @@ A key bound to `spaces.toggle_rail()` hides the rail, so your windows reach the 
 
 Click the logo above the rail, or press a key bound to `spaces.toggle_sidebar()`, to expand it and see each space's name. Your windows and the bar's tabs slide aside to reveal it, and the keyboard stays with your windows. A key bound to `spaces.find_space()` searches it, expanding it first if it's collapsed. See [Keys](keys.md).
 
+## Settings
+
+With the sidebar expanded, the gear beside its toggle opens the Settings screen, beside the sidebar. It lists Spaces' settings by section, each with its name and a line of help:
+
+- **Restore**: whether your spaces, the agents' conversations and the browser's windows come back after a restart (see [Restoring your spaces](restore.md)).
+- **Sounds**: whether to play a sound when an agent needs you or finishes unseen.
+
+A switch is a tick box and a choice, where a setting has one, is a list of radio rows. Each change is saved to `~/.config/omarchy-spaces/config.toml` as you make it (`space config set`), leaving the rest of the file as it is, and the screen shows what the file says each time it opens. If a change can't be saved, the reason shows under that setting. If the file has a value that isn't valid for a setting, that setting shows its default with a note, and changing it replaces the bad value; the other settings are read as usual. Up and Down move through the rows (the section titles are skipped) and, in a grid of icons, by a row of them, with Left and Right moving along it; Space or Enter changes the one under the cursor, a click does too, and Escape or a click outside closes the screen. The list scrolls when it is longer than the screen. `omarchy-shell shell call com.t4t5.spaces settings ''` opens it, or closes it if it's open.
+
+The screen is drawn from `space config schema --json`, so a setting that command lists is on it with nothing else to add. `sounds.done` and `sounds.waiting`, which are paths, are for the config file only.
+
+See [Configuration](configuration.md) for what each setting does, and [`space config`](cli.md#settings) to change them from a script.
+
 ## Icons
 
 Right-click a space to give its badge an icon in place of its letters: a Nerd Font glyph, an emoji, or a custom image file (`png`, `svg`, `jpg`, `webp`, `ico`). Tab switches between glyphs and emoji, type to search both at once, or click **Choose image from Files…** (or press `Ctrl+O`) to pick a logo from Files. The badge shows the icon under the cursor until you pick one.
@@ -21,10 +34,10 @@ Right-click a space to give its badge an icon in place of its letters: a Nerd Fo
 With the tabs first in the left section of a bar along the top or bottom of the screen, the sidebar's header is on the bar, over the rail:
 
 - The Omarchy logo expands or collapses the sidebar.
-- When the sidebar is expanded, its title shows beside the logo, with a toggle at its right edge.
+- When the sidebar is expanded, its title shows beside the logo, with the settings gear and a toggle at its right edge.
 - A right-click on the logo opens the Omarchy menu.
 
-Anywhere else, the sidebar has its header, with the toggle, at its own top.
+Anywhere else, the sidebar has its header, with the gear and the toggle, at its own top.
 
 ## Keeping Omarchy's menu on the bar
 

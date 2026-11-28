@@ -81,6 +81,31 @@ Item {
   property string pickingFileFor: ""
   readonly property string pickIconScript: String(Qt.resolvedUrl("pick-icon.py")).replace(/^file:\/\//, "")
 
+  // The Settings screen (SettingsPanel.qml): whether it is open, where, the
+  // settings `space config schema` lists (Spaces.parseSchema), the rows they
+  // make (Spaces.settingsItems), and their values now by key. The file is the
+  // settings': it is read as the panel opens, and what you change is written
+  // with `space config set`, shown at once meanwhile.
+  property bool settingsOpen: false
+  property var settingsScreen: null
+  property var settingsList: []
+  property var settingsItems: []
+  property var settingsValues: ({})
+  // The writes still to do, the argument of each by key, and the key being
+  // written.
+  property var pendingWrites: ({})
+  property string writingKey: ""
+  // How many changes there have been, and how many there were when the read
+  // that is running started: one begun before a change is stale
+  // (Spaces.readCounts). Another read once it ends, if one was wanted meanwhile.
+  property int ticks: 0
+  property int readAt: 0
+  property bool readAgain: false
+  // Why the last write of each setting failed, by key, and why the settings
+  // couldn't be read, for the panel.
+  property var settingsErrors: ({})
+  property string settingsReadError: ""
+
   readonly property string home: Quickshell.env("HOME") || ""
   // The colours spaces' badges take, from the theme's colors.toml.
   property var palette: Spaces.DEFAULT_PALETTE
@@ -121,6 +146,7 @@ Item {
   }
 
   function placeMenu(x, y, screen) {
+    root.closeSettings()
     root.closeMenu()
     root.endNaming(false)
     root.closeIconPicker()
@@ -128,6 +154,125 @@ Item {
     root.menuX = x
     root.menuY = y
     root.menuScreen = screen || (root.sidebar ? root.sidebar.screen : null) || root.focusedScreen()
+  }
+
+  // Opens the Settings screen on `screen`, beside the sidebar.
+  function openSettings(screen) {
+    root.closeMenu()
+    root.endNaming(false)
+    root.closeIconPicker()
+    if (root.sidebar) root.sidebar.cancelSearch()
+    root.settingsScreen = screen || (root.sidebar ? root.sidebar.screen : null) || root.focusedScreen()
+    root.settingsErrors = ({})
+    root.settingsOpen = true
+    root.readSettings()
+  }
+
+  function closeSettings() {
+    root.settingsOpen = false
+  }
+
+  function readSettings() {
+    if (schemaProc.running) {
+      root.readAgain = true
+    } else {
+      root.readAt = root.ticks
+      schemaProc.running = true
+    }
+  }
+
+  function settingNamed(key) {
+    for (var i = 0; i < root.settingsList.length; i++) {
+      if (root.settingsList[i].key === key) return root.settingsList[i]
+    }
+    return null
+  }
+
+  // Changes one setting: `optionValue` is the option that was ticked or
+  // picked (a switch has none). Written at once, shown meanwhile.
+  function changeSetting(key, optionValue) {
+    var setting = root.settingNamed(key)
+    if (!setting) return
+    var value = Spaces.toggled(setting, root.settingsValues[key], optionValue)
+    var values = {}
+    Object.keys(root.settingsValues).forEach(function(other) { values[other] = root.settingsValues[other] })
+    values[key] = value
+    root.settingsValues = values
+    root.ticks++
+    var errors = {}
+    Object.keys(root.settingsErrors).forEach(function(other) { if (other !== key) errors[other] = root.settingsErrors[other] })
+    root.settingsErrors = errors
+    var pending = {}
+    Object.keys(root.pendingWrites).forEach(function(other) { pending[other] = root.pendingWrites[other] })
+    pending[key] = Spaces.settingArg(setting, value)
+    root.pendingWrites = pending
+    if (root.writingKey === "") root.writeNext()
+  }
+
+  // Writes the next waiting setting, if any. One at a time, each with the
+  // newest of what was asked for it.
+  function writeNext() {
+    var keys = Object.keys(root.pendingWrites)
+    if (keys.length === 0) return false
+    var key = keys[0]
+    var arg = root.pendingWrites[key]
+    var pending = {}
+    keys.forEach(function(other) { if (other !== key) pending[other] = root.pendingWrites[other] })
+    root.pendingWrites = pending
+    root.writingKey = key
+    writeProc.command = ["space", "config", "set", key, arg]
+    writeProc.running = true
+    return true
+  }
+
+  function fail(key, why) {
+    var errors = {}
+    Object.keys(root.settingsErrors).forEach(function(other) { errors[other] = root.settingsErrors[other] })
+    errors[key] = why
+    root.settingsErrors = errors
+  }
+
+  Process {
+    id: schemaProc
+    command: ["space", "config", "schema", "--json"]
+    stdout: StdioCollector {
+      // Not over what you changed since it was asked.
+      onStreamFinished: {
+        if (!Spaces.readCounts(root.readAt, root.ticks, root.writingKey !== "" || Object.keys(root.pendingWrites).length > 0)) return
+        var list = Spaces.parseSchema(text)
+        var items = Spaces.settingsItems(list)
+        root.settingsList = list
+        root.settingsValues = Spaces.schemaValues(list)
+        // The same rows stay as they are, so the view doesn't move.
+        if (!Spaces.sameItems(items, root.settingsItems)) root.settingsItems = items
+      }
+    }
+    stderr: StdioCollector {
+      id: schemaErrors
+    }
+    onExited: function(code) {
+      root.settingsReadError = code === 0 ? "" : (String(schemaErrors.text || "").trim() || "Couldn't read the settings")
+      if (!root.readAgain) return
+      root.readAgain = false
+      root.readSettings()
+    }
+  }
+
+  Process {
+    id: writeProc
+    stderr: StdioCollector {
+      id: writeErrors
+    }
+    onExited: function(code) {
+      var key = root.writingKey
+      root.writingKey = ""
+      if (code !== 0) {
+        var why = String(writeErrors.text || "").trim()
+        console.warn("omarchy-spaces: space config set " + key + " failed: " + why)
+        root.fail(key, why || "Couldn't save the setting")
+      }
+      if (!root.writeNext()) root.readSettings()
+    }
   }
 
   function closeMenu() {
