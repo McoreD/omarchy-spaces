@@ -128,6 +128,10 @@ enum Cmd {
         #[arg(long)]
         sounds: bool,
     },
+    /// Read or change Spaces' settings in ~/.config/omarchy-spaces/config.toml
+    /// without touching the rest of the file.
+    #[command(subcommand)]
+    Config(ConfigCmd),
     /// Run as the program of a terminal that's restored: your own shell, in
     /// the conversation that was in it.
     #[command(hide = true)]
@@ -143,6 +147,46 @@ enum Cmd {
     /// Move the focused window to another space or tab.
     #[command(subcommand)]
     Window(WindowCmd),
+}
+
+#[derive(Subcommand)]
+enum ConfigCmd {
+    /// Print a setting's value: what the config has, else the default.
+    Get {
+        /// The setting, as `section.name` in the config; `space config schema`
+        /// lists them.
+        #[arg(value_parser = config_key)]
+        key: String,
+        /// Print it as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Set a setting: true or false (or on, off) for a switch, one of its
+    /// choices, or for a list a comma-separated list of them, or `none`.
+    Set {
+        #[arg(value_parser = config_key)]
+        key: String,
+        #[arg(value_name = "VALUE", allow_hyphen_values = true)]
+        value: String,
+    },
+    /// Take a setting out of the config, so it is the default again.
+    Unset {
+        #[arg(value_parser = config_key)]
+        key: String,
+    },
+    /// Print every setting, with its options, default and current value, as
+    /// JSON: what the settings panel is drawn from.
+    Schema {
+        /// Print JSON (it always is).
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+fn config_key(raw: &str) -> Result<String, String> {
+    omarchy_spaces::settings::find(raw)
+        .map(|setting| setting.key.to_string())
+        .map_err(|e| e.to_string())
 }
 
 #[derive(Subcommand)]
@@ -330,6 +374,17 @@ fn space_target(raw: &str) -> Result<commands::SpaceTarget, String> {
     Ok(commands::SpaceTarget::of(raw))
 }
 
+fn run_config(command: ConfigCmd) -> anyhow::Result<()> {
+    use omarchy_spaces::settings;
+    match command {
+        ConfigCmd::Get { key, json } => println!("{}", settings::get(&key, json)?),
+        ConfigCmd::Set { key, value } => settings::set(&key, &value)?,
+        ConfigCmd::Unset { key } => settings::unset(&key)?,
+        ConfigCmd::Schema { .. } => println!("{}", settings::schema_json()?),
+    }
+    Ok(())
+}
+
 fn run_tab(command: TabCmd) -> anyhow::Result<()> {
     match command {
         TabCmd::New {
@@ -380,6 +435,7 @@ fn main() -> ExitCode {
             | Cmd::Current { .. }
             | Cmd::Events { .. }
             | Cmd::Meta(MetaCmd::Get { .. })
+            | Cmd::Config(ConfigCmd::Get { .. })
             | Cmd::Status(..)
             | Cmd::Watch { .. }
             | Cmd::Shell
@@ -400,6 +456,7 @@ fn main() -> ExitCode {
             json,
             command,
         }),
+        Cmd::Config(command) => run_config(command),
         Cmd::Current { json } => commands::current(json),
         Cmd::Go { space } => commands::go(space),
         Cmd::Next => commands::step(true),

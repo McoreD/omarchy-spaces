@@ -4782,3 +4782,146 @@ exit 0
         "status file should be cleared on shell exit: {remaining:?}"
     );
 }
+
+#[test]
+fn config_gets_sets_and_unsets_every_kind_of_setting() {
+    let env = Env::new();
+    let file = env.home().join(".config/omarchy-spaces/config.toml");
+    let text = || fs::read_to_string(&file).unwrap();
+
+    // Defaults, with no file.
+    assert_eq!(env.ok(&["config", "get", "restore.auto"]), "true\n");
+    assert_eq!(env.ok(&["config", "get", "sounds.enabled"]), "false\n");
+    assert_eq!(
+        env.ok(&["config", "get", "sounds.enabled", "--json"]),
+        "false\n"
+    );
+
+    let before = "# mine\n[restore]\nauto = true # keep\n\n[sounds]\ndone = \"~/d.oga\"\n";
+    env.write_config(before);
+    env.ok(&["config", "set", "restore.auto", "off"]);
+    assert_eq!(text(), before.replace("auto = true", "auto = false"));
+    assert_eq!(env.ok(&["config", "get", "restore.auto"]), "false\n");
+    env.ok(&["config", "set", "sounds.enabled", "ON"]);
+    assert_eq!(
+        text(),
+        "# mine\n[restore]\nauto = false # keep\n\n[sounds]\ndone = \"~/d.oga\"\nenabled = true\n"
+    );
+    assert_eq!(env.ok(&["config", "get", "sounds.enabled"]), "true\n");
+
+    // Unset takes the key out and nothing else.
+    env.ok(&["config", "unset", "sounds.enabled"]);
+    env.ok(&["config", "unset", "restore.auto"]);
+    assert_eq!(text(), "# mine\n\n[sounds]\ndone = \"~/d.oga\"\n");
+    assert_eq!(env.ok(&["config", "get", "restore.auto"]), "true\n");
+    let same = text();
+    env.ok(&["config", "unset", "restore.browsers"]);
+    assert_eq!(text(), same, "not there, so untouched");
+
+    // Mistakes change nothing and fail.
+    let err = env.fails(&["config", "set", "restore.auto", "maybe"]);
+    assert!(err.contains("isn't a value for restore.auto"), "{err}");
+    let err = env.fails(&["config", "set", "sounds.done", "x"]);
+    assert!(err.contains("no setting 'sounds.done'"), "{err}");
+    let err = env.fails(&["config", "unset", "nosuch.key"]);
+    assert!(err.contains("no setting 'nosuch.key'"), "{err}");
+    let err = env.fails(&["config", "get", "nosuch.key"]);
+    assert!(err.contains("no setting 'nosuch.key'"), "{err}");
+    assert_eq!(text(), same);
+
+    // A file that can't be read is left as it is.
+    env.write_config("[restore\nauto = 1\n");
+    env.fails(&["config", "set", "restore.auto", "true"]);
+    env.fails(&["config", "unset", "restore.auto"]);
+    assert_eq!(text(), "[restore\nauto = 1\n");
+}
+
+#[test]
+fn a_bad_value_still_leaves_the_settings_readable_and_fixable() {
+    let env = Env::new();
+    env.write_config("[sounds]\nenabled = \"yes\"\n[restore]\nauto = false\n");
+    let schema: Value = serde_json::from_str(&env.ok(&["config", "schema", "--json"])).unwrap();
+    let settings = schema["settings"].as_array().unwrap();
+    assert_eq!(settings.len(), 4);
+    let sounds = settings
+        .iter()
+        .find(|s| s["key"] == "sounds.enabled")
+        .unwrap();
+    assert!(sounds["problem"].as_str().unwrap().contains("isn't valid"));
+    let auto = settings
+        .iter()
+        .find(|s| s["key"] == "restore.auto")
+        .unwrap();
+    assert_eq!(auto["value"], false);
+
+    env.ok(&["config", "set", "sounds.enabled", "true"]);
+    let text = fs::read_to_string(env.home().join(".config/omarchy-spaces/config.toml")).unwrap();
+    assert_eq!(text, "[sounds]\nenabled = true\n[restore]\nauto = false\n");
+    let schema: Value = serde_json::from_str(&env.ok(&["config", "schema", "--json"])).unwrap();
+    assert!(schema["settings"][3].get("problem").is_none());
+}
+
+#[test]
+fn config_writes_through_a_symlink_and_keeps_the_mode() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let env = Env::new();
+    let real = env.home().join("dotfiles/config.toml");
+    fs::create_dir_all(real.parent().unwrap()).unwrap();
+    fs::write(&real, "[restore]\nauto = true\n").unwrap();
+    fs::set_permissions(&real, fs::Permissions::from_mode(0o600)).unwrap();
+    let dir = env.home().join(".config/omarchy-spaces");
+    fs::create_dir_all(&dir).unwrap();
+    symlink(&real, dir.join("config.toml")).unwrap();
+
+    env.ok(&["config", "set", "restore.auto", "false"]);
+    assert!(
+        fs::symlink_metadata(dir.join("config.toml"))
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(
+        fs::read_to_string(&real).unwrap(),
+        "[restore]\nauto = false\n"
+    );
+    assert_eq!(
+        fs::metadata(&real).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+}
+
+#[test]
+fn config_schema_lists_every_setting_with_its_value() {
+    let env = Env::new();
+    env.write_config("[restore]\nbrowsers = false\n");
+    let schema: Value = serde_json::from_str(&env.ok(&["config", "schema", "--json"])).unwrap();
+    assert_eq!(schema["version"], 1);
+    let settings = schema["settings"].as_array().unwrap();
+    let keys: Vec<&str> = settings
+        .iter()
+        .map(|s| s["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            "restore.auto",
+            "restore.agents",
+            "restore.browsers",
+            "sounds.enabled"
+        ]
+    );
+    let browsers = &settings[2];
+    assert_eq!(browsers["type"], "bool");
+    assert_eq!(browsers["value"], false);
+    assert_eq!(browsers["default"], true);
+    assert_eq!(browsers["section"], "restore");
+    assert_eq!(browsers["section_title"], "Restore");
+    assert!(browsers.get("options").is_none());
+    let sections: Vec<&str> = schema["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(sections, ["restore", "sounds"]);
+}

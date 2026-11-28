@@ -58,6 +58,26 @@ space meta rm <key>           # remove a key
 
 Each takes `-s <space>` for a space other than the one it's run from.
 
+## Settings
+
+```sh
+space config get restore.auto                  # what the config has, else the default: true
+space config get restore.auto --json           # as JSON: true
+space config set restore.auto off              # true, false, on or off
+space config unset restore.auto                # back to the default: takes the key out of the file
+space config schema --json                     # every setting, with its options and current value
+```
+
+A setting is its key in `config.toml`, `section.name`: `restore.auto`, `restore.agents`, `restore.browsers` and `sounds.enabled`. `sounds.done` and `sounds.waiting` are paths, so they are for the config file only. There are three kinds:
+
+- a switch (`restore.auto`): `true`, `false`, `on` or `off`.
+- a choice: one of its options, which `schema` lists.
+- a list: any of its options, comma-separated, in the order you give, or `none` for the empty list where a list allows it.
+
+`set` and `unset` change only that key: the rest of `config.toml`, comments included, stays as it is, a symlinked file is written through, and its mode is kept. A key that isn't a setting, or a value it can't have, is an error and leaves the file as it was. `set` makes `config.toml` if there isn't one; `unset` of a key that isn't in the file does nothing, and a table that it leaves empty goes too (a comment above it stays), unless it has a comment on its own line.
+
+`schema --json` prints `{ "version": 1, "sections": [...], "settings": [...] }`, each setting being `key`, `section`, `section_title`, `label`, `help`, `type` (`bool`, `choice` or `multi`), `default` and `value` (the current one), and for a choice or a list `options` (each `value`, `label` and an `icon` where it has one: a name in the icon theme) an option's `group` where it has one, and for a list `none` (whether the empty list is one of its values) and `groups` (each group's `name` and whether the panel draws it as a `grid`). A setting whose value in the file isn't valid has the default as its `value` and a `problem` saying so; `set` replaces it. It is what the [Settings screen](sidebar.md#settings) is drawn from, and it runs `set` for each change.
+
 ## Status
 
 Terminals, scripts, and agents can report their own status into Spaces' status dots, sounds, and `space events` (accepting both Spaces' words and OSC 7501's `blocked`, `error`, and `clear`):

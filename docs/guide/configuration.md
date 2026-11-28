@@ -16,6 +16,8 @@ enabled = false   # play a sound when an agent starts waiting for you, or finish
 
 Changes count at once. A setting Spaces doesn't know gets a warning, and the others still count.
 
+You don't have to edit the file: the sidebar's [Settings screen](sidebar.md#settings) and [`space config`](cli.md#settings) change the settings above and leave the rest of the file, comments included, as it is. Every setting here is on the Settings screen except `sounds.done` and `sounds.waiting`, which are paths and are for the config file only.
+
 See [Restoring your spaces](restore.md) and [Agent status](agent-status.md) for what these do.
 
 ## Terminal
