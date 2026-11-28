@@ -43,6 +43,7 @@ pub(crate) struct SpaceWindow {
     /// The tab it's on, by its key.
     pub tab: Option<u8>,
     pub class: String,
+    pub title: String,
     pub rect: Rect,
     pub floating: bool,
     pub fullscreen: u8,
@@ -408,6 +409,7 @@ pub(crate) fn snapshot(hypr: &Hypr) -> Result<Snapshot> {
                 space: location.space().to_string(),
                 tab: location.key(),
                 class: client.class,
+                title: client.title,
                 rect: Rect {
                     x: client.at.0,
                     y: client.at.1,

@@ -32,7 +32,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Result, bail};
 
-use crate::browser::Browsers;
+use crate::browser::{self, Browsers};
 use crate::config::Config;
 use crate::hypr::Hypr;
 use crate::live;
@@ -272,10 +272,14 @@ pub fn watch(sounds: bool) -> Result<()> {
         );
         // Unlocked before printing, which waits for the reader.
         drop(store);
-        if let Some(saver) = &mut saver
-            && let Err(e) = saver.update(session, Instant::now())
-        {
-            eprintln!("space: warning: {e:#}");
+        if let Some(saver) = &mut saver {
+            let browsers = session.browsers();
+            match saver.update(session, Instant::now()) {
+                // What the browsers hold is kept along with what's saved.
+                Ok(true) => browser::keep(&browsers, &session::current_browsers(&state_dir)),
+                Ok(false) => {}
+                Err(e) => eprintln!("space: warning: {e:#}"),
+            }
         }
         if let Some(hub) = &hub {
             hub.publish(events::State::of(&snapshot, &live, &rows));

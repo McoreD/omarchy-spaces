@@ -6,11 +6,10 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use super::{Adapter, Browser, Noted, SessionFile, desktop};
+use super::{Adapter, Browser, Noted, REGULAR, SessionFile, desktop};
 use crate::paths;
 use crate::terminal::shell_quote;
 
-const REGULAR: u8 = 0;
 const WEB_APP: u8 = 1;
 
 pub(super) const ADAPTER: Adapter = Adapter {
@@ -25,10 +24,15 @@ pub(super) const ADAPTER: Adapter = Adapter {
         }
     },
     web_app_site: |class| web_app(class).map(|(_, site)| site),
+    page_title: |_, _| None,
     class_pattern,
     is_class,
     command,
     opens_itself: opens_them_itself,
+    restoring: |_| Vec::new(),
+    keep: |_, _| Ok(()),
+    put_back: |_, _| Ok(()),
+    start: |_, _| None,
 };
 
 /// The ones Omarchy offers (`omarchy default browser`): their desktop entry,
@@ -170,13 +174,16 @@ fn arguments(browser: &Browser) -> Option<String> {
         let shown = urls.remove(i);
         urls.insert(0, shown);
     }
-    let first = *urls.first()?;
+    // None of its pages can be opened: nothing to open.
+    if urls.is_empty() && !browser.urls.is_empty() {
+        return None;
+    }
     let mut args = Vec::new();
     if let Some(profile) = &browser.profile {
         args.push(format!("--profile-directory={profile}"));
     }
     if browser.app {
-        args.push(format!("--app={first}"));
+        args.push(format!("--app={}", urls.first()?));
     } else {
         args.push("--new-window".into());
         args.extend(urls.into_iter().cloned());
@@ -491,6 +498,11 @@ mod tests {
             "'--profile-directory=Default' '--app=https://b/'"
         );
         assert_eq!(arguments(&browser(&["javascript:x"], 0)), None);
+        assert_eq!(
+            arguments(&browser(&[], 0)).unwrap(),
+            "'--profile-directory=Default' '--new-window'",
+            "a new one"
+        );
         b.name = "sh".into();
         assert_eq!(command(&b, "exec"), None, "not a browser");
     }
