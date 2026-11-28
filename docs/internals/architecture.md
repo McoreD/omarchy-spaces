@@ -50,9 +50,8 @@ A setting is one entry in `SETTINGS` and the field in `Config` (`src/config.rs`)
 
 - `Kind::Bool`: a switch.
 - `Kind::Choice(&[Choice { value, label }, ...])`: one of a fixed list.
-- `Kind::Multi { options, none, groups, unknown }`: any of a list that a function gives, `none` having the empty list its own exclusive word.
 
-A setting of the kind `Multi` can group its options: an `Opt` names its `group`, and the setting's `groups` (`Group { name, grid }`) say how the panel draws it. A group with `grid: true` is a grid of icons with short names under a subheading, the cursor moving through its cells; without, it is rows under the subheading. Ungrouped options are rows. No setting uses `Multi` yet, so the tests exercise it with sample settings.
+A setting that is a list of several options can be added later as a third kind, taught to `src/settings.rs` and the panel like any new kind (below).
 
 A new section also needs:
 
@@ -62,7 +61,7 @@ A new section also needs:
 
 A test checks that every entry's `default` is `Config`'s own, that its section and key are well formed, and that writing a value of each setting to an empty file reads back as that value (so a key that doesn't match its field fails).
 
-That is all: `space config get`, `set`, `unset` and `schema` know it, with its value checked and written by the same `toml_edit` path as the others, and the Settings screen (`omarchy/SettingsPanel.qml`) draws it from `space config schema --json`, with no QML to write: the section title, then a tick box for a switch, radio rows for a choice, or tick rows (or a grid) for a list, one keyboard cursor through all of them, each change run as `space config set`. Only a setting of a new kind needs the panel taught (`Spaces.settingsItems`, `Spaces.toggled`, `Spaces.settingArg` and `Spaces.moveCursor` in `omarchy/Spaces.mjs`, and its row in `SettingsPanel.qml`). A setting whose value in the file is invalid still shows, with its default and a `problem` in the schema; `set` replaces the bad value. The plugin's QML must stay to syntax the shell's QML engine reads: no object rest or spread (`{ a, ...rest }`), which made the whole plugin go dark, and no optional chaining.
+That is all: `space config get`, `set`, `unset` and `schema` know it, with its value checked and written by the same `toml_edit` path as the others, and the Settings screen (`omarchy/SettingsPanel.qml`) draws it from `space config schema --json`, with no QML to write: the section title, then a tick box for a switch or radio rows for a choice, one keyboard cursor through all of them, each change run as `space config set`. Only a setting of a new kind needs the panel taught (`Spaces.settingsItems`, `Spaces.toggled`, `Spaces.settingArg` in `omarchy/Spaces.mjs`, and its row in `SettingsPanel.qml`). A config that doesn't load as a whole (`Config::load`) is not used, so the schema gives every setting its default and a `problem` saying so; `set` replaces a bad value. The plugin's QML must stay to syntax the shell's QML engine reads: no object rest or spread (`{ a, ...rest }`), which made the whole plugin go dark, and no optional chaining.
 
 Paths and free strings aren't kinds yet, so `sounds.done` and `sounds.waiting` stay in the file.
 

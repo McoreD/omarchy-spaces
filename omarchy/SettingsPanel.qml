@@ -12,9 +12,8 @@ import "Spaces.mjs" as Spaces
 // sidebar's header opens it beside the sidebar, `settings` through the shell
 // opens it too. It is drawn from what `space config schema --json` lists
 // (Spaces.parseSchema, Spaces.settingsItems), so a setting that command knows
-// needs nothing here: a switch is a tick box, a choice a list of radio rows,
-// a setting of several a list of tick rows (None clears the others, and
-// ticking anything clears None, Spaces.toggled). Each change is written to the
+// needs nothing here: a switch is a tick box, a choice a list of radio rows
+// (Spaces.toggled). Each change is written to the
 // config at once, by `space config set`, and a write that fails says why under
 // its setting. Made for the keyboard as the pickers are: Up and Down (or Tab,
 // Ctrl+N and Ctrl+P) move through the rows that can be changed, Space or Enter
@@ -29,15 +28,8 @@ PanelWindow {
   readonly property var items: controller ? controller.settingsItems : []
   readonly property var values: controller ? controller.settingsValues : ({})
   readonly property var errors: controller ? controller.settingsErrors : ({})
-  // The item the cursor is on, in `items`, and for a grid the cell in it.
+  // The item the cursor is on, in `items`.
   property int current: -1
-  property int cell: 0
-  // How many cells of a grid fit in a row, as wide as the list.
-  readonly property int cellMin: Math.round(rowHeight * 2.0)
-  readonly property int gridCols: Spaces.gridColumns(list.width - Style.spacing.controlPaddingX, root.cellMin)
-  // A name takes up to two lines, in a slightly smaller font.
-  readonly property int cellFont: Math.round(Style.font.bodySmall * 0.85)
-  readonly property int cellHeight: iconSize + cellFont * 2 + Style.spacing.xs * 2 + Style.spacing.xxs * 2
 
   readonly property color foreground: Commons.Color.popups.text
   readonly property color accent: Commons.Color.accent
@@ -45,7 +37,6 @@ PanelWindow {
   readonly property int edge: Style.spacing.md
   readonly property int rowHeight: Math.max(Style.spacing.popupRowHeight, Style.font.body + Style.spacing.controlPaddingY * 2)
   readonly property int sectionHeight: Math.round(rowHeight * 0.8)
-  readonly property int iconSize: Math.round(rowHeight * 0.6)
   readonly property int boxSize: Math.round(rowHeight * 0.5)
 
   visible: !!controller && controller.settingsOpen && !!controller.settingsScreen
@@ -60,7 +51,6 @@ PanelWindow {
   onVisibleChanged: {
     if (!visible) return
     root.current = Spaces.firstFocus(root.items)
-    root.cell = 0
     Qt.callLater(function() { keys.forceActiveFocus() })
   }
 
@@ -69,9 +59,6 @@ PanelWindow {
   onItemsChanged: {
     if (root.current < 0 || root.current >= root.items.length || !Spaces.canFocus(root.items[root.current])) {
       root.current = Spaces.firstFocus(root.items)
-      root.cell = 0
-    } else if (Spaces.optionAt(root.items, { index: root.current, cell: root.cell }) === null) {
-      root.cell = 0
     }
   }
 
@@ -82,21 +69,18 @@ PanelWindow {
     list.positionViewAtIndex(root.current, ListView.Contain)
   }
 
-  // Moves the cursor one step: "up", "down", "left" or "right".
+  // Moves the cursor one step: "up" or "down".
   function step(dir) {
-    var next = Spaces.moveCursor(root.items, { index: root.current, cell: root.cell }, dir, root.gridCols)
-    root.cell = next.cell
-    root.current = next.index
+    root.current = Spaces.moveCursor(root.items, root.current, dir)
   }
 
-  function place(index, cell) {
-    root.cell = cell
+  function place(index) {
     root.current = index
   }
 
-  function change(index, cell) {
-    var option = Spaces.optionAt(root.items, { index: index, cell: cell })
-    if (option && root.controller) root.controller.changeSetting(option.key, option.value)
+  function change(index) {
+    var option = root.items[index]
+    if (option && option.kind === "option" && root.controller) root.controller.changeSetting(option.key, option.value)
   }
 
   // Anywhere outside the card closes it.
@@ -119,12 +103,8 @@ PanelWindow {
         root.step("up")
       } else if (event.key === Qt.Key_Down || event.key === Qt.Key_Tab || (ctrl && event.key === Qt.Key_N)) {
         root.step("down")
-      } else if (event.key === Qt.Key_Left) {
-        root.step("left")
-      } else if (event.key === Qt.Key_Right) {
-        root.step("right")
       } else if (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-        if (!event.isAutoRepeat) root.change(root.current, root.cell)
+        if (!event.isAutoRepeat) root.change(root.current)
       } else {
         return
       }
@@ -134,8 +114,10 @@ PanelWindow {
 
   BorderSurface {
     id: card
-    // Beside the sidebar, as far down as the bar.
-    x: (root.sidebar ? (root.sidebar.opened ? root.sidebar.panelWidth : root.sidebar.railWidth) : 0) + root.edge
+    // Beside the sidebar, as far down as the bar. The sidebar is expanded
+    // only on its own screen; on another it is the rail's room, if it shows.
+    readonly property bool sidebarHere: !!root.sidebar && root.sidebar.opened && !!root.sidebar.screen && !!root.screen && root.sidebar.screen.name === root.screen.name
+    x: (root.sidebar ? (sidebarHere ? root.sidebar.panelWidth : root.sidebar.railRoom) : 0) + root.edge
     y: Style.bar.sizeHorizontal + root.edge
     width: Math.min(Style.space(320), root.width - x - root.edge)
     height: content.implicitHeight + contentTopInset + contentBottomInset
@@ -213,17 +195,13 @@ PanelWindow {
           required property int index
           readonly property string kind: modelData.kind
           readonly property bool isOption: kind === "option"
-          readonly property bool isGrid: kind === "grid"
           readonly property bool hot: isOption && index === root.current
           readonly property bool on: isOption && Spaces.isOn(modelData, root.values)
           readonly property bool radio: isOption && modelData.type === "choice"
-          readonly property bool hasIcon: isOption && modelData.icon !== ""
           readonly property string error: modelData.key ? (root.errors[modelData.key] || modelData.problem || "") : ""
 
           width: list.width
           height: kind === "section" ? root.sectionHeight + (index > 0 ? Style.spacing.md : 0)
-            : kind === "subheading" ? root.sectionHeight
-            : kind === "grid" ? Math.ceil(modelData.cells.length / root.gridCols) * root.cellHeight + root.sectionHeight
             : kind === "heading" ? heading.implicitHeight
             : Math.max(root.rowHeight, optionText.implicitHeight + Style.spacing.xxs * 2)
 
@@ -245,148 +223,7 @@ PanelWindow {
             font.bold: true
           }
 
-          // A group's name, over its options.
-          Text {
-            visible: item.kind === "subheading"
-            anchors.bottom: parent.bottom
-            width: parent.width
-            height: root.sectionHeight
-            leftPadding: Style.spacing.controlPaddingX
-            verticalAlignment: Text.AlignVCenter
-            textFormat: Text.PlainText
-            text: item.kind === "subheading" ? item.modelData.name : ""
-            color: root.foreground
-            opacity: 0.6
-            font.family: Style.font.family
-            font.pixelSize: Style.font.bodySmall
-          }
-
-          // A group drawn as a grid: each cell an icon over a short name, lit
-          // when it is on, and under it the full name of the cell the cursor
-          // is on.
-          Item {
-            visible: item.isGrid
-            anchors.fill: parent
-
-            Repeater {
-              model: item.isGrid ? item.modelData.cells : []
-
-              delegate: Rectangle {
-                id: cellItem
-                required property var modelData
-                required property int index
-                readonly property bool hot: item.index === root.current && index === root.cell
-                readonly property bool on: Spaces.isOn(modelData, root.values)
-                readonly property real cellWidth: Math.floor((list.width - Style.spacing.controlPaddingX) / root.gridCols)
-
-                x: Style.spacing.controlPaddingX / 2 + (index % root.gridCols) * cellWidth
-                y: Math.floor(index / root.gridCols) * root.cellHeight
-                width: cellWidth - Style.spacing.xxs
-                height: root.cellHeight - Style.spacing.xxs
-                radius: Style.cornerRadius
-                color: on ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.28) : (hot ? Style.hoverFillFor(root.foreground, root.accent) : "transparent")
-                // Lit when it is on: the accent. The cursor is a ring of its own,
-                // inside, so a cell that is both shows both.
-                border.width: on ? Math.max(1, Style.spacing.hairline) : 0
-                border.color: root.accent
-
-                Rectangle {
-                  visible: cellItem.hot
-                  anchors.fill: parent
-                  anchors.margins: Math.max(2, Style.spacing.hairline * 2)
-                  radius: Math.max(1, Style.cornerRadius - 2)
-                  color: "transparent"
-                  border.width: Math.max(1, Style.spacing.hairline)
-                  border.color: root.foreground
-                }
-
-                Item {
-                  id: cellIcon
-                  anchors.horizontalCenter: parent.horizontalCenter
-                  y: Style.spacing.xs
-                  width: root.iconSize
-                  height: root.iconSize
-
-                  Image {
-                    id: cellImage
-                    anchors.fill: parent
-                    visible: status === Image.Ready
-                    source: {
-                      var found = cellItem.modelData.icon ? Quickshell.iconPath(cellItem.modelData.icon, true) : ""
-                      return found.charAt(0) === "/" ? Spaces.fileUrl(found) : found
-                    }
-                    fillMode: Image.PreserveAspectFit
-                    smooth: true
-                    mipmap: true
-                    asynchronous: true
-                    sourceSize.width: root.iconSize * 2
-                    sourceSize.height: root.iconSize * 2
-                  }
-
-                  Text {
-                    visible: cellImage.status !== Image.Ready
-                    anchors.centerIn: parent
-                    textFormat: Text.PlainText
-                    text: cellItem.modelData.name.charAt(0)
-                    color: root.foreground
-                    opacity: 0.7
-                    font.family: Style.font.family
-                    font.pixelSize: Math.round(root.iconSize * 0.7)
-                    font.bold: true
-                  }
-                }
-
-                Text {
-                  anchors.top: cellIcon.bottom
-                  anchors.left: parent.left
-                  anchors.right: parent.right
-                  anchors.leftMargin: Style.spacing.xxs
-                  anchors.rightMargin: Style.spacing.xxs
-                  horizontalAlignment: Text.AlignHCenter
-                  textFormat: Text.PlainText
-                  text: cellItem.modelData.label
-                  color: root.foreground
-                  font.family: Style.font.family
-                  font.pixelSize: root.cellFont
-                  wrapMode: Text.WrapAtWordBoundaryOrAnywhere
-                  maximumLineCount: 2
-                  elide: Text.ElideRight
-                }
-
-                MouseArea {
-                  anchors.fill: parent
-                  hoverEnabled: true
-                  cursorShape: Qt.PointingHandCursor
-                  onPositionChanged: root.place(item.index, cellItem.index)
-                  onClicked: root.change(item.index, cellItem.index)
-                }
-              }
-            }
-
-            // The full name of the cell the cursor is on.
-            Text {
-              anchors.left: parent.left
-              anchors.right: parent.right
-              anchors.bottom: parent.bottom
-              height: root.sectionHeight
-              leftPadding: Style.spacing.controlPaddingX
-              verticalAlignment: Text.AlignVCenter
-              textFormat: Text.PlainText
-              text: {
-                if (!item.isGrid || item.index !== root.current) return ""
-                var option = Spaces.optionAt(root.items, { index: item.index, cell: root.cell })
-                return option ? option.name : ""
-              }
-              color: root.foreground
-              opacity: 0.6
-              font.family: Style.font.family
-              font.pixelSize: Style.font.bodySmall
-              elide: Text.ElideRight
-            }
-          }
-
-          // The name of a choice or a setting of several, and why a write of
-          // it failed.
+          // The name of a choice, its help, and why a write of it failed.
           Column {
             id: heading
             visible: item.kind === "heading"
@@ -475,49 +312,10 @@ PanelWindow {
               }
             }
 
-            // Its icon from the icon theme, or its first letter without one.
-            Item {
-              id: icon
-              anchors.left: box.right
-              anchors.leftMargin: Style.spacing.controlGap
-              anchors.verticalCenter: parent.verticalCenter
-              width: item.hasIcon ? root.iconSize : 0
-              height: root.iconSize
-
-              Image {
-                id: image
-                anchors.fill: parent
-                visible: status === Image.Ready
-                // What the icon theme answers is a source as it is, or a path.
-                source: {
-                  var found = item.hasIcon ? Quickshell.iconPath(item.modelData.icon, true) : ""
-                  return found.charAt(0) === "/" ? Spaces.fileUrl(found) : found
-                }
-                fillMode: Image.PreserveAspectFit
-                smooth: true
-                mipmap: true
-                asynchronous: true
-                sourceSize.width: root.iconSize * 2
-                sourceSize.height: root.iconSize * 2
-              }
-
-              Text {
-                visible: item.hasIcon && image.status !== Image.Ready
-                anchors.centerIn: parent
-                textFormat: Text.PlainText
-                text: item.isOption ? item.modelData.name.charAt(0) : ""
-                color: root.foreground
-                opacity: 0.7
-                font.family: Style.font.family
-                font.pixelSize: Math.round(root.iconSize * 0.7)
-                font.bold: true
-              }
-            }
-
             Column {
               id: optionText
-              anchors.left: icon.right
-              anchors.leftMargin: item.hasIcon ? Style.spacing.controlGap : 0
+              anchors.left: box.right
+              anchors.leftMargin: Style.spacing.controlGap
               anchors.right: parent.right
               anchors.rightMargin: Style.spacing.controlPaddingX
               anchors.verticalCenter: parent.verticalCenter
@@ -562,8 +360,8 @@ PanelWindow {
               anchors.fill: parent
               hoverEnabled: true
               cursorShape: Qt.PointingHandCursor
-              onPositionChanged: root.place(item.index, 0)
-              onClicked: root.change(item.index, 0)
+              onPositionChanged: root.place(item.index)
+              onClicked: root.change(item.index)
             }
           }
         }

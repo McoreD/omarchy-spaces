@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 
-import { readCounts, parseSchema, schemaValues, settingsItems, sameItems, isOn, nextFocus, firstFocus, leadIn, moveCursor, optionAt, cellLabel, gridColumns, toggled, settingArg, NONE, cursorIndex, EMPTY, fileUrl, filterIcons, gridMove, isGlyph, isImageIcon, isVersionError, needsUpdate, parseEmojis, parseGlyphs, parseManifestVersion, badgeColor, parseBarEntry, pluginSettings, sidebarSlot, widgetWidths, tabsSlot, expandPath, customModuleUrl, headerOnBar, numeralFor, publicSpace, publicSpaceRow, publicTab, publicTerminal, closeTabWarning, fairCap, barLook, DEFAULT_PALETTE, monogram, themePalette, ease, filterRows, gapLeft, findTab, focusedMonitor, initialIndex, monitorNamed, nameInput, ordered, orderSettled, parseState, recessAlpha, renameCommand, rowActions, score, stepAction, statusColors, tabActions, windowMotion, startsDrag, dropIndex, dragShift, moveRow, tabDragOffset, tabDropIndex, reorderTabs, sameTabs, tabCells, tabGaps, tabShifts } from "../Spaces.mjs"
+import { readCounts, parseSchema, schemaValues, settingsItems, sameItems, isOn, nextFocus, firstFocus, leadIn, moveCursor, toggled, settingArg, cursorIndex, EMPTY, fileUrl, filterIcons, gridMove, isGlyph, isImageIcon, isVersionError, needsUpdate, parseEmojis, parseGlyphs, parseManifestVersion, badgeColor, parseBarEntry, pluginSettings, sidebarSlot, widgetWidths, tabsSlot, expandPath, customModuleUrl, headerOnBar, numeralFor, publicSpace, publicSpaceRow, publicTab, publicTerminal, closeTabWarning, fairCap, barLook, DEFAULT_PALETTE, monogram, themePalette, ease, filterRows, gapLeft, findTab, focusedMonitor, initialIndex, monitorNamed, nameInput, ordered, orderSettled, parseState, recessAlpha, renameCommand, rowActions, score, stepAction, statusColors, tabActions, windowMotion, startsDrag, dropIndex, dragShift, moveRow, tabDragOffset, tabDropIndex, reorderTabs, sameTabs, tabCells, tabGaps, tabShifts } from "../Spaces.mjs"
 
 // A line of `space watch`, with a tab on each of two monitors.
 const line = (spaces, more) => JSON.stringify({ version: 2, space: "0.1.0", focused: "eDP-1", monitors: [
@@ -560,22 +560,10 @@ test("drags spaces, never home, only past the threshold", () => {
 const SCHEMA = {
   version: 1,
   settings: [
-    {
-      key: "demo.many", section: "demo", section_title: "Demo", label: "Many", help: "Any of these.",
-      type: "multi", none: true, initial: ["terminal"], value: ["files", "claude"],
-      options: [
-        { value: "terminal", label: "Terminal", icon: "utilities-terminal" },
-        { value: "files", label: "Files", icon: "folio" },
-        { value: "claude", label: "Claude Code", icon: "omarchy-agent-claude", group: "Agents" },
-        { value: "codex", label: "Codex", icon: "omarchy-agent-codex", group: "Agents" },
-        { value: "pi", label: "Pi", icon: "", group: "Agents" },
-      ],
-      groups: [{ name: "Agents", grid: true }],
-    },
-    { key: "other.one", section: "other", section_title: "Other", label: "One", help: "", type: "choice", default: "browser", value: "omarchy",
+    { key: "demo.style", section: "demo", section_title: "Demo", label: "Style", help: "How it looks.", type: "choice", default: "browser", value: "omarchy",
       options: [{ value: "browser", label: "Like a browser" }, { value: "omarchy", label: "Like Omarchy" }] },
     { key: "restore.auto", section: "restore", section_title: "Restore", label: "Restore on start", help: "Open them again.", type: "bool", default: true, value: true },
-    { key: "restore.agents", section: "restore", section_title: "Restore", label: "Agents", help: "", type: "bool", default: true, value: false },
+    { key: "restore.agents", section: "restore", section_title: "Restore", label: "Agents", help: "", type: "bool", default: true, value: false, problem: "Using the defaults." },
   ],
 }
 const schema = () => parseSchema(JSON.stringify(SCHEMA))
@@ -583,16 +571,12 @@ const settingNamed = (key) => schema().find((setting) => setting.key === key)
 
 test("reads the schema, leaving out what isn't well formed", () => {
   const settings = schema()
-  assert.deepEqual(settings.map((s) => s.key), ["demo.many", "other.one", "restore.auto", "restore.agents"])
+  assert.deepEqual(settings.map((s) => s.key), ["demo.style", "restore.auto", "restore.agents"])
   assert.equal(settings[0].sectionTitle, "Demo")
-  assert.equal(settings[0].none, true)
-  assert.equal(settings[1].none, false)
-  assert.deepEqual(settings[0].options[2], { value: "claude", label: "Claude Code", icon: "omarchy-agent-claude", group: "Agents" })
-  assert.deepEqual(settings[0].groups, { Agents: true })
-  assert.deepEqual(settings[1].groups, {})
+  assert.deepEqual(settings[0].options, [{ value: "browser", label: "Like a browser" }, { value: "omarchy", label: "Like Omarchy" }])
   assert.equal(settings[1].problem, "")
-  assert.equal(settings[1].options[0].icon, "")
-  assert.deepEqual(schemaValues(settings), { "demo.many": ["files", "claude"], "other.one": "omarchy", "restore.auto": true, "restore.agents": false })
+  assert.equal(settings[2].problem, "Using the defaults.")
+  assert.deepEqual(schemaValues(settings), { "demo.style": "omarchy", "restore.auto": true, "restore.agents": false })
   assert.deepEqual(parseSchema("oops"), [])
   assert.deepEqual(parseSchema(""), [])
   assert.deepEqual(parseSchema('{"settings": 3}'), [])
@@ -603,143 +587,51 @@ test("reads the schema, leaving out what isn't well formed", () => {
 test("the panel lists each section, setting and option, and the cursor skips the rest", () => {
   const items = settingsItems(schema())
   assert.deepEqual(items.map((item) => item.kind), [
-    "section", "heading", "option", "option", "option", "subheading", "grid",
     "section", "heading", "option", "option",
     "section", "option", "option",
   ])
   assert.equal(items[0].title, "Demo")
+  assert.equal(items[1].help, "How it looks.")
+  assert.equal(items[5].help, "Open them again.", "a switch carries its own help")
+  assert.equal(items[6].problem, "Using the defaults.")
   assert.deepEqual(items.filter((item) => item.kind === "option").map((item) => item.value || item.name),
-    ["none", "terminal", "files", "browser", "omarchy", "Restore on start", "Agents"])
-  assert.equal(items.filter((item) => item.kind === "section").length, 3, "restore's two share a section")
-  assert.equal(items[2].name, "None")
-  assert.equal(items[4].icon, "folio")
-  assert.equal(items[12].help, "Open them again.", "a switch carries its own help")
-  assert.equal(items[1].help, "Any of these.")
-  assert.equal(items[5].name, "Agents")
-  assert.deepEqual(items[6].cells.map((cell) => cell.value), ["claude", "codex", "pi"])
-  assert.deepEqual(items[6].cells.map((cell) => cell.label), ["Claude", "Codex", "Pi"])
-  assert.equal(items[6].cells[0].name, "Claude Code", "the full name is kept")
-  assert.equal(items[6].cells[0].key, "demo.many")
-  assert.equal(items[6].cells[0].type, "multi")
+    ["browser", "omarchy", "Restore on start", "Agents"])
   assert.deepEqual(settingsItems([]), [])
   assert.equal(sameItems(items, settingsItems(schema())), true)
   assert.equal(sameItems(items, items.slice(1)), false)
 
   assert.equal(firstFocus(items), 2)
   assert.equal(nextFocus(items, 2, 1), 3)
-  assert.equal(nextFocus(items, 4, 1), 6, "the grid is one stop")
-  assert.equal(nextFocus(items, 6, 1), 9, "over the section and the heading")
-  assert.equal(nextFocus(items, 9, -1), 6)
-  assert.equal(nextFocus(items, 13, 1), 2, "round to the top")
-  assert.equal(nextFocus(items, 2, -1), 13, "round to the bottom")
+  assert.equal(nextFocus(items, 3, 1), 5, "over the section")
+  assert.equal(nextFocus(items, 5, -1), 3)
+  assert.equal(nextFocus(items, 6, 1), 2, "round to the top")
+  assert.equal(nextFocus(items, 2, -1), 6, "round to the bottom")
   assert.equal(nextFocus([{ kind: "section" }], 0, 1), -1)
   assert.equal(firstFocus([]), -1)
   assert.equal(leadIn(items, 2), 0, "the section and the heading")
   assert.equal(leadIn(items, 3), 3)
-  assert.equal(leadIn(items, 6), 5, "the grid's subheading")
-  assert.equal(leadIn(items, 9), 7)
-  assert.equal(leadIn(items, 12), 11)
-  assert.equal(leadIn(items, 13), 13)
-})
-
-test("a group that isn't a grid is rows under its name", () => {
-  const settings = schema()
-  settings[0].groups = { Agents: false }
-  const items = settingsItems(settings)
-  assert.deepEqual(items.slice(4, 9).map((item) => item.kind + ":" + (item.value || item.name)),
-    ["option:files", "subheading:Agents", "option:claude", "option:codex", "option:pi"])
-})
-
-test("short names for the cells of a grid", () => {
-  assert.equal(cellLabel("Claude Code"), "Claude")
-  assert.equal(cellLabel("Cursor CLI"), "Cursor")
-  assert.equal(cellLabel("DeepSeek Harness"), "DeepSeek")
-  assert.equal(cellLabel("GitHub Copilot"), "Copilot")
-  assert.equal(cellLabel("Oh My Pi"), "Oh My Pi")
-  assert.equal(cellLabel("Code"), "Code", "never nothing")
-  assert.equal(cellLabel("Grok"), "Grok")
-  assert.equal(cellLabel("Antigravity"), "Agy")
-  assert.equal(gridColumns(300, 50), 6)
-  assert.equal(gridColumns(299, 50), 5)
-  assert.equal(gridColumns(10, 50), 1)
-  assert.equal(gridColumns(100, 0), 100, "no zero divisor")
-})
-
-test("the cursor moves through a grid by cell and row, and in and out of it", () => {
-  const items = settingsItems(schema())
-  // The grid is item 6, with 3 cells; two to a row: [claude codex] [pi].
-  const at = (index, cell) => ({ index, cell })
-  const go = (cursor, dir, cols) => moveCursor(items, cursor, dir, cols === undefined ? 2 : cols)
-  assert.deepEqual(go(at(4, 0), "down"), at(6, 0), "into the grid's first row")
-  assert.deepEqual(go(at(4, 0), "right"), at(4, 0), "left and right do nothing on a row")
-  assert.deepEqual(go(at(4, 0), "left"), at(4, 0))
-  assert.deepEqual(go(at(6, 0), "right"), at(6, 1))
-  assert.deepEqual(go(at(6, 1), "right"), at(6, 2), "along the cells, over the row's end")
-  assert.deepEqual(go(at(6, 2), "right"), at(6, 2), "the last cell")
-  assert.deepEqual(go(at(6, 0), "left"), at(6, 0), "the first cell")
-  assert.deepEqual(go(at(6, 1), "left"), at(6, 0))
-  assert.deepEqual(go(at(6, 0), "down"), at(6, 2), "a row down")
-  assert.deepEqual(go(at(6, 1), "down"), at(6, 2), "as near as the short row has")
-  assert.deepEqual(go(at(6, 2), "up"), at(6, 0), "a row up")
-  assert.deepEqual(go(at(6, 1), "down", 3), at(9, 0), "one row: out of the grid")
-  assert.deepEqual(go(at(6, 2), "down"), at(9, 0), "out the bottom, to the next row")
-  assert.deepEqual(go(at(6, 1), "up"), at(4, 0), "out the top, to the row above")
-  assert.deepEqual(go(at(9, 0), "up"), at(6, 2), "into the grid from below: its last row, its first column")
-  assert.deepEqual(go(at(13, 0), "down"), at(2, 0), "round to the top")
-  assert.deepEqual(go(at(2, 0), "up"), at(13, 0), "round to the bottom")
-  // The column is kept between a row of cells and the next.
-  assert.deepEqual(go(at(6, 1), "up", 3), at(4, 0))
-  assert.deepEqual(moveCursor(items, at(9, 0), "up", 3), at(6, 0), "three to a row: the grid's one row")
-  assert.deepEqual(moveCursor([{ kind: "section" }], at(0, 0), "down", 2), at(0, 0), "nowhere to go")
-
-  assert.equal(optionAt(items, at(6, 1)).value, "codex")
-  assert.equal(optionAt(items, at(3, 0)).value, "terminal")
-  assert.equal(optionAt(items, at(0, 0)), null)
-  assert.equal(optionAt(items, at(6, 9)), null)
+  assert.equal(leadIn(items, 5), 4)
+  assert.equal(leadIn(items, 6), 6)
+  assert.equal(moveCursor(items, 3, "down"), 5)
+  assert.equal(moveCursor(items, 2, "up"), 6)
+  assert.equal(moveCursor([{ kind: "section" }], 0, "down"), 0, "nowhere to go")
 })
 
 test("options show on when the setting says so", () => {
   const items = settingsItems(schema())
   const values = schemaValues(schema())
-  const on = (item) => isOn(item, values)
-  const cells = items[6].cells
-  assert.deepEqual(items.filter((item) => item.kind === "option" && on(item)).map((item) => item.value || item.name),
-    ["files", "omarchy", "Restore on start"])
-  assert.deepEqual(cells.filter(on).map((cell) => cell.value), ["claude"], "a grid's cells too")
-  assert.equal(isOn({ key: "demo.many", type: "multi", value: NONE }, { "demo.many": [] }), true, "None when nothing is on")
-  assert.equal(isOn({ key: "demo.many", type: "multi", value: NONE }, { "demo.many": ["files"] }), false)
-  assert.equal(isOn({ key: "demo.many", type: "multi", value: "files" }, {}), false, "no value yet")
+  assert.deepEqual(items.filter((item) => item.kind === "option" && isOn(item, values)).map((item) => item.value || item.name),
+    ["omarchy", "Restore on start"])
+  assert.equal(isOn({ key: "demo.style", type: "choice", value: "browser" }, {}), false, "no value yet")
 })
 
 test("a switch flips and a choice picks", () => {
   const auto = settingNamed("restore.auto")
   assert.equal(toggled(auto, true, ""), false)
   assert.equal(toggled(auto, false, ""), true)
-  const style = settingNamed("other.one")
+  const style = settingNamed("demo.style")
   assert.equal(toggled(style, "omarchy", "browser"), "browser")
   assert.equal(toggled(style, "browser", "browser"), "browser", "picking the one you have keeps it")
-})
-
-test("ticking None clears the rest, ticking anything clears None", () => {
-  const open = settingNamed("demo.many")
-  assert.deepEqual(toggled(open, ["terminal", "claude"], NONE), [])
-  assert.deepEqual(toggled(open, [], "files"), ["files"], "None is cleared")
-  assert.deepEqual(toggled(open, ["terminal"], "files"), ["terminal", "files"])
-  assert.deepEqual(toggled(open, ["claude"], "terminal"), ["terminal", "claude"], "in the options' order")
-  assert.deepEqual(toggled(open, ["terminal", "files"], "files"), ["terminal"])
-  assert.deepEqual(toggled(open, ["terminal"], "terminal"), [], "unticking the last is None")
-  assert.deepEqual(toggled(open, ["gone", "terminal"], "files"), ["terminal", "files"], "no option, so not saved")
-  assert.deepEqual(toggled(open, ["gone"], "gone"), [])
-  assert.deepEqual(toggled(open, ["terminal"], NONE), [])
-  assert.deepEqual(toggled(open, [], NONE), [], "None ticked twice is still None")
-  assert.deepEqual(toggled(open, undefined, "files"), ["files"])
-  assert.deepEqual(toggled(open, ["files"], "codex"), ["files", "codex"], "a grid's cell, in the options' order")
-  assert.deepEqual(toggled(open, ["files", "codex"], "claude"), ["files", "claude", "codex"])
-
-  // Without None, the last one can't be unticked.
-  const some = Object.assign({}, open, { none: false })
-  assert.deepEqual(toggled(some, ["files"], "files"), ["files"])
-  assert.deepEqual(toggled(some, ["files", "pi"], "files"), ["pi"])
 })
 
 test("a read of the settings counts only if nothing was changed meanwhile", () => {
@@ -749,10 +641,7 @@ test("a read of the settings counts only if nothing was changed meanwhile", () =
 })
 
 test("the value as space config set takes it", () => {
-  assert.equal(settingArg(settingNamed("demo.many"), []), "none")
-  assert.equal(settingArg(settingNamed("demo.many"), ["files", "claude"]), "files,claude")
-  assert.equal(settingArg(settingNamed("demo.many"), ["terminal"]), "terminal")
   assert.equal(settingArg(settingNamed("restore.auto"), true), "true")
   assert.equal(settingArg(settingNamed("restore.auto"), false), "false")
-  assert.equal(settingArg(settingNamed("other.one"), "omarchy"), "omarchy")
+  assert.equal(settingArg(settingNamed("demo.style"), "omarchy"), "omarchy")
 })
