@@ -221,19 +221,29 @@ pub fn known(name: &str) -> bool {
     ADAPTERS.iter().any(|adapter| (adapter.owns)(name))
 }
 
-/// The browsers a process is, one for each profile it has windows of, with no
-/// pages, if an adapter knows it by the session files it has open: to open
-/// another window like its regular ones. Chromium has all its profiles in one
-/// process, so more than one means a window's profile isn't known.
-pub fn profiles_of(pid: u32) -> Vec<Browser> {
+/// What a browser process has windows of, as its session files note them:
+/// the profiles, and each window's title, to tell a window's profile by. It
+/// is as stale as the files, which a browser writes every few seconds.
+#[derive(Default)]
+pub struct Known {
+    profiles: Vec<Browser>,
+    noted: Vec<Noted>,
+}
+
+/// The browser a process is, if an adapter knows it by the session files it
+/// has open, to open another window like its regular ones. Chromium has all its
+/// profiles in one process.
+pub fn known_process(pid: u32) -> Known {
     ADAPTERS
         .iter()
         .find_map(|adapter| {
-            let mut found: Vec<Browser> = Vec::new();
-            for file in (adapter.files)(pid)
+            let files: Vec<SessionFile> = (adapter.files)(pid)
                 .into_iter()
                 .filter(|file| file.group == REGULAR)
-            {
+                .collect();
+            let noted: Vec<Noted> = files.iter().flat_map(|file| (adapter.read)(file)).collect();
+            let mut profiles: Vec<Browser> = Vec::new();
+            for file in files {
                 let browser = Browser {
                     name: file.name.to_string(),
                     class: String::new(),
@@ -242,13 +252,73 @@ pub fn profiles_of(pid: u32) -> Vec<Browser> {
                     urls: Vec::new(),
                     tab: 0,
                 };
-                if !found.contains(&browser) {
-                    found.push(browser);
+                if !profiles.contains(&browser) {
+                    profiles.push(browser);
                 }
             }
-            (!found.is_empty()).then_some(found)
+            (!profiles.is_empty()).then_some(Known { profiles, noted })
         })
         .unwrap_or_default()
+}
+
+impl Known {
+    pub fn new(profiles: Vec<Browser>, noted: Vec<(Browser, &str)>) -> Self {
+        let noted = noted
+            .into_iter()
+            .enumerate()
+            .map(|(id, (browser, title))| Noted {
+                id: id as i32,
+                browser,
+                title: title.to_string(),
+            })
+            .collect();
+        Known { profiles, noted }
+    }
+
+    /// Whether it's a browser an adapter knows.
+    pub fn is_browser(&self) -> bool {
+        !self.profiles.is_empty()
+    }
+
+    /// The profile of each it has windows of.
+    pub fn profiles(&self) -> &[Browser] {
+        &self.profiles
+    }
+
+    /// The profile a window is of, when it's sure: the only one there is, or
+    /// the only one whose windows have its title. A title of none, or of
+    /// several profiles' (as "New Tab" is), says nothing.
+    pub fn profile_of(&self, title: &str) -> Option<Browser> {
+        if let [only] = self.profiles.as_slice() {
+            return Some(only.clone());
+        }
+        let window = Window {
+            address: String::new(),
+            pid: 0,
+            class: String::new(),
+            title: title.to_string(),
+            opened: 0,
+        };
+        let suffix = suffix(&[&window], &self.noted);
+        let stripped = title.strip_suffix(&suffix).unwrap_or(title);
+        let mut found: Vec<&Browser> = Vec::new();
+        for n in &self.noted {
+            if !n.title.is_empty()
+                && (stripped == n.title || title == n.title)
+                && !found.iter().any(|b| b.profile == n.browser.profile)
+            {
+                found.push(&n.browser);
+            }
+        }
+        match found.as_slice() {
+            [one] => self
+                .profiles
+                .iter()
+                .find(|p| p.profile == one.profile && p.name == one.name)
+                .cloned(),
+            _ => None,
+        }
+    }
 }
 
 /// The title of the page a browser window shows, from the window's title, if

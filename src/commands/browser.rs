@@ -7,7 +7,6 @@
 //! when it has one, else in a window of its own, whichever space the browser's
 //! last window was in.
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -32,10 +31,17 @@ const FOCUS_WAIT: Duration = Duration::from_secs(1);
 /// opens a link in the window it last noted as active.
 const FOCUS_SETTLE: Duration = Duration::from_millis(250);
 
-/// A window of a browser, with the browsers its process has windows of: one
-/// for each profile. Chromium has all its profiles in a process, so with more
-/// than one the window's own isn't known.
-type Window<'a> = (&'a Client, Vec<Browser>);
+/// A window of a browser: its process's browser, and its profile if that is
+/// known. Chromium has all its profiles in a process, so the window's own is
+/// told by its title (`Known::profile_of`), which the session files lag
+/// behind: a title they don't have yet says nothing.
+struct Window<'a> {
+    client: &'a Client,
+    /// The browser, with no profile, of its process.
+    browser: Browser,
+    /// With its profile, when sure.
+    known: Option<Browser>,
+}
 
 /// `space browser [<url>]`: a window of the browser and profile of the space's
 /// most recently focused browser window, else of those it last had, else of
@@ -101,10 +107,11 @@ fn open_in_space(url: Option<&str>) -> Result<()> {
     let mut had: BTreeMap<String, Browser> =
         serde_json::from_str(&state::read_optional(&file)?).unwrap_or_default();
     let clients = hypr.clients()?;
-    let windows = browser_windows(&clients, &space, browser::profiles_of);
+    let windows = browser_windows(&clients, &space, browser::known_process);
     let browser = match recent_browser(&windows, had.get(&space)) {
         Some(browser) => {
-            if had.get(&space) != Some(&browser) {
+            // What it is sure of only: not to forget a profile for want of one.
+            if browser.profile.is_some() && had.get(&space) != Some(&browser) {
                 had.insert(space, browser.clone());
                 state::write_atomic(&file, &serde_json::to_string_pretty(&had)?)?;
             }
@@ -143,12 +150,12 @@ fn with_pages(browser: &Browser, urls: &[&str]) -> Browser {
 }
 
 /// The space's windows of a browser an adapter knows, the most recently
-/// focused first, each with its process's browsers. Not those on special
-/// workspaces, such as a scratchpad. A process is looked at once.
+/// focused first. Not those on special workspaces, such as a scratchpad. A
+/// process is looked at once.
 fn browser_windows<'a>(
     clients: &'a [Client],
     space: &str,
-    identify: impl Fn(u32) -> Vec<Browser>,
+    identify: impl Fn(u32) -> browser::Known,
 ) -> Vec<Window<'a>> {
     let mut windows: Vec<&Client> = clients
         .iter()
@@ -160,50 +167,61 @@ fn browser_windows<'a>(
         .collect();
     // Windows that never had focus say -1, and go last.
     windows.sort_by_key(|client| u64::try_from(client.focus).unwrap_or(u64::MAX));
-    let known: RefCell<HashMap<u32, Vec<Browser>>> = RefCell::new(HashMap::new());
+    let mut processes: HashMap<u32, browser::Known> = HashMap::new();
     windows
         .into_iter()
         .filter_map(|client| {
             let pid = u32::try_from(client.pid).ok()?;
-            let browsers = known
-                .borrow_mut()
-                .entry(pid)
-                .or_insert_with(|| identify(pid))
-                .clone();
-            (!browsers.is_empty()).then_some((client, browsers))
+            let process = processes.entry(pid).or_insert_with(|| identify(pid));
+            let first = process.profiles().first()?;
+            Some(Window {
+                client,
+                browser: Browser {
+                    profile: None,
+                    ..first.clone()
+                },
+                known: process.profile_of(&client.title),
+            })
         })
         .collect()
 }
 
-/// The browser and profile of the space's most recently focused browser
-/// window. Of a process with several profiles, the one the space last had if
-/// it is among them, else the first.
+/// The browser and profile for a window of the space's: those of its most
+/// recently focused window that is sure of its profile, else those the space
+/// last had if it's of that browser, else the browser with no profile, for it
+/// to choose.
 fn recent_browser(windows: &[Window], had: Option<&Browser>) -> Option<Browser> {
-    let (_, browsers) = windows.first()?;
-    had.filter(|had| browsers.contains(had))
-        .or_else(|| browsers.first())
-        .cloned()
+    let first = windows.first()?;
+    if let Some(known) = windows.iter().find_map(|w| w.known.as_ref()) {
+        return Some(known.clone());
+    }
+    Some(
+        had.filter(|had| had.name == first.browser.name)
+            .cloned()
+            .unwrap_or_else(|| first.browser.clone()),
+    )
 }
 
 /// The window to open a link as a tab in: the space's most recently focused
-/// regular window of this browser and profile, when it's sure to be that
-/// profile's. Not a web app's window, which has no tabs, though the browser's
-/// process is the same; nor a floating one or developer tools, which are
-/// popups, Picture-in-Picture and the like (a window you float yourself isn't
-/// one to take a tab); nor one of a process with more than one profile, for
-/// the browser would pick the window of the profile by its own account. `None`
-/// when there is none, and the link is to have a window.
+/// regular window known to be of this browser and profile. Not a web app's
+/// window, which has no tabs, though the browser's process is the same; nor a
+/// floating one or developer tools, which are popups, Picture-in-Picture and
+/// the like (a window you float yourself isn't one to take a tab); nor one
+/// whose profile isn't known, for a tab opened for a profile goes to the
+/// window of it the browser last had focus in. `None` when there is none, and
+/// the link is to have a window.
 fn tab_window<'a>(windows: &[Window<'a>], browser: &Browser) -> Option<&'a Client> {
     windows
         .iter()
-        .find(|(client, browsers)| {
-            !browser::is_web_app(&client.class)
-                && !client.floating
-                && !client.title.starts_with("DevTools")
-                && matches!(browsers.as_slice(), [only]
-                    if only.name == browser.name && only.profile == browser.profile)
+        .find(|w| {
+            !browser::is_web_app(&w.client.class)
+                && !w.client.floating
+                && !w.client.title.starts_with("DevTools")
+                && w.known.as_ref().is_some_and(|known| {
+                    known.name == browser.name && known.profile == browser.profile
+                })
         })
-        .map(|(client, _)| *client)
+        .map(|w| w.client)
 }
 
 /// Goes to a window, and waits until the browser has noticed, as it opens a
@@ -311,11 +329,11 @@ mod tests {
     }
 
     /// What identifies a process: Chrome's is 100, with one profile.
-    fn identify(pid: u32) -> Vec<Browser> {
+    fn identify(pid: u32) -> browser::Known {
         if pid == 100 {
-            vec![chrome("Default")]
+            browser::Known::new(vec![chrome("Default")], Vec::new())
         } else {
-            Vec::new()
+            browser::Known::default()
         }
     }
 
@@ -344,7 +362,7 @@ mod tests {
             Some("0x3".into())
         );
         assert_eq!(windows.len(), 3, "not the terminal");
-        assert_eq!(windows.last().unwrap().0.address, "0x5");
+        assert_eq!(windows.last().unwrap().client.address, "0x5");
     }
 
     #[test]
@@ -393,26 +411,79 @@ mod tests {
         assert!(tab_window(&here, &firefox).is_none());
     }
 
+    /// One Chrome process with two profiles open, as it has them.
+    fn two_profiles(titles: &[(&str, &str)]) -> browser::Known {
+        browser::Known::new(
+            vec![chrome("Default"), chrome("Profile 3")],
+            titles
+                .iter()
+                .map(|(profile, title)| (chrome(profile), *title))
+                .collect(),
+        )
+    }
+
+    fn titled(mut client: Client, title: &str) -> Client {
+        client.title = title.into();
+        client
+    }
+
     #[test]
-    fn a_process_with_two_profiles_is_not_told_which_a_window_is() {
+    fn two_profiles_in_a_process_are_told_apart_by_title() {
         let clients = [
-            client("0x1", "s1:1", "google-chrome", 0),
-            client("0x2", "s1:2", "google-chrome", 1),
+            titled(
+                client("0x1", "s1:1", "google-chrome", 0),
+                "Docs - Google Chrome",
+            ),
+            titled(
+                client("0x2", "s1:2", "google-chrome", 1),
+                "Mail - Google Chrome",
+            ),
         ];
-        let two = |_| vec![chrome("Default"), chrome("Work")];
-        let here = browser_windows(&clients, "s1", two);
-        // A new window of the space's profile, not a tab of a guessed one.
-        assert!(tab_window(&here, &chrome("Work")).is_none());
-        assert!(tab_window(&here, &chrome("Default")).is_none());
+        let known = || {
+            two_profiles(&[
+                ("Default", "Mail"),
+                ("Profile 3", "Docs"),
+                ("Default", "Docs elsewhere"),
+            ])
+        };
+        let here = browser_windows(&clients, "s1", |_| known());
+        // The window used last is Profile 3's: it takes the tab, and the
+        // profile is passed on.
+        let recent = recent_browser(&here, Some(&chrome("Default"))).unwrap();
+        assert_eq!(recent, chrome("Profile 3"));
+        assert_eq!(address(tab_window(&here, &recent)), Some("0x1".into()));
         assert_eq!(
-            recent_browser(&here, Some(&chrome("Work"))),
-            Some(chrome("Work"))
+            address(tab_window(&here, &chrome("Default"))),
+            Some("0x2".into())
         );
-        assert_eq!(
-            recent_browser(&here, Some(&chrome("Other"))),
-            Some(chrome("Default"))
-        );
-        assert_eq!(recent_browser(&here, None), Some(chrome("Default")));
+    }
+
+    #[test]
+    fn a_window_the_files_cannot_tell_gets_a_new_window_in_a_profile_chosen() {
+        let ambiguous = |title: &str| {
+            let clients = [titled(client("0x1", "s1:1", "google-chrome", 0), title)];
+            // "New Tab" is in both profiles, a page the files don't have yet
+            // in neither.
+            let known = || two_profiles(&[("Default", "New Tab"), ("Profile 3", "New Tab")]);
+            let here = browser_windows(&clients, "s1", |_| known());
+            let browser = recent_browser(&here, Some(&chrome("Profile 3")));
+            let tab = tab_window(&here, &chrome("Profile 3")).map(|c| c.address.clone());
+            (browser, tab)
+        };
+        for title in ["New Tab - Google Chrome", "Fresh page - Google Chrome"] {
+            // The profile the space had; no tab for a guess.
+            assert_eq!(
+                ambiguous(title),
+                (Some(chrome("Profile 3")), None),
+                "{title}"
+            );
+        }
+        // With nothing the space had: Chrome chooses, no profile is named.
+        let clients = [client("0x1", "s1:1", "google-chrome", 0)];
+        let here = browser_windows(&clients, "s1", |_| two_profiles(&[]));
+        let mut any = chrome("Default");
+        any.profile = None;
+        assert_eq!(recent_browser(&here, None), Some(any));
         assert_eq!(recent_browser(&[], None), None);
     }
 
