@@ -80,6 +80,22 @@ const STUBS: &[(&str, &str)] = &[
          echo \"$SPACES_RUN\" >> \"$HOME/runs\"\n\
          echo \"$SPACE_ID\" >> \"$HOME/space_ids\"",
     ),
+    // Omarchy's file manager, as `omarchy-launch-files` runs it.
+    (
+        "folio",
+        "pwd >> \"$HOME/files-launched\"\necho \"$1\" >> \"$HOME/files-dirs\"",
+    ),
+    // Omarchy's list of agents, which Spaces reads. `spacesagent` is installed,
+    // `ghostagent` isn't: no real agent's presence on this desktop counts.
+    (
+        "omarchy-default-agent",
+        "# omarchy:args=[local|spacesagent|ghostagent]\n\
+         case \"$1\" in\n\
+         spacesagent) agent=\"spacesagent\"; name=\"Space Agent\" ;;\n\
+         ghostagent) agent=\"ghostagent\"; name=\"Ghost Agent\" ;;\n\
+         esac",
+    ),
+    ("spacesagent", "true"),
     ("ghostty", "pwd >> \"$HOME/launched-for-real\""),
     ("kitty", "pwd >> \"$HOME/launched-for-real\""),
     ("chromium", "pwd >> \"$HOME/launched-for-real\""),
@@ -4781,4 +4797,224 @@ exit 0
         remaining.is_empty(),
         "status file should be cleared on shell exit: {remaining:?}"
     );
+}
+
+/// What the terminal stub was told to run, one line per terminal.
+fn ran(env: &Env) -> Vec<String> {
+    let text = fs::read_to_string(env.home().join("ran")).unwrap_or_default();
+    text.lines().map(str::to_string).collect()
+}
+
+#[test]
+fn a_new_space_opens_a_terminal_unless_the_config_says_otherwise() {
+    let env = Env::new();
+    let dir = env.dir("Projects/ren");
+    env.ok(&["new", dir.to_str().unwrap()]);
+    assert_eq!(env.windows(), ["s1:1"]);
+    assert_eq!(env.launched(1), [dir.display().to_string()]);
+    assert!(!env.home().join("files-dirs").exists(), "no Files");
+}
+
+#[test]
+fn a_new_space_opens_files_and_a_terminal_side_by_side_on_tab_one() {
+    let env = Env::new();
+    let dir = env.dir("Projects/ren");
+    env.write_config("[new_space]\nopen = [\"files\", \"terminal\"]\n");
+    let out = env.ok(&["new", dir.to_str().unwrap()]);
+    assert_eq!(out, "Opened a space in ~/Projects/ren\n");
+    assert_eq!(env.active(), "s1:1");
+    assert_eq!(env.windows(), ["s1:1", "s1:1"]);
+
+    // Files first, in the folder, then the terminal: each placed on tab 1 by
+    // its exec rule, and you went there once the first was up.
+    let dispatched = env.dispatched();
+    assert!(dispatched[0].contains("folio"), "{dispatched:?}");
+    assert!(
+        dispatched[0].ends_with(r#"{ workspace = "name:s1:1 silent", no_anim = true })"#),
+        "{dispatched:?}"
+    );
+    assert_eq!(
+        dispatched[1],
+        r#"hl.dsp.focus({ workspace = "name:s1:1" })"#
+    );
+    let second = dispatched
+        .iter()
+        .position(|d| d.starts_with("hl.dsp.exec_cmd(") && d.contains("xdg-terminal-exec"))
+        .unwrap();
+    assert!(second > 1, "{dispatched:?}");
+    assert!(
+        dispatched[second].ends_with(r#"{ workspace = "name:s1:1 silent", no_anim = true })"#),
+        "{dispatched:?}"
+    );
+    let dirs = fs::read_to_string(env.home().join("files-dirs")).unwrap();
+    assert_eq!(dirs.trim(), dir.display().to_string());
+    assert_eq!(env.launched(1), [dir.display().to_string()]);
+
+    // Named after its folder, as ever.
+    assert_eq!(env.ls_json()[1]["label"], "ren");
+}
+
+#[test]
+fn a_new_space_with_only_files_is_still_named_after_its_folder() {
+    let env = Env::new();
+    let dir = env.dir("Projects/notes");
+    env.write_config("[new_space]\nopen = [\"files\"]\n");
+    env.ok(&["new", dir.to_str().unwrap()]);
+    assert_eq!(env.windows(), ["s1:1"]);
+    assert!(!env.home().join("launched").exists(), "no terminal");
+    let rows = env.ls_json();
+    assert_eq!(rows[1]["label"], "notes");
+    assert_eq!(rows[1]["folder"], dir.display().to_string());
+}
+
+#[test]
+fn a_new_space_opens_an_agent_inline_in_a_terminal_of_ours() {
+    let env = Env::new();
+    let dir = env.dir("Projects/ren");
+    env.write_config("[new_space]\nopen = [\"spacesagent\"]\n");
+    env.ok(&["new", dir.to_str().unwrap()]);
+    assert_eq!(env.windows(), ["s1:1"]);
+    assert_eq!(env.launched(1), [dir.display().to_string()]);
+    assert_eq!(ran(&env), ["omarchy-agent --inline --agent spacesagent"]);
+    let space_ids = fs::read_to_string(env.home().join("space_ids")).unwrap();
+    assert_eq!(space_ids.trim(), "s1");
+}
+
+#[test]
+fn a_value_that_cannot_open_is_warned_about_and_skipped() {
+    let env = Env::new();
+    let dir = env.dir("Projects/ren");
+    let arg = dir.to_str().unwrap();
+    env.write_config("[new_space]\nopen = [\"files\", \"nosuch\", \"ghostagent\"]\n");
+    let out = env.run(&["new", arg]);
+    assert!(out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("no 'nosuch' to open in new_space.open"),
+        "{err}"
+    );
+    assert!(
+        err.contains("'ghostagent' in new_space.open isn't installed"),
+        "{err}"
+    );
+    assert_eq!(env.windows(), ["s1:1"], "only Files");
+    assert!(!env.home().join("launched").exists());
+
+    // `none` goes with nothing else: the rest open.
+    env.write_config("[new_space]\nopen = [\"none\", \"spacesagent\"]\n");
+    let out = env.run(&["new", arg]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("'none' can't go with anything else"), "{err}");
+    assert_eq!(env.windows(), ["s1:1", "s2:1"]);
+}
+
+#[test]
+fn a_setting_none_of_whose_items_open_gives_a_terminal_but_empty_stays_empty() {
+    let env = Env::new();
+    let dir = env.dir("Projects/ren");
+    let arg = dir.to_str().unwrap();
+    env.write_config("[new_space]\nopen = [\"claud\", \"ghostagent\"]\n");
+    let out = env.run(&["new", arg]);
+    assert!(out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("no 'claud' to open"), "{err}");
+    assert_eq!(env.windows(), ["s1:1"], "a terminal");
+    assert_eq!(env.launched(1), [dir.display().to_string()]);
+
+    env.write_config("[new_space]\nopen = []\n");
+    env.ok(&["new", arg]);
+    assert_eq!(env.windows(), ["s1:1"], "nothing more");
+    assert_eq!(env.active(), "s2:1");
+}
+
+#[test]
+fn a_config_that_is_not_a_list_warns_and_opens_a_terminal() {
+    let env = Env::new();
+    let dir = env.dir("Projects/ren");
+    env.write_config("[new_space]\nopen = \"files\"\n");
+    let out = env.run(&["new", dir.to_str().unwrap()]);
+    assert!(out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("can't read"), "{err}");
+    assert_eq!(env.windows(), ["s1:1"]);
+    assert_eq!(env.launched(1), [dir.display().to_string()]);
+}
+
+#[test]
+fn a_new_space_with_nothing_to_open_lasts_while_you_are_on_it_and_ends_when_you_leave() {
+    let env = Env::new();
+    let dir = env.dir("Projects/ren");
+    let arg = dir.to_str().unwrap();
+    env.add_terminal("s19:1", &env.dir("Projects/other"));
+    env.set_active("s19:1");
+    env.write_config("[new_space]\nopen = [\"none\"]\n");
+
+    env.ok(&["new", arg]);
+    assert_eq!(env.active(), "s1:1");
+    assert!(env.windows().iter().all(|w| w != "s1:1"), "nothing opened");
+    let launched = env.dispatched();
+    assert!(
+        launched.iter().all(|d| !d.starts_with("hl.dsp.exec_cmd(")),
+        "{launched:?}"
+    );
+
+    // It is a space, named after its folder, with no windows.
+    let rows = env.ls_json();
+    let ids: Vec<&Value> = rows.iter().map(|r| &r["id"]).collect();
+    assert_eq!(ids, ["home", "s1", "s19"]);
+    assert_eq!(rows[1]["label"], "ren");
+    assert_eq!(rows[1]["active"], true);
+    assert_eq!(rows[1]["windows"], 0);
+
+    // What Hyprland runs as workspaces come and go doesn't end it, nor does
+    // opening something in it, in its folder.
+    env.ok(&["renumber"]);
+    assert_eq!(env.ls_json().len(), 3);
+    assert_eq!(env.active(), "s1:1");
+    env.ok(&["terminal"]);
+    assert_eq!(env.launched(1), [dir.display().to_string()]);
+
+    // Leaving it empty ends it.
+    env.ok(&["go", "s19"]);
+    assert_eq!(env.active(), "s19:1");
+    let rows = env.ls_json();
+    let ids: Vec<&Value> = rows.iter().map(|r| &r["id"]).collect();
+    assert_eq!(ids, ["home", "s19"]);
+    let last = fs::read_to_string(env.state().join("last")).unwrap_or_default();
+    assert!(!last.contains("s1\t") && !last.contains("\"s1\""), "{last}");
+}
+
+#[test]
+fn an_empty_list_opens_an_empty_space_too() {
+    let env = Env::new();
+    env.write_config("[new_space]\nopen = []\n");
+    env.ok(&["new"]);
+    assert_eq!(env.active(), "s1:1");
+    assert!(env.windows().is_empty());
+    assert_eq!(env.ls_json().len(), 2);
+}
+
+#[test]
+fn the_setting_is_for_spaces_you_open_yourself_not_scripts() {
+    let env = Env::new();
+    let dir = env.dir("Projects/ren");
+    let arg = dir.to_str().unwrap();
+    env.write_config("[new_space]\nopen = [\"files\", \"terminal\"]\n");
+
+    // A script's `--silent`, or a command to run, gets just a terminal.
+    env.ok(&["new", arg, "--silent"]);
+    env.ok(&["new", arg, "--silent", "--", "true"]);
+    env.ok(&["new", arg, "--", "true"]);
+    assert!(!env.home().join("files-dirs").exists(), "no Files");
+    assert_eq!(env.windows().len(), 3);
+
+    // One you open yourself follows the setting.
+    env.ok(&["new", arg]);
+    let dirs = fs::read_to_string(env.home().join("files-dirs")).unwrap();
+    assert_eq!(dirs.lines().count(), 1);
+
+    // With nothing set, a script still opens a terminal.
+    env.write_config("[new_space]\nopen = []\n");
+    env.ok(&["new", arg, "--silent"]);
+    assert_eq!(env.windows().last().unwrap(), "s5:1");
 }

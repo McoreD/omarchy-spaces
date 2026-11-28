@@ -36,7 +36,7 @@ Bind these actions rather than `space` commands: they stay the same if the comma
 | `spaces.toggle_rail()` | Hide the rail, so your windows reach the screen's edge, or show it again. The logo stays on the bar, and expanding still shows the whole sidebar |
 | `spaces.find_space()` | Find a space: type to filter, Enter to switch, Escape to stop. Expands the sidebar for the search if it's collapsed |
 | `spaces.next_space()` / `spaces.prev_space()` | Next / previous space, down and up the sidebar. They wrap around, with `home` at the top |
-| `spaces.new_space()` | New space, with a terminal in the folder you are in |
+| `spaces.new_space()` | New space, in the folder you are in, with a terminal or what [`[new_space] open`](configuration.md#what-a-new-space-opens) says |
 | `spaces.rename_space()` | Rename the space you are in: type over its name in the sidebar, Enter to keep it, Escape to stop. An empty name has it called after its folder again |
 
 ## Tabs

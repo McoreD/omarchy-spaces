@@ -5,7 +5,7 @@ Everything you can do with the `space` command. `space help` lists the commands 
 ## Spaces
 
 ```sh
-space new [dir]              # open a space with a terminal, in the folder you are in or dir
+space new [dir]              # open a space in the folder you are in or dir, with what [new_space] says to open (a terminal, by default)
 space go <space>             # go to a space where you left it
 space next                   # the space below the active one, wrapping around
 space prev                   # the space above it
@@ -19,6 +19,8 @@ space current                # the space a command run here acts on
 A space left out is the one the command is run from (see [Where a command acts](#where-a-command-acts)).
 
 `space new` takes `--name <name>` to name the space right away, `--silent` to open it without going there, `--json` to print its id, and `-- <cmd...>` to run a command in its terminal (returning to your shell when it exits).
+
+The config's [`[new_space] open`](configuration.md#what-a-new-space-opens) is for a space opened without `--silent` and without `-- <cmd...>`, as the sidebar's `+` and a key do. With either, so in a script, only a terminal opens.
 
 ## Tabs
 
