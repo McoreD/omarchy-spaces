@@ -44,7 +44,16 @@ type Window<'a> = (&'a Client, Vec<Browser>);
 /// browser opens it, and if that can't, a notification says so.
 pub fn open_browser(url: Option<String>) -> Result<()> {
     let Some(link) = url.as_deref() else {
-        return open_in_space(None);
+        // The app launcher's "Browser" is this: a window of the space's, else
+        // Omarchy's browser, and a notification if neither opens.
+        if let Err(e) = open_in_space(None) {
+            eprintln!("space: {e:#}: opening Omarchy's browser");
+            if let Err(e) = launch_omarchy(None, &paths::home()) {
+                notify(&e);
+                return Err(e);
+            }
+        }
+        return Ok(());
     };
     if link.starts_with('-') {
         let e = anyhow!("{link:?} isn't a link");

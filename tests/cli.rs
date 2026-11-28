@@ -4898,7 +4898,7 @@ fn hooking_replaces_omarchys_entry_and_unhooking_restores_it_exactly() {
     assert!(hook.output().unwrap().status.success());
     let hooked = fs::read_to_string(&entry).unwrap();
     assert!(
-        hooked.contains("browser %U\n") && hooked.contains("x-scheme-handler/https"),
+        hooked.contains("browser -- %u\n") && hooked.contains("x-scheme-handler/https"),
         "{hooked}"
     );
     // It sets nothing of the user's.
@@ -4907,4 +4907,28 @@ fn hooking_replaces_omarchys_entry_and_unhooking_restores_it_exactly() {
     assert_eq!(fs::read_to_string(&entry).unwrap(), omarchy);
     env.ok(&["browser", "--unhook"]);
     assert_eq!(fs::read_to_string(&entry).unwrap(), omarchy);
+}
+
+#[test]
+fn a_window_with_no_link_falls_back_and_a_link_comes_after_dashes() {
+    let env = Env::new();
+    let run = |args: &[&str]| {
+        let mut command = env.command(args);
+        command.env_remove("HYPRLAND_INSTANCE_SIGNATURE");
+        let out = command.output().unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    // The app launcher's "Browser", and the entry with nothing after `--`.
+    run(&["browser"]);
+    run(&["browser", "--"]);
+    thread::sleep(Duration::from_millis(300));
+    let text = fs::read_to_string(env.home().join("browser-launched")).unwrap();
+    assert_eq!(text.lines().count(), 2, "{text}");
+    let _ = fs::remove_file(env.home().join("browser-launched"));
+    run(&["browser", "--", "https://example.com/x"]);
+    assert_eq!(link_opened_with(&env).trim(), "https://example.com/x");
 }

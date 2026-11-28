@@ -268,6 +268,11 @@ fn tab_command(browser: &Browser, launcher: &str) -> Option<String> {
 }
 
 fn open_command(browser: &Browser, launcher: &str, mode: &str) -> Option<String> {
+    // Not installed (any more): the caller opens it another way.
+    // (Tests have no Firefox to find.)
+    if !cfg!(test) && !crate::launch::on_path(NAME) {
+        return None;
+    }
     let mut command = format!("{launcher} {NAME}");
     if let Some(profile) = &browser.profile {
         command += &format!(" --profile {}", shell_quote(profile));

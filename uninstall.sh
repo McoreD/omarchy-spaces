@@ -81,8 +81,12 @@ main() {
   done
   # Links go the way Omarchy sends them again: the entry that was there comes
   # back, if `space browser --hook` replaced it.
-  if [[ -x $space ]]; then
-    "$space" browser --unhook
+  # If it can't, what it kept stays, for putting back by hand.
+  local keep_state=0
+  if [[ -f $state/omarchy-browser.desktop.orig || -f $state/omarchy-browser.desktop.none ]]; then
+    if [[ ! -x $space ]] || ! "$space" browser --unhook; then
+      keep_state=1
+    fi
   fi
   hyprctl reload
   bring_windows_home
@@ -92,7 +96,12 @@ main() {
   if [[ -f $space && $(sha256sum "$space" | awk '{print $1}') == "$(cat "$state/installed" 2>/dev/null)" ]]; then
     rm -f "$space"
   fi
-  rm -rf "$state"
+  if ((keep_state)); then
+    # Copy the backup back to ~/.local/share/applications/omarchy-browser.desktop by hand.
+    echo "Spaces' omarchy-browser.desktop is still in place: its backup is in $state" >&2
+  else
+    rm -rf "$state"
+  fi
 }
 
 main >/dev/null

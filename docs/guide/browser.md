@@ -24,7 +24,9 @@ A link you click in another app, a chat say, goes to Omarchy's browser, which ad
 space browser --hook
 ```
 
-Omarchy sends web links to its `omarchy-browser.desktop` (`~/.config/hyprland-mimeapps.list`), which runs `omarchy-launch-browser`. `--hook` puts a copy of that entry in `~/.local/share/applications` that runs `space browser %U` instead. Omarchy never counts that entry as your default browser, so the real one stays the default: `omarchy default browser`, Super+B and web apps work as before, and your `mimeapps.list` isn't touched. Don't use `xdg-mime default` for this, as it would make Spaces the default browser.
+Omarchy sends web links to its `omarchy-browser.desktop` (`~/.config/hyprland-mimeapps.list`), which runs `omarchy-launch-browser`. `--hook` puts a copy of that entry in `~/.local/share/applications` that runs `space browser -- %u` instead (one process for each link, and a link is never taken for an option). Omarchy never counts that entry as your default browser, so the real one stays the default: `omarchy default browser`, Super+B and web apps work as before, and your `mimeapps.list` isn't touched. Don't use `xdg-mime default` for this, as it would make Spaces the default browser.
+
+The app launcher's "Browser" item is this entry too, so it now opens a window in the space you are in, in the space's browser and profile, rather than Omarchy's browser wherever it was. If that fails, Omarchy's browser opens and a notification says so.
 
 The entry that was there is kept in `~/.local/state/omarchy-spaces/`. To go back to it exactly:
 
@@ -32,7 +34,7 @@ The entry that was there is kept in `~/.local/state/omarchy-spaces/`. To go back
 space browser --unhook
 ```
 
-Removing the plugin does this too. An Omarchy update may write its own entry again, which then sends links the old way: run `space browser --hook` again. (`--unhook` leaves an entry that isn't Spaces'.)
+If nothing was kept (the notes were lost), it puts back Omarchy's own from `/usr/share/omarchy/applications` (`$OMARCHY_PATH`), or else leaves the entry and tells you. Removing the plugin does this too, and keeps the backup in `~/.local/state/omarchy-spaces/` if it can't. An Omarchy update may write its own entry again, which then sends links the old way: run `space browser --hook` again. (`--unhook` leaves an entry that isn't Spaces'.)
 
 A link opens:
 
