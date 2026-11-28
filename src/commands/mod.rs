@@ -239,6 +239,11 @@ pub(super) fn open_items_then(
         };
         let command = terminal::command_in(&launcher, dir, &full_env);
         let on = hypr::selector_for(&hypr.workspaces().unwrap_or_default(), workspace);
+        // A window of an item that timed out may show up late: it is not this
+        // one's, so what was said before this one starts doesn't count.
+        if let Some(events) = &events {
+            drain(events);
+        }
         let placed = hypr
             .dispatch(&hypr::exec_on(&command, &format!("{on} silent")))
             .is_ok();
@@ -267,6 +272,11 @@ pub(super) fn open_items_then(
         arrive()?;
     }
     Ok(first)
+}
+
+/// Drops the events already waiting.
+fn drain(events: &std::sync::mpsc::Receiver<String>) {
+    while events.try_recv().is_ok() {}
 }
 
 /// Waits until a window that `ours` accepts by its address opens on
@@ -402,5 +412,21 @@ pub(crate) fn remember(space: &str, key: u8) {
 pub(super) fn forget(space: &str) {
     if let Err(e) = Last::update(&paths::state_dir(), |last| last.remove(space)) {
         eprintln!("space: warning: {e:#}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drain_drops_what_was_said_before() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send("openwindow>>abc,s1:1,x,y".to_string()).unwrap();
+        tx.send("openwindow>>def,s1:1,x,y".to_string()).unwrap();
+        drain(&rx);
+        tx.send("openwindow>>123,s1:1,x,y".to_string()).unwrap();
+        let got = wait_for_window(&rx, "s1:1", std::time::Duration::from_millis(100), |_| true);
+        assert_eq!(got.as_deref(), Some("0x123"));
     }
 }

@@ -18,7 +18,7 @@ space current                # the space a command run here acts on
 
 A space left out is the one the command is run from (see [Where a command acts](#where-a-command-acts)).
 
-`space new` takes `--name <name>` to name the space right away, `--silent` to open it without going there, `--json` to print its id, and `-- <cmd...>` to run a command in its terminal (returning to your shell when it exits).
+`space new` takes `--name <name>` to name the space right away, `--silent` to open it without going there, `--json` to print its id (and its window; with no `--silent`, what `[new_space]` (or `--open`) opens decides it: it may be Files' window, or none if nothing opens), and `-- <cmd...>` to run a command in its terminal (returning to your shell when it exits).
 
 The config's [`[new_space] open`](configuration.md#what-a-new-space-opens) is for a space opened without `--silent` and without `-- <cmd...>`, as the sidebar's `+` and a key do. With either, so in a script, only a terminal opens, unless `--open` says otherwise.
 

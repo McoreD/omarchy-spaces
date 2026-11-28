@@ -44,7 +44,10 @@ pub fn files() -> String {
 /// the agent is the terminal's program and Spaces sees it as it does any
 /// agent's. Omarchy adds the agent's "don't stop to ask" flag itself.
 pub fn agent(id: &str) -> String {
-    terminal_running(Some(&format!("omarchy-agent --inline --agent {id}")))
+    terminal_running(Some(&format!(
+        "{} --inline --agent {id}",
+        crate::newspace::bin("omarchy-agent")
+    )))
 }
 
 fn terminal_running(program: Option<&str>) -> String {
@@ -116,8 +119,7 @@ mod tests {
         assert!(files().ends_with(r#"folio "$SPACES_DIR""#), "{}", files());
         let agent = agent("claude");
         assert!(
-            agent.ends_with(r#" --dir="$SPACES_DIR" omarchy-agent --inline --agent claude"#)
-                || agent.ends_with(" -e omarchy-agent --inline --agent claude"),
+            agent.ends_with("omarchy-agent --inline --agent claude"),
             "{agent}"
         );
     }

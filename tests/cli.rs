@@ -97,6 +97,7 @@ const STUBS: &[(&str, &str)] = &[
          ghostagent) agent=\"ghostagent\"; name=\"Ghost Agent\" ;;\n\
          esac",
     ),
+    ("omarchy-agent", "true"),
     ("spacesagent", "true"),
     ("ghostty", "pwd >> \"$HOME/launched-for-real\""),
     ("kitty", "pwd >> \"$HOME/launched-for-real\""),
@@ -4601,6 +4602,23 @@ fn new_with_only_files_is_still_named_after_its_folder() {
     let rows = env.ls_json();
     assert_eq!(rows[1]["label"], "notes");
     assert_eq!(rows[1]["folder"], dir.display().to_string());
+}
+
+#[test]
+fn a_value_listed_twice_opens_twice() {
+    let env = Env::new();
+    let dir = env.dir("Projects/ren");
+    env.write_config("[new_space]\nopen = [\"terminal\", \"terminal\"]\n");
+    env.ok(&["new", dir.to_str().unwrap()]);
+    assert_eq!(env.windows(), ["s1:1", "s1:1"]);
+    assert_eq!(env.launched(2).len(), 2);
+
+    // `none` twice is still only none, and nothing to warn about.
+    env.write_config("[new_space]\nopen = [\"none\", \"none\"]\n");
+    let out = env.run(&["new", dir.to_str().unwrap()]);
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+    assert_eq!(env.windows(), ["s1:1", "s1:1"], "empty space");
 }
 
 #[test]
