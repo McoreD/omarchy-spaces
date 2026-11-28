@@ -277,6 +277,35 @@ fn read_tab_style(config: &Path, saved: &Path, cached: &mut Option<(Stamp, TabSt
     style
 }
 
+/// Whether the browser style was chosen, not just read for want of anything
+/// else: the config says `style = "browser"`, or `space config set` or
+/// `unset` put it back from `omarchy`. A config that is missing, empty or
+/// cut short reads as a browser's by default, which isn't a choice, and no
+/// space kept empty may go for it.
+pub fn browser_chosen() -> bool {
+    let said = fs::read_to_string(paths::config_file())
+        .ok()
+        .and_then(|text| text.parse::<toml::Table>().ok())
+        .and_then(|table| {
+            let style = table.get("tabs")?.get("style")?.as_str()?.to_string();
+            Some(style == TabStyle::Browser.word())
+        })
+        .unwrap_or(false);
+    said || paths::release_kept_file().exists()
+}
+
+/// Notes that the style was deliberately put back to a browser's.
+pub fn note_release() {
+    if let Err(e) = crate::state::write_atomic(&paths::release_kept_file(), "\n") {
+        eprintln!("space: warning: {e:#}");
+    }
+}
+
+/// The style is the Omarchy one again: what was noted is spent.
+pub fn forget_release() {
+    let _ = fs::remove_file(paths::release_kept_file());
+}
+
 /// `[tabs] style` of a config, `browser` if it isn't there or isn't a style.
 fn style_in(table: &toml::Table, config: &Path) -> TabStyle {
     let Some(style) = table.get("tabs").and_then(|tabs| tabs.get("style")) else {

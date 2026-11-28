@@ -6264,3 +6264,137 @@ fn the_omarchy_tab_style_keeps_empty_spaces_across_a_restart_in_their_place() {
     let ids: Vec<Value> = env.ls_json().iter().map(|r| r["id"].clone()).collect();
     assert_eq!(ids, ["home", "s3", "s4", "s1", "s5"]);
 }
+
+fn backups(env: &Env) -> Vec<PathBuf> {
+    fs::read_dir(env.state())
+        .unwrap()
+        .flatten()
+        .map(|f| f.path())
+        .filter(|p| p.to_string_lossy().contains("spaces.json.bak-"))
+        .collect()
+}
+
+#[test]
+fn a_config_that_says_nothing_of_the_style_never_ends_kept_spaces() {
+    for (what, text) in [
+        ("empty", Some("")),
+        (
+            "cut after [tabs]",
+            Some("[new_space]\nopen = []\n\n[tabs]\n"),
+        ),
+        ("no style", Some("[sounds]\nenabled = true\n")),
+        ("missing", None),
+    ] {
+        let env = Env::new();
+        env.write_config(OMARCHY_TABS);
+        keeps_ren_empty(&env);
+        assert_eq!(env.ls_json()[1]["label"], "Work");
+        let path = env.home().join(".config/omarchy-spaces/config.toml");
+        match text {
+            Some(t) => fs::write(&path, t).unwrap(),
+            None => fs::remove_file(&path).unwrap(),
+        }
+        // Read as a browser's, but nobody chose it: not listed, not forgotten.
+        let ids: Vec<Value> = env.ls_json().iter().map(|r| r["id"].clone()).collect();
+        assert_eq!(ids, ["home", "s2"], "{what}");
+        env.ok(&["renumber"]);
+        assert!(backups(&env).is_empty(), "{what}: nothing was dropped");
+        env.write_config(OMARCHY_TABS);
+        let rows = env.ls_json();
+        let ids: Vec<&Value> = rows.iter().map(|r| &r["id"]).collect();
+        assert_eq!(ids, ["home", "s1", "s2"], "{what}: back, as it was");
+        assert_eq!(rows[1]["label"], "Work", "{what}");
+        assert_eq!(rows[1]["meta"]["branch"], "feat/x", "{what}");
+    }
+}
+
+#[test]
+fn choosing_the_browser_style_ends_kept_spaces_after_backing_spaces_json_up() {
+    // By the setting, by hand, and by removing the key with `config unset`.
+    for how in ["set", "hand", "unset"] {
+        let env = Env::new();
+        env.write_config(OMARCHY_TABS);
+        keeps_ren_empty(&env);
+        env.ls_json();
+        let before = fs::read_to_string(env.state().join("spaces.json")).unwrap();
+        assert!(backups(&env).is_empty());
+        match how {
+            "set" => {
+                env.ok(&["config", "set", "tabs.style", "browser"]);
+            }
+            "hand" => env.write_config("[tabs]\nstyle = \"browser\"\n"),
+            _ => {
+                env.ok(&["config", "unset", "tabs.style"]);
+            }
+        }
+        let ids: Vec<Value> = env.ls_json().iter().map(|r| r["id"].clone()).collect();
+        assert_eq!(ids, ["home", "s2"], "{how}");
+        let copies = backups(&env);
+        assert_eq!(copies.len(), 1, "{how}");
+        assert_eq!(fs::read_to_string(&copies[0]).unwrap(), before, "{how}");
+        let state = fs::read_to_string(env.state().join("spaces.json")).unwrap();
+        assert!(
+            !state.contains("\"s1\"") && !state.contains("kept"),
+            "{how}: {state}"
+        );
+    }
+}
+
+#[test]
+fn a_space_whose_window_never_came_is_not_kept() {
+    let env = Env::new();
+    env.write_config(OMARCHY_TABS);
+    env.add_window("1");
+    env.hypr.lock().unwrap().terminal_start = Duration::from_secs(60);
+    env.ok(&["new", &env.dir("ren").display().to_string()]);
+    assert_eq!(env.active(), "s1:1");
+    env.ok(&["go", "home"]);
+    let ids: Vec<Value> = env.ls_json().iter().map(|r| r["id"].clone()).collect();
+    assert_eq!(ids, ["home"], "nothing ever opened in it");
+}
+
+#[test]
+fn a_cancelled_close_lapses_and_the_space_is_kept_again() {
+    let env = Env::new();
+    env.write_config(OMARCHY_TABS);
+    keeps_ren_empty(&env);
+    env.ok(&["go", "s1"]);
+    let window = env.add_window("s1:1");
+    env.ok(&["go", "home"]);
+    // `close` marked it, and the app refused to close.
+    env.ok(&["ls"]);
+    let path = env.state().join("spaces.json");
+    let mut file: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    file["spaces"]["s1"]["closing"] = json!(1);
+    fs::write(&path, file.to_string()).unwrap();
+    env.close_window(&window);
+    // A mark that old has lapsed (as after a restart), so it is kept.
+    let ids: Vec<Value> = env.ls_json().iter().map(|r| r["id"].clone()).collect();
+    assert_eq!(ids, ["home", "s1", "s2"]);
+    let state = fs::read_to_string(&path).unwrap();
+    assert!(!state.contains("closing"), "{state}");
+}
+
+#[test]
+fn the_id_of_a_kept_space_is_the_callers_space() {
+    let env = Env::new();
+    env.write_config(OMARCHY_TABS);
+    keeps_ren_empty(&env);
+    env.ok(&["go", "s2"]);
+    let out = env
+        .command(&["rename", "Scripted"])
+        .env("SPACE_ID", "s1")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let rows = env.ls_json();
+    assert_eq!(
+        rows[1]["label"], "Scripted",
+        "the kept space, not the focused one"
+    );
+    assert_eq!(rows[2]["named"], false);
+}

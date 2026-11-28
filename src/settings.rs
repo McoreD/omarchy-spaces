@@ -484,11 +484,12 @@ fn edit(setting: &Setting, value: Option<&Value>) -> Result<()> {
     // `space` has noted of it. Going back to a browser's, the gaps close once
     // (as `space watch` does too, if it's running, so that one's enough).
     let now = crate::config::tab_style();
-    if was == crate::config::TabStyle::Omarchy
-        && now == crate::config::TabStyle::Browser
-        && let Err(e) = crate::commands::tab::renumber()
-    {
-        eprintln!("space: warning: the tabs couldn't be numbered again: {e:#}");
+    if was == crate::config::TabStyle::Omarchy && now == crate::config::TabStyle::Browser {
+        // Chosen, so the spaces kept empty may go.
+        crate::config::note_release();
+        if let Err(e) = crate::commands::tab::renumber() {
+            eprintln!("space: warning: the tabs couldn't be numbered again: {e:#}");
+        }
     }
     Ok(())
 }

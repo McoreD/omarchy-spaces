@@ -118,3 +118,10 @@ mod tests {
         assert_eq!(tilde(Path::new("/srv/x")), "/srv/x");
     }
 }
+
+/// Present once the style was deliberately set back to a browser's with
+/// `space config set` or `unset`, which says that the spaces kept empty may
+/// go (`config::browser_chosen`).
+pub fn release_kept_file() -> PathBuf {
+    state_dir().join("release-kept")
+}

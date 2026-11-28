@@ -636,29 +636,44 @@ pub(crate) fn rows(store: &mut Store, live: Option<&Live>, last: &Last) -> Vec<R
         || config::tab_style() == TabStyle::Omarchy,
         |live| live.style == TabStyle::Omarchy,
     );
+    let now = state::now();
     let ids: Vec<String> = match live {
         Some(live) => {
             let spaces = live.spaces();
-            store.prune(&spaces, keep);
+            // Spaces that were kept go only once the browser style was
+            // chosen, not when the config merely says nothing of it.
+            let release = !keep && store.has_kept() && config::browser_chosen();
+            store.prune(&spaces, keep, release, now);
+            if keep {
+                config::forget_release();
+            }
             for id in &spaces {
                 let entry = store.entry(id);
                 if entry.order == 0 {
-                    entry.order = state::now();
+                    entry.order = now;
+                }
+                if live.windows.get(id).is_some_and(|n| *n > 0) {
+                    entry.fresh = false;
                 }
             }
-            // A tab's name goes with its tab: a kept space has none open.
+            // Those listed: the spaces Hyprland has, and with the Omarchy
+            // style, those kept.
             let ids: Vec<String> = store
                 .spaces
                 .keys()
-                .filter(|id| *id != HOME)
+                .filter(|id| *id != HOME && (keep || spaces.contains(*id)))
                 .cloned()
                 .collect();
             for id in &ids {
                 let open = live.workspaces.get(id);
-                store
-                    .entry(id)
+                let entry = store.entry(id);
+                // A tab's name goes with its tab: a kept space has none open.
+                entry
                     .tabs
                     .retain(|tab, _| open.is_some_and(|open| open.contains(tab)));
+                if keep {
+                    entry.kept = !entry.fresh && !entry.is_closing(now);
+                }
             }
             if let Some(home) = store.spaces.get_mut(HOME) {
                 let open = live.workspaces.get(HOME);
@@ -672,9 +687,9 @@ pub(crate) fn rows(store: &mut Store, live: Option<&Live>, last: &Last) -> Vec<R
         None => {
             let mut ids: Vec<String> = store
                 .spaces
-                .keys()
-                .filter(|id| *id != HOME)
-                .cloned()
+                .iter()
+                .filter(|(id, entry)| *id != HOME && (keep || !entry.kept))
+                .map(|(id, _)| id.clone())
                 .collect();
             ids.sort_by_key(|id| (store.get(id).map_or(0, |e| e.order), id.clone()));
             ids
@@ -742,7 +757,7 @@ pub(crate) fn rows(store: &mut Store, live: Option<&Live>, last: &Last) -> Vec<R
             .map(Vec::as_slice)
             .unwrap_or_default();
         let entry = store.entry(&id);
-        let kept = keep && !entry.closing;
+        let kept = keep && !entry.fresh && !entry.is_closing(now);
         let named = entry.name.is_some();
         let (label, folder) = match live {
             Some(_) => describe(&id, entry, terminals),
@@ -1013,7 +1028,7 @@ mod tests {
     }
 
     #[test]
-    fn a_closing_space_ends_and_the_browser_style_ends_what_was_kept() {
+    fn a_closing_space_ends() {
         let dir = tempfile::tempdir().unwrap();
         let mut store = Store::lock(dir.path()).unwrap();
         seen(
@@ -1021,7 +1036,7 @@ mod tests {
             &hyprland(TabStyle::Omarchy, &["s1", "s2", "s3"]),
         );
         // s1 is being closed: its windows are on their way out.
-        store.entry("s1").closing = true;
+        store.entry("s1").closing = state::now();
         let listed = seen(
             &mut store,
             &hyprland(TabStyle::Omarchy, &["s1", "s2", "s3"]),
@@ -1031,12 +1046,6 @@ mod tests {
         let listed = seen(&mut store, &hyprland(TabStyle::Omarchy, &["s3"]));
         let ids: Vec<&str> = listed.iter().map(|r| r.0.as_str()).collect();
         assert_eq!(ids, ["home", "s2", "s3"], "s1 ended, s2 is kept");
-
-        // Back to a browser's.
-        let listed = seen(&mut store, &hyprland(TabStyle::Browser, &["s3"]));
-        let ids: Vec<&str> = listed.iter().map(|r| r.0.as_str()).collect();
-        assert_eq!(ids, ["home", "s3"], "s2 ended");
-        assert!(store.get("s2").is_none());
     }
 
     fn row(id: &str, label: &str) -> Row {

@@ -102,6 +102,12 @@ pub fn new(opts: NewOptions) -> Result<()> {
     // The watcher may have seen the space by now, and made its entry.
     let mut store = Store::lock(&paths::state_dir())?;
     let entry = store.entry(&id);
+    // Something was to open and nothing showed up: not a space to keep, unless
+    // a window comes after all.
+    if !items.is_empty() && window.is_none() {
+        entry.fresh = true;
+        entry.kept = false;
+    }
     entry.folder.get_or_insert(Folder::here(&dir));
     if let Some(name) = custom_name {
         entry.name = Some(name);
@@ -528,7 +534,8 @@ fn end_kept(id: &str, live: bool) -> Result<()> {
     let mut store = Store::lock(&paths::state_dir())?;
     if live {
         if let Some(entry) = store.spaces.get_mut(id) {
-            entry.closing = true;
+            entry.closing = state::now();
+            entry.kept = false;
         }
     } else {
         store.spaces.remove(id);

@@ -67,13 +67,32 @@ pub struct Entry {
     /// tab: when Hyprland drops the workspace, the name goes with it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tabs: BTreeMap<u8, String>,
-    /// Set by `space close` while the windows of a live space are closing,
-    /// with `tabs.style = "omarchy"`, so that the space isn't kept: its entry
-    /// goes once Hyprland drops its workspaces, as a browser's would. A close
-    /// that was cancelled (an app asked to save) leaves it set, and the space
-    /// ends the next time it empties.
+    /// When `space close` marked a space Hyprland still had, in Unix
+    /// milliseconds, with `tabs.style = "omarchy"`: it isn't kept while its
+    /// windows are on their way out, so the watcher doesn't make it again.
+    /// It lapses after `CLOSING` (an app asked to save, and it was
+    /// cancelled), and so doesn't outlast a restart.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub closing: u64,
+    /// A space made with something to open that hasn't shown a window yet:
+    /// not kept until it has, so one whose window never came ends.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub closing: bool,
+    pub fresh: bool,
+    /// Marked while the style keeps empty spaces. Only an entry with it is
+    /// held back from a browser's pruning when the config can't be trusted,
+    /// and one that was never kept goes as it always did.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub kept: bool,
+}
+
+/// How long a space is closing: longer than apps take to close.
+pub const CLOSING: u64 = 30_000;
+
+impl Entry {
+    /// Whether it was marked closing lately enough to count.
+    pub fn is_closing(&self, now: u64) -> bool {
+        self.closing != 0 && now.saturating_sub(self.closing) < CLOSING
+    }
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -100,6 +119,9 @@ pub struct Store {
     /// What was read, to write only when something changed.
     read: BTreeMap<String, Entry>,
     read_next: u32,
+    /// Whether a kept space was dropped, so that what was there is first
+    /// copied aside when it is saved.
+    dropped_kept: bool,
     /// Held to save it. A failure to lock only matters then.
     lock: Result<std::fs::File>,
 }
@@ -139,6 +161,7 @@ impl Store {
             spaces: file.spaces,
             next: file.next,
             read_next: file.next,
+            dropped_kept: false,
             lock,
         })
     }
@@ -146,6 +169,11 @@ impl Store {
     /// What the file holds, without the changes not saved yet.
     pub fn saved(&self) -> &BTreeMap<String, Entry> {
         &self.read
+    }
+
+    /// Whether some space is marked kept.
+    pub fn has_kept(&self) -> bool {
+        self.spaces.values().any(|entry| entry.kept)
     }
 
     pub fn get(&self, id: &str) -> Option<&Entry> {
@@ -157,14 +185,36 @@ impl Store {
     }
 
     /// Forgets spaces Hyprland no longer has, except, when `keep` (the
-    /// Omarchy style of tabs), those that aren't being closed: an empty space
-    /// is kept until you close it. `home` is always there.
-    pub fn prune(&mut self, live: &BTreeSet<String>, keep: bool) {
-        self.spaces
-            .retain(|id, entry| id == name::HOME || live.contains(id) || (keep && !entry.closing));
-        if !keep {
+    /// Omarchy style of tabs), those that aren't being closed and have shown
+    /// a window: an empty space is kept until you close it. With the
+    /// browser style, a kept one goes only when `release` says that style was
+    /// chosen (a config that is missing or cut short reads as a browser's
+    /// without anyone having chosen it); otherwise it waits, unlisted. `home`
+    /// is always there. A kept space that goes is noted for `save`.
+    pub fn prune(&mut self, live: &BTreeSet<String>, keep: bool, release: bool, now: u64) {
+        for entry in self.spaces.values_mut() {
+            if entry.closing != 0 && !entry.is_closing(now) {
+                entry.closing = 0;
+            }
+        }
+        let mut dropped = false;
+        self.spaces.retain(|id, entry| {
+            let stays = id == name::HOME
+                || live.contains(id)
+                || if keep {
+                    !entry.is_closing(now) && !entry.fresh
+                } else {
+                    entry.kept && !release
+                };
+            dropped |= !stays && entry.kept;
+            stays
+        });
+        self.dropped_kept |= dropped;
+        if !keep && release {
             for entry in self.spaces.values_mut() {
-                entry.closing = false;
+                entry.kept = false;
+                entry.closing = 0;
+                entry.fresh = false;
             }
         }
     }
@@ -197,6 +247,9 @@ impl Store {
         if let Err(e) = &self.lock {
             bail!("can't save {}: {e:#}", self.path.display());
         }
+        if self.dropped_kept {
+            back_up(&self.path);
+        }
         let text = serde_json::to_string_pretty(&File {
             version: VERSION,
             next: self.next,
@@ -206,7 +259,46 @@ impl Store {
             .with_context(|| format!("can't save {}", self.path.display()))?;
         self.read = self.spaces.clone();
         self.read_next = self.next;
+        self.dropped_kept = false;
         Ok(())
+    }
+}
+
+/// How many copies of `spaces.json` are kept from before kept spaces went.
+const BACKUPS: usize = 5;
+
+/// Copies `spaces.json` to `spaces.json.bak-<time>` before it is saved
+/// without spaces that were kept, and keeps the last few. To get them back,
+/// stop `space watch`, copy a backup over `spaces.json`, and set `tabs.style`
+/// to `omarchy` before it starts again.
+fn back_up(path: &Path) {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return;
+    };
+    let aside = path.with_file_name(format!("{name}.bak-{}", state::now()));
+    if let Err(e) = std::fs::copy(path, &aside) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            eprintln!("space: warning: can't back up {}: {e}", path.display());
+        }
+        return;
+    }
+    let (Some(dir), prefix) = (path.parent(), format!("{name}.bak-")) else {
+        return;
+    };
+    let mut copies: Vec<(u64, PathBuf)> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|f| {
+            let file = f.file_name();
+            let at = file.to_str()?.strip_prefix(&prefix)?.parse().ok()?;
+            Some((at, f.path()))
+        })
+        .collect();
+    copies.sort();
+    let extra = copies.len().saturating_sub(BACKUPS);
+    for (_, old) in copies.into_iter().take(extra) {
+        let _ = std::fs::remove_file(old);
     }
 }
 
@@ -376,48 +468,104 @@ mod tests {
         assert_eq!(store.get("s2").unwrap().tabs[&3], "server");
 
         let live: BTreeSet<String> = ["s2".to_string(), "s4".to_string()].into();
-        store.prune(&live, false);
+        store.prune(&live, false, false, 0);
         assert_eq!(store.spaces.keys().collect::<Vec<_>>(), ["home", "s2"]);
     }
 
     #[test]
     fn keeps_empty_spaces_with_the_omarchy_style_unless_they_are_closing() {
         let dir = tempfile::tempdir().unwrap();
+        let now = 1_000_000;
         let mut store = Store::lock(dir.path()).unwrap();
-        for id in ["s1", "s2", "s3", "home"] {
+        for id in ["s1", "s2", "s3", "s4", "home"] {
             store.entry(id).name = Some(id.into());
+            store.entry(id).kept = true;
         }
-        store.entry("s3").closing = true;
+        store.entry("s3").closing = now - 10;
+        store.entry("s4").fresh = true;
         let live: BTreeSet<String> = ["s1".to_string()].into();
+        let all = store.spaces.clone();
 
-        // A browser's: only what Hyprland has.
-        let mut browser = Store::load(dir.path()).unwrap();
-        browser.spaces = store.spaces.clone();
-        browser.prune(&live, false);
-        assert_eq!(browser.spaces.keys().collect::<Vec<_>>(), ["home", "s1"]);
+        // A browser's, chosen: only what Hyprland has, and nothing is kept.
+        store.prune(&live, false, true, now);
+        assert_eq!(store.spaces.keys().collect::<Vec<_>>(), ["home", "s1"]);
+        assert!(!store.get("s1").unwrap().kept);
+        assert!(store.dropped_kept);
 
-        // Omarchy's: the empty ones stay, and what is closing goes.
-        store.prune(&live, true);
+        // Unchosen, the kept ones wait; one never kept goes.
+        store.spaces = all.clone();
+        store.entry("s2").kept = false;
+        store.prune(&live, false, false, now);
+        assert_eq!(
+            store.spaces.keys().collect::<Vec<_>>(),
+            ["home", "s1", "s3", "s4"].map(|s| s)
+        );
+
+        // Omarchy's: the empty ones stay, but not what is closing or never
+        // had a window.
+        store.spaces = all;
+        store.prune(&live, true, false, now);
         assert_eq!(
             store.spaces.keys().collect::<Vec<_>>(),
             ["home", "s1", "s2"]
         );
         assert_eq!(store.get("s2").unwrap().name.as_deref(), Some("s2"));
 
-        // A closing one that Hyprland still has stays until it goes; going
-        // back to a browser's forgets that it was closing.
-        let live: BTreeSet<String> = ["s1".to_string(), "s2".to_string()].into();
-        store.entry("s2").closing = true;
-        store.prune(&live, true);
-        assert!(store.get("s2").unwrap().closing);
-        store.prune(&live, false);
-        assert!(!store.get("s2").unwrap().closing);
-        store.entry("s2").closing = true;
-        store.prune(&BTreeSet::new(), true);
+        // A close that was cancelled lapses.
+        store.entry("s2").closing = now - CLOSING - 1;
+        store.prune(&BTreeSet::new(), true, false, now);
+        assert_eq!(store.get("s2").unwrap().closing, 0);
+        store.entry("s2").closing = now - 1;
+        store.prune(&BTreeSet::new(), true, false, now);
         assert!(
             store.get("s2").is_none(),
-            "gone once Hyprland has dropped it"
+            "closing, and Hyprland has dropped it"
         );
+    }
+
+    #[test]
+    fn a_save_that_drops_kept_spaces_backs_the_file_up_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::lock(dir.path()).unwrap();
+        store.entry("s1").kept = true;
+        store.entry("s2");
+        store.save().unwrap();
+        let text = std::fs::read_to_string(dir.path().join("spaces.json")).unwrap();
+        let backups = |dir: &Path| {
+            std::fs::read_dir(dir)
+                .unwrap()
+                .flatten()
+                .filter(|f| f.file_name().to_string_lossy().contains(".bak-"))
+                .map(|f| f.path())
+                .collect::<Vec<_>>()
+        };
+        assert!(backups(dir.path()).is_empty(), "nothing dropped yet");
+
+        // A space that was never kept goes without a copy.
+        store.prune(&BTreeSet::from(["s1".to_string()]), false, false, 5);
+        store.save().unwrap();
+        assert!(backups(dir.path()).is_empty());
+
+        store.prune(&BTreeSet::new(), false, true, 5);
+        store.entry("s9").kept = true;
+        store.dropped_kept = true;
+        store.save().unwrap();
+        let copies = backups(dir.path());
+        assert_eq!(copies.len(), 1);
+        let kept = std::fs::read_to_string(&copies[0]).unwrap();
+        assert!(
+            kept.contains("s1") && kept != text.replace("s2", ""),
+            "{kept}"
+        );
+
+        // Only the last few are kept.
+        for _ in 0..8 {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            store.dropped_kept = true;
+            store.entry("s9").name = Some(state::now().to_string());
+            store.save().unwrap();
+        }
+        assert_eq!(backups(dir.path()).len(), BACKUPS);
     }
 
     #[test]
