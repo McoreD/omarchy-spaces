@@ -90,7 +90,7 @@ end
 ```
 
 Available helpers on `require("hypr.omarchy-spaces")`:
-- **Spaces**: `toggle_sidebar()`, `find_space()`, `new_space()`, `next_space()`, `prev_space()`, `rename_space()`.
+- **Spaces**: `toggle_sidebar()`, `toggle_rail()`, `find_space()`, `new_space()`, `next_space()`, `prev_space()`, `rename_space()`.
 - **Tabs**: `bind_tab_keys()`, `new_tab()`, `go_to_tab(n)`, `next_tab()`, `prev_tab()`, `rename_tab()`, `send_tab([target])`.
 - **Windows**: `terminal()`, `move_window_to_tab(n[, follow])`, `send_window([target[, follow]])`.
 
@@ -111,10 +111,12 @@ space go <space>                # go to a space
 space rename [space] <name>     # "" for its folder's name
 space icon [space] <icon>       # a glyph, emoji or image path; "" for its letters
 space meta get|set|rm <key>     # data of your own on a space; set takes a value, and --json
+space status set|clear <state>  # external status (working, waiting/blocked/error, done, idle, clear); takes -s, -w, or --pid
 space events                    # a line of JSON per change
 space tab go <n|id> | next | prev | rename [tab] <name> | send [tab] <space> | close [tab]
 space window send <space|next|prev> [--silent]
 omarchy-shell shell call com.t4t5.spaces toggleSidebar ''
+omarchy-shell shell call com.t4t5.spaces toggleRail ''
 ```
 
 Every command and its JSON: `~/.config/omarchy/plugins/com.t4t5.spaces/docs/guide/cli.md`.

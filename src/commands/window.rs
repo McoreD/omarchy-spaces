@@ -3,7 +3,6 @@
 use anyhow::Result;
 
 use super::space::{landing_tab, neighbour};
-use super::tab::emptied_held;
 use super::{SpaceTarget, forget, hold_tabs, remember, selector, take_turn};
 use crate::hypr::{self, Hypr};
 use crate::live;
@@ -61,10 +60,11 @@ impl Mover {
 
     /// Moves it to a workspace by selector, and goes along unless `silent`.
     fn to(&self, hypr: &Hypr, selector: &str, silent: bool) -> Result<()> {
-        hypr.dispatch(&match &self.address {
-            Some(address) => hypr::move_window_of(address, selector, !silent),
-            None => hypr::move_window(selector, !silent),
-        })
+        hypr.dispatch(&hypr::move_window(
+            self.address.as_deref(),
+            selector,
+            !silent,
+        ))
     }
 
     /// Moves it to the plain workspace numbered `number`, the way Omarchy
@@ -115,8 +115,8 @@ pub fn window_to_tab(slot: u8, silent: bool, window: Option<&str>) -> Result<()>
 
 /// `space window send <space|next|prev>`: the focused window, or the one at
 /// `window`, to another space, on the tab you'd land on going there, and you
-/// with it unless `silent`. Sent silently, a tab it leaves empty gives way as
-/// closing its last window does.
+/// with it unless `silent`. Sent silently, a tab it leaves empty stays until
+/// you leave it.
 pub fn send_window(target: SpaceTarget, silent: bool, window: Option<&str>) -> Result<()> {
     let hypr = Hypr::from_env()?;
     let _turn = matches!(target, SpaceTarget::Next | SpaceTarget::Prev)
@@ -152,7 +152,7 @@ pub fn send_window(target: SpaceTarget, silent: bool, window: Option<&str>) -> R
     }
 
     if silent {
-        return emptied_held(&active.name);
+        return Ok(());
     }
     // Where you left the space, unless that was its last window and it's
     // gone.

@@ -85,6 +85,9 @@ enum Cmd {
     /// Read, set, or remove opaque external metadata on a space.
     #[command(subcommand)]
     Meta(MetaCmd),
+    /// Report or clear external agent/program status (OSC 7501 compatible).
+    #[command(subcommand)]
+    Status(StatusCmd),
     /// Move a space up or down the sidebar, to a position counting from 1
     /// below `home`, which stays first.
     Reorder {
@@ -139,10 +142,6 @@ enum Cmd {
     /// the conversation that was in it.
     #[command(hide = true)]
     Shell,
-    /// Run by Hyprland when closing a window empties the workspace you are
-    /// on: go to another tab, or end the space.
-    #[command(hide = true)]
-    Emptied { workspace: String },
     /// Run by Hyprland as a workspace comes or goes: number each space's tabs
     /// 1, 2, 3, ... again, closing the gap one that ended left.
     #[command(hide = true)]
@@ -225,6 +224,37 @@ enum MetaCmd {
         #[arg(short, long)]
         space: Option<String>,
         key: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum StatusCmd {
+    /// Report status: working, waiting (or blocked/error), done, idle, or clear.
+    Set {
+        /// Status word (working, waiting, blocked, done, error, idle, or clear).
+        state: String,
+        /// Target a space by id or name instead of the caller's window.
+        #[arg(short, long, conflicts_with = "window")]
+        space: Option<String>,
+        /// Target a Hyprland window address (e.g. 0x55a4...).
+        #[arg(short, long, conflicts_with = "space")]
+        window: Option<String>,
+        /// Target a process by PID (or bind cleanup to this PID when combined
+        /// with --space/--window). Auto-clears if the process exits.
+        #[arg(long)]
+        pid: Option<u32>,
+    },
+    /// Clear an external status report.
+    Clear {
+        /// Space id or name.
+        #[arg(short, long, conflicts_with = "window")]
+        space: Option<String>,
+        /// Hyprland window address (e.g. 0x55a4...).
+        #[arg(short, long, conflicts_with = "space")]
+        window: Option<String>,
+        /// Process PID.
+        #[arg(long)]
+        pid: Option<u32>,
     },
 }
 
@@ -415,6 +445,7 @@ fn main() -> ExitCode {
             | Cmd::Events { .. }
             | Cmd::Meta(MetaCmd::Get { .. })
             | Cmd::Config(ConfigCmd::Get { .. } | ConfigCmd::Agents)
+            | Cmd::Status(..)
             | Cmd::Watch { .. }
             | Cmd::Shell
             | Cmd::Renumber
@@ -458,6 +489,15 @@ fn main() -> ExitCode {
             json,
         }) => commands::meta_set(space, key, value, json),
         Cmd::Meta(MetaCmd::Rm { space, key }) => commands::meta_rm(space, key),
+        Cmd::Status(StatusCmd::Set {
+            state,
+            space,
+            window,
+            pid,
+        }) => commands::status_set(state, commands::StatusTarget { space, window, pid }),
+        Cmd::Status(StatusCmd::Clear { space, window, pid }) => {
+            commands::status_clear(commands::StatusTarget { space, window, pid })
+        }
         Cmd::Reorder { space, position } => commands::reorder(space, position),
         Cmd::Close { space } => commands::close(space),
         Cmd::Restore { file, auto } => commands::restore(file, auto),
@@ -465,7 +505,6 @@ fn main() -> ExitCode {
         Cmd::Events { types, no_snapshot } => events::events(types, no_snapshot),
         Cmd::Watch { sounds } => watch::watch(sounds),
         Cmd::Shell => shell::shell(),
-        Cmd::Emptied { workspace } => commands::emptied(&workspace),
         Cmd::Renumber => commands::renumber(),
         Cmd::Tab(command) => run_tab(command),
         Cmd::Window(WindowCmd::Send {

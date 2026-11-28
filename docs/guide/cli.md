@@ -84,6 +84,17 @@ A setting is its key in `config.toml`, `section.name`: `new_space.open`, `restor
 
 `schema --json` prints `{ "version": 1, "sections": [...], "settings": [...] }`, each setting being `key`, `section`, `section_title`, `label`, `help`, `type` (`bool`, `choice` or `multi`), `default` and `value` (the current one), and for a choice or a list `options` (each `value`, `label` and an `icon` where it has one: a name in the icon theme) an option's `group` where it has one, and for a list `none` (whether the empty list is one of its values) and `groups` (each group's `name` and whether the panel draws it as a `grid`). A setting whose value in the file isn't valid has the default as its `value` and a `problem` saying so; `set` replaces it. Only the options that can be used are listed: an agent that isn't installed isn't. It is what the [Settings screen](sidebar.md#settings) is drawn from, and it runs `set` for each change.
 
+## Status
+
+Terminals, scripts, and agents can report their own status into Spaces' status dots, sounds, and `space events` (accepting both Spaces' words and OSC 7501's `blocked`, `error`, and `clear`):
+
+```sh
+space status set <state>   # working, waiting (or blocked/error), done, idle, or clear
+space status clear         # remove an external status report
+```
+
+By default, `space status` acts on the window it is run from (or the space, when `SPACE_ID` is set without a window). Pass `-w <addr>` for a Hyprland window, `-s <space>` for a space directly, or `--pid <pid>` to target a process (or bind cleanup to it). Reports bound to a PID are removed automatically if that process exits or is recycled, and reports are ephemeral (stored in `$XDG_RUNTIME_DIR/omarchy-spaces/status/`, never persisted across restarts).
+
 ## The rest
 
 ```sh
