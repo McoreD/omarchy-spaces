@@ -113,6 +113,7 @@ equal(spaces.toggle_rail(), call .. "toggleRail ''")
 equal(spaces.rename_space(), call .. "renameSpace ''")
 equal(spaces.rename_tab(), call .. "renameTab ''")
 equal(spaces.find_space().panel, "com.t4t5.spaces")
+equal(spaces.find_window(), "omarchy-shell shell toggle com.t4t5.spaces '{\"mode\":\"windows\"}'")
 
 -- In `home`, Omarchy's own.
 spaces.go_to_tab(3)()

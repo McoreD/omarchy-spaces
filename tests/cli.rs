@@ -406,6 +406,16 @@ impl Hyprland {
                 }
                 return "ok".into();
             }
+            if let Some(window) = field(expression, "window") {
+                let address = window.strip_prefix("address:0x").unwrap();
+                let address = u32::from_str_radix(address, 16).unwrap();
+                let Some(index) = self.addresses.iter().position(|a| *a == address) else {
+                    return "error: no such window".into();
+                };
+                let target = self.windows[index].clone();
+                self.go(target);
+                return "ok".into();
+            }
             let target = self.resolve(quoted(expression).unwrap());
             thread::sleep(self.slow);
             self.go(target);
@@ -4519,6 +4529,98 @@ fn a_windows_tab_number_is_the_one_the_bar_shows() {
     // In `home`, a number a tab shares with an earlier one shows as none.
     assert_eq!(slot("home", &three), 3);
     assert_eq!(slot("home", &thirteen), Value::Null);
+}
+
+#[test]
+fn window_focus_goes_to_the_windows_own_tab_not_the_one_last_left() {
+    let env = Env::new();
+    let one = env.add_terminal("s1:1", &env.dir("ren"));
+    let two = env.add_window("s1:2");
+    env.add_window("s2:1");
+    env.set_active("s2:1");
+    env.ok(&["ls"]);
+    env.dispatched();
+
+    // A space that isn't active, on a tab that isn't the one it was left on.
+    env.ok(&["tab", "go", "s1:1"]);
+    env.ok(&["tab", "go", "s2:1"]);
+    env.dispatched();
+    env.ok(&["window", "focus", &two]);
+    assert_eq!(env.active(), "s1:2");
+    assert_eq!(
+        env.dispatched(),
+        [format!(r#"hl.dsp.focus({{ window = "address:{two}" }})"#)]
+    );
+
+    // It is the tab the space is now on, so going back to the space lands there.
+    env.ok(&["go", "s2"]);
+    assert_eq!(env.active(), "s2:1");
+    env.ok(&["go", "s1"]);
+    assert_eq!(env.active(), "s1:2");
+
+    // And again, to the other tab, by its address.
+    env.ok(&["window", "focus", &one]);
+    assert_eq!(env.active(), "s1:1");
+    env.ok(&["go", "s2"]);
+    env.ok(&["go", "s1"]);
+    assert_eq!(env.active(), "s1:1");
+}
+
+#[test]
+fn window_focus_reaches_a_window_on_another_monitor_and_in_home() {
+    let env = Env::new();
+    let here = env.add_window("s1:1");
+    let there = env.add_window("s1:11");
+    let plain = env.add_window("3");
+    env.plug_in("s1:11");
+    env.set_active("s1:1");
+    env.ok(&["ls"]);
+
+    env.ok(&["window", "focus", &there]);
+    assert_eq!(env.active(), "s1:11");
+    env.ok(&["window", "focus", &plain]);
+    assert_eq!(env.active(), "3");
+    env.ok(&["window", "focus", &here]);
+    assert_eq!(env.active(), "s1:1");
+}
+
+#[test]
+fn window_focus_finds_a_window_on_a_renamed_tab() {
+    let env = Env::new();
+    let first = env.add_window("s1:1");
+    let second = env.add_window("s1:2");
+    env.add_window("s2:1");
+    env.set_active("s1:2");
+    // The first tab ends and the second becomes the first: its workspace is
+    // renamed, so its address is still `s1:2`.
+    env.close_window(&first);
+    env.ok(&["renumber"]);
+    env.ok(&["go", "s2"]);
+    assert_eq!(env.active(), "s2:1");
+
+    env.ok(&["window", "focus", &second]);
+    assert_eq!(env.active(), "s1:1");
+    assert_eq!(
+        env.dispatched().last().unwrap(),
+        &format!(r#"hl.dsp.focus({{ window = "address:{second}" }})"#)
+    );
+}
+
+#[test]
+fn window_focus_does_nothing_for_a_window_that_is_gone() {
+    let env = Env::new();
+    let window = env.add_window("s1:1");
+    env.add_window("s2:1");
+    env.set_active("s2:1");
+    env.ok(&["ls"]);
+    env.close_window(&window);
+    env.dispatched();
+
+    env.ok(&["window", "focus", &window]);
+    assert_eq!(env.active(), "s2:1");
+    assert!(env.dispatched().is_empty());
+    // Not an address at all.
+    env.fails(&["window", "focus", "nope"]);
 }
 
 #[test]

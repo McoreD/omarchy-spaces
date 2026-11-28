@@ -289,6 +289,13 @@ enum WindowCmd {
         #[arg(long, value_parser = window_address)]
         window: Option<String>,
     },
+    /// Go to a window by its address: its space and its tab, on whichever
+    /// monitor it is, and focus it. It does nothing if the window is gone.
+    Focus {
+        /// The window's address, as `hyprctl clients` shows it.
+        #[arg(value_parser = window_address)]
+        window: String,
+    },
     /// Move the focused window to tab N of the active space, and go with it.
     Tab {
         #[arg(value_parser = slot)]
@@ -444,6 +451,7 @@ fn main() -> ExitCode {
             silent,
             window,
         }) => commands::send_window(space, silent, window.as_deref()),
+        Cmd::Window(WindowCmd::Focus { window }) => commands::focus_window(&window),
         Cmd::Window(WindowCmd::Tab { n, silent, window }) => {
             commands::window_to_tab(n, silent, window.as_deref())
         }

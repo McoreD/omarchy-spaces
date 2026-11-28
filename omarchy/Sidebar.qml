@@ -42,6 +42,11 @@ Item {
   property bool opened: false
   property bool searching: false
   property bool searchOnly: false
+  // What the search finds: "spaces" (`spaces.find_space()`), whose Enter goes
+  // to the space, or "windows" (`spaces.find_window()`), whose Enter goes to
+  // the window, in its space and its tab.
+  property string searchMode: "spaces"
+  readonly property bool windowSearch: root.searching && root.searchMode === "windows"
   // The screen it expands on, or last expanded on.
   property var screen: null
   // Hyprland's window motion, read from `hyprctl animations -j`.
@@ -51,10 +56,10 @@ Item {
   // has them so.
   property var pendingOrder: null
   readonly property var rows: Spaces.ordered(root.now.spaces, root.pendingOrder)
-  // What the list shows: the spaces, or, searching, those that match with the
-  // windows that do under each (Spaces.searchRows). It is only replaced when
-  // it would look different, so a title that changes while the list has no
-  // windows doesn't rebuild it.
+  // What the list shows: the spaces, those that match the search, or, in a
+  // window search, the windows that do (Spaces.windowRows). It is only
+  // replaced when it would look different, so a title that changes while the
+  // list has no windows doesn't rebuild it.
   property var shownRows: []
   // The item you moved the cursor to, by its id (a window's is its address's),
   // which a fresh list then keeps it on; "" while it's where it starts.
@@ -214,8 +219,9 @@ Item {
 
   // Takes the keyboard to search the list, showing the sidebar for it if it
   // is hidden.
-  function search() {
+  function search(mode) {
     if (root.searching) return
+    root.searchMode = mode === "windows" ? "windows" : "spaces"
     if (root.controller) {
       root.controller.endNaming(false)
       root.controller.closeMenu()
@@ -254,6 +260,7 @@ Item {
 
   function stopSearching() {
     root.searching = false
+    root.searchMode = "spaces"
     root.searchOnly = false
     root.pending = false
     if (root.filterText) root.setFilter("")
@@ -291,12 +298,14 @@ Item {
   }
 
   function refreshShown() {
-    var next = Spaces.searchRows(root.rows, root.filterText)
+    var next = root.windowSearch ? Spaces.windowRows(root.rows, root.filterText)
+      : Spaces.filterRows(root.rows, root.filterText)
     if (!Spaces.sameRows(root.shownRows, next)) root.shownRows = next
   }
 
   onRowsChanged: root.refreshShown()
   onFilterTextChanged: root.refreshShown()
+  onWindowSearchChanged: root.refreshShown()
 
   function setFilter(next) {
     root.filterText = next
@@ -322,9 +331,10 @@ Item {
     var row = root.shownRows[index]
     if (root.controller) root.controller.closeMenu()
     root.endSearch()
-    // A window opens its space, as the space does. It says why in a
+    // A window is focused, in its space and its tab. It says why in a
     // notification if it can't.
-    Quickshell.execDetached(["space", "go", row.window ? row.space : row.id])
+    if (row.window) Quickshell.execDetached(["space", "window", "focus", row.address])
+    else Quickshell.execDetached(["space", "go", row.id])
   }
 
   // Moves the space at `from` in the list to `to`, where a drag dropped it.

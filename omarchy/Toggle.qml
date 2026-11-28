@@ -11,8 +11,12 @@ Item {
 
   readonly property bool opened: !!service && service.searching === true
 
+  // `{"mode":"windows"}` searches the windows (`spaces.find_window()`),
+  // anything else the spaces (`spaces.find_space()`).
   function open(payloadJson) {
-    if (service) service.search()
+    var payload = {}
+    try { payload = JSON.parse(payloadJson || "{}") || {} } catch (e) { payload = {} }
+    if (service) service.search(payload.mode)
   }
 
   function close() {

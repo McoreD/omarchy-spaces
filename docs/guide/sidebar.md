@@ -10,15 +10,20 @@ A key bound to `spaces.toggle_rail()` hides the rail, so your windows reach the 
 
 ## The sidebar
 
-Click the logo above the rail, or press a key bound to `spaces.toggle_sidebar()`, to expand it and see each space's name. Your windows and the bar's tabs slide aside to reveal it, and the keyboard stays with your windows. A key bound to `spaces.find_space()` searches it, expanding it first if it's collapsed. See [Keys](keys.md).
+Click the logo above the rail, or press a key bound to `spaces.toggle_sidebar()`, to expand it and see each space's name. Your windows and the bar's tabs slide aside to reveal it, and the keyboard stays with your windows. A key bound to `spaces.find_space()` searches it, expanding it first if it's collapsed. See [Keys](keys.md) and [Searching](#searching).
 
 ## Searching
 
-Type to find a space by its name, or by a window it has: the window's title or its app. Only the spaces that match are listed, best match first, and each lists the windows that match under its name, with their title, their app and the tab they're on. Searching `antigravity` shows the spaces that have a window of that name open, and which windows.
+A key bound to `spaces.find_space()` finds a space: type to filter them by name, best match first. Up and Down (or `Ctrl+N` and `Ctrl+P`) move through the list, Enter, or a click, goes to that space, where you left it, and Escape stops.
 
-Up and Down (or `Ctrl+N` and `Ctrl+P`) move through the spaces and their windows in the order they're listed. Enter, or a click, on either goes to that space, where you left it, and ends the search. A window's row goes to its space, not to the window.
+A key bound to `spaces.find_window()` finds a window instead, by its title or its app. Searching `antigravity` lists the windows with that in their title or that app, best match first, each with its app, its space and its tab. Enter, or a click, goes to that window: its space, its tab and the monitor it's on, and it takes the focus. This is for a window you can't place, such as a terminal or a browser tab that has a word in its title. The windows of `home` are searched too. Those on a special workspace, a scratchpad, aren't, as they belong to no space. With nothing typed, every window is listed.
 
-The windows of `home` are searched too. Those on a special workspace, a scratchpad, aren't, as they belong to no space. With nothing typed the list is as ever, without windows.
+Bind either in `bindings.lua`, as [Keys](keys.md) shows:
+
+```lua
+o.rebind("SUPER + P", "Find space", spaces.find_space())
+o.rebind("SUPER + SHIFT + P", "Find window", spaces.find_window())
+```
 
 ## Icons
 
