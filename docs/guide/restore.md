@@ -8,16 +8,17 @@ After you log out or restart, your spaces open again by themselves, `home` inclu
 - **Terminals**: each in its folder and arranged as it was (splits and their sizes, groups, floating and fullscreen windows, monitors).
 - **Agents**: a terminal that was running [one Spaces knows](agent-status.md#which-agents-show) picks its conversation up again, or starts a new one if there was nothing in it yet.
 - **Browser windows and web apps** of Chromium, Chrome, Brave and Edge, with their tabs, each in the browser it was in. The tab you were on comes first, and the tabs load anew, without their history, groups or pins.
+- **Firefox windows**, each in its profile, in its tab and tile. If Firefox is set to open your previous windows and tabs, Spaces starts it and puts the windows it opens where they were, out of sight until then, with their tabs and history. It starts from Spaces' own copy of its session, kept as your spaces were saved, so windows Omarchy closed one by one before the restart come back too. When it isn't set to, each window opens anew on the page it showed.
 
 ## What doesn't
 
 - Other programs in the terminals, and what they had printed.
 - Other apps' windows, Files among them. The windows beside one take its room.
 - A space with no window, as one opened with nothing is.
-- Firefox and Zen, for now.
+- Zen, for now.
 - Incognito windows, and windows of a browser on another data folder.
 
-If the browser is set to continue where you left off, its windows are left to it. Splits are restored in Hyprland's dwindle layout; in others, windows come back in the order they were opened.
+If Chromium or one made from it is set to continue where you left off, its windows are left to it. Splits are restored in Hyprland's dwindle layout; in others, windows come back in the order they were opened.
 
 An app you have Hyprland start when you log in (`~/.config/hypr/autostart.lua`) opens twice if Spaces opens it again too: a terminal or a browser.
 
@@ -25,7 +26,7 @@ Each part can be turned off in the [config](configuration.md).
 
 ## What's saved
 
-To open your spaces again, Spaces saves what's in them as you go: the terminals' folders, the conversations, and the addresses of the pages open in your browser, except in incognito windows. It all stays in `~/.local/state/omarchy-spaces`, for only you to read.
+To open your spaces again, Spaces saves what's in them as you go: the terminals' folders, the conversations, and the addresses of the pages open in your browser, except in incognito windows. For Firefox, it also keeps a copy of each profile's session file beside each session it saves (`session.browsers/`, and `sessions/<time>.browsers/` for the earlier ones), which has what you typed in pages and their session cookies too. Clearing your history in Firefox doesn't clear these copies: a profile's copy goes once none of its windows is in a space, and the earlier ones as their sessions go. It all stays in `~/.local/state/omarchy-spaces`, for only you to read.
 
 | File | Holds |
 |---|---|
@@ -33,7 +34,7 @@ To open your spaces again, Spaces saves what's in them as you go: the terminals'
 | `session-previous.json` | The session from before the restart, until it has been restored |
 | `sessions/` | The last 48 sessions: the one before each restart, and at most one every 15 minutes besides |
 
-With `browsers = false`, no more addresses are saved, but the sessions already kept still have them until you delete `session*.json` and `sessions/`.
+With `browsers = false`, no more addresses are saved and the Firefox copies go, but the sessions already kept still have them until you delete `session*.json` and `sessions/`.
 
 ## Opening an earlier session
 

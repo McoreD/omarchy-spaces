@@ -8,15 +8,19 @@
 //! only bring back the last.
 
 mod chromium;
-mod desktop;
+pub(crate) mod desktop;
+mod firefox;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
 
-const ADAPTERS: &[Adapter] = &[chromium::ADAPTER];
+const ADAPTERS: &[Adapter] = &[chromium::ADAPTER, firefox::ADAPTER];
+
+/// The `window_group` of a browser's regular windows, which have tabs.
+const REGULAR: u8 = 0;
 
 /// How long a window must have gone without its browser noting it to be taken
 /// for incognito. It notes them every few seconds.
@@ -34,14 +38,33 @@ pub(super) struct Adapter {
     pub window_group: fn(&Window) -> u8,
     /// The site name of a web-app window class, if this adapter knows it.
     pub web_app_site: fn(&str) -> Option<&str>,
+    /// The title of the page a window of this class shows, from the window's
+    /// title, if this adapter knows the class.
+    pub page_title: fn(class: &str, title: &str) -> Option<String>,
     /// Hyprland window-rule class regex for restoring a saved window.
     pub class_pattern: fn(&Browser) -> String,
     /// Whether a Hyprland window class matches a saved window.
     pub is_class: fn(&Browser, &str) -> bool,
-    /// The shell command that opens a saved window again.
+    /// The shell command that opens a saved window again, or a new one when
+    /// it has no pages.
     pub command: fn(&Browser, &str) -> Option<String>,
+    /// The shell command that opens its one page as a new tab of the
+    /// browser's last active window, if the browser has one.
+    pub tab_command: fn(&Browser, &str) -> Option<String>,
     /// Whether opening its windows again is left to the browser.
     pub opens_itself: fn(&Browser) -> bool,
+    /// The windows the browser opens again itself as it starts, as it last
+    /// noted them, in the order it opens them.
+    pub restoring: fn(&Browser) -> Vec<Noted>,
+    /// Copies what the browser last noted of the profile's windows to `kept`,
+    /// if it has noted more since, for `put_back` to open them from.
+    pub keep: fn(&Browser, kept: &Path) -> anyhow::Result<()>,
+    /// Has the browser open the windows in `kept` as it next starts, in place
+    /// of those it last noted.
+    pub put_back: fn(&Browser, kept: &Path) -> anyhow::Result<()>,
+    /// The shell command that starts the browser to open its last windows
+    /// itself, if Spaces is to start it and then put them where they were.
+    pub start: fn(&Browser, &str) -> Option<String>,
 }
 
 /// A session file a browser process has open.
@@ -104,11 +127,139 @@ impl Browser {
         (adapter.command)(self, launcher)
     }
 
+    /// The command that opens its one page as a new tab in a window of its
+    /// browser and profile, the one it last had focus in. `None` when it
+    /// isn't one page it can open.
+    pub fn tab_command(&self, launcher: &str) -> Option<String> {
+        let adapter = self.adapter()?;
+        (adapter.tab_command)(self, launcher)
+    }
+
     /// Whether opening it again is left to the browser.
     pub fn opens_itself(&self) -> bool {
         self.adapter()
             .is_some_and(|adapter| (adapter.opens_itself)(self))
     }
+
+    /// The windows its browser opens again itself as it starts.
+    pub(crate) fn reopening(&self) -> Reopening {
+        Reopening(
+            self.adapter()
+                .map(|adapter| (adapter.restoring)(self))
+                .unwrap_or_default(),
+        )
+    }
+
+    /// Has its browser open the windows in the copy `keep` made in `dir` as
+    /// it next starts, each with its history.
+    pub fn put_back(&self, dir: &Path) -> anyhow::Result<()> {
+        match self.adapter() {
+            Some(adapter) => (adapter.put_back)(self, &dir.join(self.kept())),
+            None => Ok(()),
+        }
+    }
+
+    /// The name of the file `keep` keeps its copy in.
+    fn kept(&self) -> String {
+        let profile = self.profile.as_deref().unwrap_or_default();
+        format!("{}-{}", self.name, profile.replace('/', "%"))
+    }
+
+    /// The command that starts its browser to open its last windows itself,
+    /// when Spaces is to put them where they were.
+    pub fn start(&self, launcher: &str) -> Option<String> {
+        (self.adapter()?.start)(self, launcher)
+    }
+}
+
+/// The windows a browser opens again itself as it starts, as it last noted
+/// them.
+pub(crate) struct Reopening(Vec<Noted>);
+
+impl Reopening {
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// What each of `windows`, those it opened, holds: by its title, else by
+    /// the order they opened in.
+    pub(crate) fn tell(&self, windows: &[Window]) -> HashMap<String, Browser> {
+        let windows: Vec<&Window> = windows.iter().collect();
+        match_up(&windows, &self.0, &HashMap::new(), &HashSet::new())
+            .into_iter()
+            .map(|(address, (_, browser))| (address, browser))
+            .collect()
+    }
+}
+
+/// Keeps a copy in `dir` of what each browser last noted of its profile's
+/// windows, as Spaces saves them, for `put_back`. A shutdown closing them one
+/// by one doesn't reach it, as nothing gone is saved then. Copies of profiles
+/// no longer in any space go.
+pub fn keep(browsers: &[Browser], dir: &Path) {
+    let kept: Vec<PathBuf> = browsers.iter().map(|b| dir.join(b.kept())).collect();
+    for (browser, kept) in browsers.iter().zip(&kept) {
+        if let Some(adapter) = browser.adapter()
+            && let Err(e) = (adapter.keep)(browser, kept)
+        {
+            eprintln!("space: warning: {e:#}");
+        }
+    }
+    let files = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    for file in files.filter(|file| !kept.contains(&file.path())) {
+        if let Err(e) = std::fs::remove_file(file.path()) {
+            eprintln!(
+                "space: warning: can't remove {}: {e}",
+                file.path().display()
+            );
+        }
+    }
+}
+
+/// Whether a browser adapter handles the browser of this desktop entry name.
+pub fn known(name: &str) -> bool {
+    ADAPTERS.iter().any(|adapter| (adapter.owns)(name))
+}
+
+/// The browsers a process is, one for each profile it has windows of, with no
+/// pages, if an adapter knows it by the session files it has open: to open
+/// another window like its regular ones. Chromium has all its profiles in one
+/// process, so more than one means a window's profile isn't known.
+pub fn profiles_of(pid: u32) -> Vec<Browser> {
+    ADAPTERS
+        .iter()
+        .find_map(|adapter| {
+            let mut found: Vec<Browser> = Vec::new();
+            for file in (adapter.files)(pid)
+                .into_iter()
+                .filter(|file| file.group == REGULAR)
+            {
+                let browser = Browser {
+                    name: file.name.to_string(),
+                    class: String::new(),
+                    profile: Some(file.profile),
+                    app: false,
+                    urls: Vec::new(),
+                    tab: 0,
+                };
+                if !found.contains(&browser) {
+                    found.push(browser);
+                }
+            }
+            (!found.is_empty()).then_some(found)
+        })
+        .unwrap_or_default()
+}
+
+/// The title of the page a browser window shows, from the window's title, if
+/// any browser adapter knows its class.
+pub fn page_title(class: &str, title: &str) -> Option<String> {
+    ADAPTERS.iter().find_map(|a| (a.page_title)(class, title))
+}
+
+/// Whether a window's class is a web app's (`--app`), which has no tabs.
+pub fn is_web_app(class: &str) -> bool {
+    web_app_site(class).is_some()
 }
 
 /// The site name of a web-app window's class, if any browser adapter knows it.
@@ -235,7 +386,8 @@ impl Browsers {
     }
 }
 
-/// What a browser puts after the titles of its windows: ` - Chromium`. It's
+/// What a browser puts after the titles of its windows: ` - Chromium`, or
+/// ` — Mozilla Firefox`. It's
 /// the same after each, so the least of what follows a page's title there.
 fn suffix(windows: &[&Window], noted: &[Noted]) -> String {
     windows
@@ -246,7 +398,7 @@ fn suffix(windows: &[&Window], noted: &[Noted]) -> String {
                 .filter(|n| !n.title.is_empty())
                 .filter_map(|n| w.title.strip_prefix(&n.title))
         })
-        .filter(|rest| rest.starts_with(" - "))
+        .filter(|rest| rest.starts_with(" - ") || rest.starts_with(" — "))
         .min_by_key(|rest| rest.len())
         .unwrap_or_default()
         .to_string()

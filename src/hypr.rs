@@ -321,6 +321,14 @@ pub fn focus_workspace(selector: &str) -> String {
     format!("hl.dsp.focus({{ workspace = {} }})", lua_string(selector))
 }
 
+/// Focus a window by its address, going to its workspace if it's on another.
+pub fn focus_window(address: &str) -> String {
+    format!(
+        "hl.dsp.focus({{ window = {} }})",
+        lua_string(&format!("address:{address}"))
+    )
+}
+
 /// Move a window to a workspace by selector, and go along with it when
 /// `follow`: the one at `address`, whether or not it has focus, or else the
 /// focused one. A grouped one takes its group.
@@ -340,15 +348,6 @@ pub fn move_window_of(address: &str, selector: &str, follow: bool) -> String {
     format!(
         "hl.dsp.window.move({{ workspace = {}, follow = {follow}, window = {} }})",
         lua_string(selector),
-        lua_string(&format!("address:{address}"))
-    )
-}
-
-/// Focus the window at `address`. Hyprland shows its workspace first, on the
-/// monitor that has it, and the monitor takes the focus.
-pub fn focus_window(address: &str) -> String {
-    format!(
-        "hl.dsp.focus({{ window = {} }})",
         lua_string(&format!("address:{address}"))
     )
 }
@@ -485,6 +484,10 @@ mod tests {
         assert_eq!(
             close_window("0x55a4"),
             r#"hl.dsp.window.close({ window = "address:0x55a4" })"#
+        );
+        assert_eq!(
+            focus_window("0x55a4"),
+            r#"hl.dsp.focus({ window = "address:0x55a4" })"#
         );
     }
 

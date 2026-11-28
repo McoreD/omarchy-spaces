@@ -105,7 +105,11 @@ fn tab(space: &str, key: u8, snapshot: &Snapshot, live: &Live, row: Option<&Row>
             .terminals
             .iter()
             .find(|t| t.address == last_used.address);
-        Some(terminal.map_or_else(|| app_name(&last_used.class), |t| t.label.clone()))
+        let app = || {
+            browser::page_title(&last_used.class, &last_used.title)
+                .unwrap_or_else(|| app_name(&last_used.class))
+        };
+        Some(terminal.map_or_else(app, |t| t.label.clone()))
     };
     Tab {
         id: name::tab_id(space, key),
