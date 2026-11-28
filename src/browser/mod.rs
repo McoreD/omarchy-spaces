@@ -221,19 +221,29 @@ pub fn known(name: &str) -> bool {
     ADAPTERS.iter().any(|adapter| (adapter.owns)(name))
 }
 
-/// The browsers a process is, one for each profile it has windows of, with no
-/// pages, if an adapter knows it by the session files it has open: to open
-/// another window like its regular ones. Chromium has all its profiles in one
-/// process, so more than one means a window's profile isn't known.
-pub fn profiles_of(pid: u32) -> Vec<Browser> {
+/// What a browser process has windows of, as its session files note them:
+/// the profiles, and each window's title, to tell a window's profile by. It
+/// is as stale as the files, which a browser writes every few seconds.
+#[derive(Default)]
+pub struct Known {
+    profiles: Vec<Browser>,
+    noted: Vec<Noted>,
+}
+
+/// The browser a process is, if an adapter knows it by the session files it
+/// has open, to open another window like its regular ones. Chromium has all its
+/// profiles in one process.
+pub fn known_process(pid: u32) -> Known {
     ADAPTERS
         .iter()
         .find_map(|adapter| {
-            let mut found: Vec<Browser> = Vec::new();
-            for file in (adapter.files)(pid)
+            let files: Vec<SessionFile> = (adapter.files)(pid)
                 .into_iter()
                 .filter(|file| file.group == REGULAR)
-            {
+                .collect();
+            let noted: Vec<Noted> = files.iter().flat_map(|file| (adapter.read)(file)).collect();
+            let mut profiles: Vec<Browser> = Vec::new();
+            for file in files {
                 let browser = Browser {
                     name: file.name.to_string(),
                     class: String::new(),
@@ -242,13 +252,62 @@ pub fn profiles_of(pid: u32) -> Vec<Browser> {
                     urls: Vec::new(),
                     tab: 0,
                 };
-                if !found.contains(&browser) {
-                    found.push(browser);
+                if !profiles.contains(&browser) {
+                    profiles.push(browser);
                 }
             }
-            (!found.is_empty()).then_some(found)
+            (!profiles.is_empty()).then_some(Known { profiles, noted })
         })
         .unwrap_or_default()
+}
+
+impl Known {
+    pub fn new(profiles: Vec<Browser>, noted: Vec<(Browser, String)>) -> Self {
+        let noted = noted
+            .into_iter()
+            .enumerate()
+            .map(|(id, (browser, title))| Noted {
+                id: id as i32,
+                browser,
+                title,
+            })
+            .collect();
+        Known { profiles, noted }
+    }
+
+    /// Whether it's a browser an adapter knows.
+    pub fn is_browser(&self) -> bool {
+        !self.profiles.is_empty()
+    }
+
+    /// The profile of each it has windows of.
+    pub fn profiles(&self) -> &[Browser] {
+        &self.profiles
+    }
+
+    /// The profile a window is of, when it's sure: the only profile with a
+    /// window noted under exactly its page's title (its class's brand taken
+    /// off), and no more windows of the process, of any space, with that
+    /// title (`same`) than are noted with it. A title of none, of several
+    /// profiles' (as "New Tab" is), or that the files don't have yet says
+    /// nothing, so a new window is opened, whether there is one profile or
+    /// more: the files may not list them all.
+    pub fn profile_of(&self, class: &str, title: &str, same: usize) -> Option<Browser> {
+        let page = page_title(class, title)?;
+        let with: Vec<&Noted> = self.noted.iter().filter(|n| n.title == page).collect();
+        if same > with.len() {
+            return None;
+        }
+        let mut profiles = with.iter().map(|n| &n.browser.profile);
+        let first = profiles.next()?;
+        if profiles.any(|other| other != first) {
+            return None;
+        }
+        self.profiles
+            .iter()
+            .find(|p| &p.profile == first && p.name == with[0].browser.name)
+            .cloned()
+    }
 }
 
 /// The title of the page a browser window shows, from the window's title, if
