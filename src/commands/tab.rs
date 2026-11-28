@@ -450,7 +450,14 @@ fn reorder_by_moving(
         );
     }
     let snapshot = live::snapshot(hypr)?;
-    let focused_window = hypr.active_window_address()?;
+    // Only a space's own tabs (the Omarchy style) go the careful way; `home`'s
+    // are moved as they always were.
+    let careful = space != HOME;
+    let focused_window = if careful {
+        hypr.active_window_address()?
+    } else {
+        None
+    };
     let tab = |key: u8| session_selector(&workspaces, space, key);
     let tabs: BTreeMap<u8, MovingTab> = moves
         .keys()
@@ -507,11 +514,11 @@ fn reorder_by_moving(
             ));
         }
     }
-    script.push_str(
-        "hl.config({ animations = { enabled = animated } })\n\
-         hl.config({ cursor = { no_warps = no_warps } })\n\
-         if not ok then error(err) end\n",
-    );
+    script.push_str("hl.config({ animations = { enabled = animated } })\n");
+    if careful {
+        script.push_str("hl.config({ cursor = { no_warps = no_warps } })\n");
+    }
+    script.push_str("if not ok then error(err) end\n");
     hypr.eval(&script)
 }
 

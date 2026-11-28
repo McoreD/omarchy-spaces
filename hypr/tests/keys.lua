@@ -84,6 +84,13 @@ end
 local here = arg[0]:match("^(.*)/tests/[^/]*$") or ".."
 local spaces = dofile(here .. "/omarchy-spaces.lua")
 
+-- The style of the tabs is read from a file in the state folder. These tests
+-- never look at the real one, so they pass whatever style the machine they run
+-- on has: until a test says otherwise, that file isn't there, a browser's.
+local none = os.tmpname()
+os.remove(none)
+spaces.internal.settings.file = none
+
 local function equal(got, want)
   if got ~= want then
     error("got " .. tostring(got) .. ", want " .. tostring(want), 2)
@@ -260,7 +267,25 @@ active = workspaces[1]
 spaces.go_to_tab(3)()
 equal(dispatched[#dispatched][2].workspace, "name:s1:5")
 os.remove(noted)
-spaces.internal.settings.file = nil
+spaces.internal.settings.file = none
+
+-- Both styles, side by side, from one set of tabs: the same key goes to
+-- different tabs. Whatever the real state file holds makes no difference.
+workspaces = {}
+tabs("s1", 2)
+active = { name = "s1:2" }
+for style, want in pairs({ browser = "name:s1:3", omarchy = "name:s1:5" }) do
+  spaces.internal.settings.file = noted
+  note(style .. "\n")
+  spaces.go_to_tab(5)()
+  equal(dispatched[#dispatched][2].workspace, want)
+  spaces.move_window_to_tab(5)()
+  equal(dispatched[#dispatched][2].workspace, want)
+end
+os.remove(noted)
+spaces.internal.settings.file = none
+spaces.go_to_tab(5)()
+equal(dispatched[#dispatched][2].workspace, "name:s1:3", "no state file: a browser's")
 
 -- What `space` itself calls (src/hypr.rs).
 equal(type(spaces.internal.sync), "function")
