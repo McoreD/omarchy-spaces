@@ -77,14 +77,6 @@ setup() {
     hyprctl reload >/dev/null || true
   fi
 
-  # The entry for links from other apps, which the user then chooses with
-  # `xdg-mime` (docs/guide/browser.md): not set here. One that's theirs stays.
-  local entry="$HOME/.local/share/applications/space-browser.desktop"
-  if [[ -f share/applications/space-browser.desktop && ! -e $entry ]]; then
-    mkdir -p "${entry%/*}"
-    ln -sfn "$PWD/share/applications/space-browser.desktop" "$entry"
-  fi
-
   # Link the agent skill into any installed agent's skill directory.
   if [[ -d "$PWD/skills/omarchy-spaces" ]]; then
     local skill_dir

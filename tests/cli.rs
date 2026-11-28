@@ -90,6 +90,10 @@ const STUBS: &[(&str, &str)] = &[
         "omarchy-cmd-default-browser",
         "cat \"$HOME/default-browser\" 2>/dev/null || echo vivaldi.desktop",
     ),
+    (
+        "omarchy-notification-send",
+        "echo \"$*\" >> \"$HOME/notified\"",
+    ),
     ("ghostty", "pwd >> \"$HOME/launched-for-real\""),
     ("kitty", "pwd >> \"$HOME/launched-for-real\""),
     ("chromium", "pwd >> \"$HOME/launched-for-real\""),
@@ -4838,9 +4842,18 @@ fn a_link_in_a_space_with_no_browser_opens_with_the_default_one() {
 
 #[test]
 fn a_link_is_never_handed_to_a_browser_that_hands_it_back() {
-    for entry in ["omarchy-browser.desktop", "space-browser.desktop"] {
-        let env = Env::new();
+    let env = Env::new();
+    // Omarchy's own entry, which only has the default browser open it, and one
+    // that runs `space`.
+    let entries = env.home().join(".local/share/applications");
+    fs::write(
+        entries.join("loop.desktop"),
+        "[Desktop Entry]\nExec=space browser %U\n",
+    )
+    .unwrap();
+    for entry in ["omarchy-browser.desktop", "loop.desktop"] {
         fs::write(env.home().join("default-browser"), format!("{entry}\n")).unwrap();
+        let _ = fs::remove_file(env.home().join("notified"));
         for hyprland in [true, false] {
             let mut command = env.command(&["browser", "https://example.com/"]);
             if !hyprland {
@@ -4849,9 +4862,49 @@ fn a_link_is_never_handed_to_a_browser_that_hands_it_back() {
             let out = command.output().unwrap();
             assert!(!out.status.success(), "{entry}, hyprland: {hyprland}");
             let err = String::from_utf8_lossy(&out.stderr);
-            assert!(err.contains("opens links with `space browser`"), "{err}");
+            assert!(
+                err.contains("hand the link back to `space browser`"),
+                "{err}"
+            );
         }
         thread::sleep(Duration::from_millis(200));
         assert!(!env.home().join("browser-launched").exists(), "{entry}");
+        // Not silently: it says so.
+        let said = fs::read_to_string(env.home().join("notified")).unwrap();
+        assert!(said.contains("Couldn't open a link"), "{said}");
     }
+}
+
+#[test]
+fn a_refused_link_is_said_not_dropped() {
+    let env = Env::new();
+    let err = env.fails(&["browser", "--", "-x"]);
+    assert!(err.contains("isn't a link"), "{err}");
+    let said = fs::read_to_string(env.home().join("notified")).unwrap();
+    assert!(said.contains("Couldn't open a link"), "{said}");
+}
+
+#[test]
+fn hooking_replaces_omarchys_entry_and_unhooking_restores_it_exactly() {
+    let env = Env::new();
+    let entry = env
+        .home()
+        .join(".local/share/applications/omarchy-browser.desktop");
+    let omarchy = "[Desktop Entry]\nExec=omarchy-launch-browser %U\nIcon=omarchy-browser\n";
+    fs::write(&entry, omarchy).unwrap();
+    // Not Hyprland's: it needs none.
+    let mut hook = env.command(&["browser", "--hook"]);
+    hook.env_remove("HYPRLAND_INSTANCE_SIGNATURE");
+    assert!(hook.output().unwrap().status.success());
+    let hooked = fs::read_to_string(&entry).unwrap();
+    assert!(
+        hooked.contains("browser %U\n") && hooked.contains("x-scheme-handler/https"),
+        "{hooked}"
+    );
+    // It sets nothing of the user's.
+    assert!(!env.home().join(".config/mimeapps.list").exists());
+    env.ok(&["browser", "--unhook"]);
+    assert_eq!(fs::read_to_string(&entry).unwrap(), omarchy);
+    env.ok(&["browser", "--unhook"]);
+    assert_eq!(fs::read_to_string(&entry).unwrap(), omarchy);
 }

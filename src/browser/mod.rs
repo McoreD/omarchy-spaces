@@ -8,7 +8,7 @@
 //! only bring back the last.
 
 mod chromium;
-mod desktop;
+pub(crate) mod desktop;
 mod firefox;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -221,23 +221,34 @@ pub fn known(name: &str) -> bool {
     ADAPTERS.iter().any(|adapter| (adapter.owns)(name))
 }
 
-/// The browser a process is, with its profile and no pages, if an adapter
-/// knows it by the session files it has open: to open another window like
-/// its regular ones.
-pub fn of_process(pid: u32) -> Option<Browser> {
-    ADAPTERS.iter().find_map(|adapter| {
-        let file = (adapter.files)(pid)
-            .into_iter()
-            .find(|file| file.group == REGULAR)?;
-        Some(Browser {
-            name: file.name.to_string(),
-            class: String::new(),
-            profile: Some(file.profile),
-            app: false,
-            urls: Vec::new(),
-            tab: 0,
+/// The browsers a process is, one for each profile it has windows of, with no
+/// pages, if an adapter knows it by the session files it has open: to open
+/// another window like its regular ones. Chromium has all its profiles in one
+/// process, so more than one means a window's profile isn't known.
+pub fn profiles_of(pid: u32) -> Vec<Browser> {
+    ADAPTERS
+        .iter()
+        .find_map(|adapter| {
+            let mut found: Vec<Browser> = Vec::new();
+            for file in (adapter.files)(pid)
+                .into_iter()
+                .filter(|file| file.group == REGULAR)
+            {
+                let browser = Browser {
+                    name: file.name.to_string(),
+                    class: String::new(),
+                    profile: Some(file.profile),
+                    app: false,
+                    urls: Vec::new(),
+                    tab: 0,
+                };
+                if !found.contains(&browser) {
+                    found.push(browser);
+                }
+            }
+            (!found.is_empty()).then_some(found)
         })
-    })
+        .unwrap_or_default()
 }
 
 /// The title of the page a browser window shows, from the window's title, if

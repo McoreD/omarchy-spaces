@@ -21,9 +21,6 @@ setup:
     omarchy plugin disable omarchy.menu
     omarchy plugin disable omarchy.workspaces
     ln -sfn {{justfile_directory()}}/hypr/omarchy-spaces.lua ~/.config/hypr/omarchy-spaces.lua
-    # Only the entry for links from other apps, which `xdg-mime` then chooses (docs/guide/browser.md).
-    mkdir -p ~/.local/share/applications
-    [ -e ~/.local/share/applications/space-browser.desktop ] || ln -sfn {{justfile_directory()}}/share/applications/space-browser.desktop ~/.local/share/applications/space-browser.desktop
     for d in ~/.agents/skills ~/.claude/skills ~/.gemini/config/skills; do [ -d "${d%/*}" ] && [ ! -e "$d/omarchy-spaces" ] && mkdir -p "$d" && ln -sfn ~/.config/omarchy/plugins/com.t4t5.spaces/skills/omarchy-spaces "$d/omarchy-spaces" || true; done
     grep -qs 'require("hypr.omarchy-spaces")' ~/.config/hypr/*.lua || echo 'if package.searchpath("hypr.omarchy-spaces", package.path) then require("hypr.omarchy-spaces").bind_tab_keys() end' >> ~/.config/hypr/bindings.lua
     # Hyprland doesn't notice the link by itself.
