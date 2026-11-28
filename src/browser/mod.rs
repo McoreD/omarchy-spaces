@@ -48,6 +48,9 @@ pub(super) struct Adapter {
     /// The shell command that opens a saved window again, or a new one when
     /// it has no pages.
     pub command: fn(&Browser, &str) -> Option<String>,
+    /// The shell command that opens its one page as a new tab of the
+    /// browser's last active window, if the browser has one.
+    pub tab_command: fn(&Browser, &str) -> Option<String>,
     /// Whether opening its windows again is left to the browser.
     pub opens_itself: fn(&Browser) -> bool,
     /// The windows the browser opens again itself as it starts, as it last
@@ -122,6 +125,14 @@ impl Browser {
     pub fn command(&self, launcher: &str) -> Option<String> {
         let adapter = self.adapter()?;
         (adapter.command)(self, launcher)
+    }
+
+    /// The command that opens its one page as a new tab in a window of its
+    /// browser and profile, the one it last had focus in. `None` when it
+    /// isn't one page it can open.
+    pub fn tab_command(&self, launcher: &str) -> Option<String> {
+        let adapter = self.adapter()?;
+        (adapter.tab_command)(self, launcher)
     }
 
     /// Whether opening it again is left to the browser.
@@ -233,6 +244,11 @@ pub fn of_process(pid: u32) -> Option<Browser> {
 /// any browser adapter knows its class.
 pub fn page_title(class: &str, title: &str) -> Option<String> {
     ADAPTERS.iter().find_map(|a| (a.page_title)(class, title))
+}
+
+/// Whether a window's class is a web app's (`--app`), which has no tabs.
+pub fn is_web_app(class: &str) -> bool {
+    web_app_site(class).is_some()
 }
 
 /// The site name of a web-app window's class, if any browser adapter knows it.

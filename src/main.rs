@@ -115,7 +115,8 @@ enum Cmd {
     /// in: its most recently focused browser window's, else those it last had,
     /// else Omarchy's default browser.
     Browser {
-        /// Open this page in it.
+        /// Open this page in it: as a tab of the space's browser window, if
+        /// it has one.
         url: Option<String>,
     },
     /// Stream space, tab, focus, and agent-status changes as NDJSON lines.

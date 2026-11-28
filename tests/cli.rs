@@ -80,6 +80,16 @@ const STUBS: &[(&str, &str)] = &[
          echo \"$SPACES_RUN\" >> \"$HOME/runs\"\n\
          echo \"$SPACE_ID\" >> \"$HOME/space_ids\"",
     ),
+    // What opens a link when Spaces can't, and which browser that is: one
+    // that no adapter knows, unless the test writes `default-browser`.
+    (
+        "omarchy-launch-browser",
+        "echo \"$*\" >> \"$HOME/browser-launched\"",
+    ),
+    (
+        "omarchy-cmd-default-browser",
+        "cat \"$HOME/default-browser\" 2>/dev/null || echo vivaldi.desktop",
+    ),
     ("ghostty", "pwd >> \"$HOME/launched-for-real\""),
     ("kitty", "pwd >> \"$HOME/launched-for-real\""),
     ("chromium", "pwd >> \"$HOME/launched-for-real\""),
@@ -4781,4 +4791,67 @@ exit 0
         remaining.is_empty(),
         "status file should be cleared on shell exit: {remaining:?}"
     );
+}
+
+/// What a link was opened with, once it has been: it runs on its own.
+fn link_opened_with(env: &Env) -> String {
+    let file = env.home().join("browser-launched");
+    for _ in 0..100 {
+        if let Ok(text) = fs::read_to_string(&file)
+            && !text.is_empty()
+        {
+            return text;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    String::new()
+}
+
+#[test]
+fn a_link_with_no_hyprland_still_opens() {
+    let env = Env::new();
+    let mut command = env.command(&["browser", "https://example.com/a?b=1&c='2'"]);
+    command.env_remove("HYPRLAND_INSTANCE_SIGNATURE");
+    let out = command.output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        link_opened_with(&env).trim(),
+        "https://example.com/a?b=1&c='2'"
+    );
+}
+
+#[test]
+fn a_link_in_a_space_with_no_browser_opens_with_the_default_one() {
+    let env = Env::new();
+    env.add_terminal("s1:1", &env.dir("ren"));
+    env.set_active("s1:1");
+    env.ok(&["browser", "https://example.com/"]);
+    assert_eq!(link_opened_with(&env).trim(), "https://example.com/");
+    // A link is never an option.
+    let err = env.fails(&["browser", "--", "--incognito"]);
+    assert!(err.contains("isn't a link"), "{err}");
+}
+
+#[test]
+fn a_link_is_never_handed_to_a_browser_that_hands_it_back() {
+    for entry in ["omarchy-browser.desktop", "space-browser.desktop"] {
+        let env = Env::new();
+        fs::write(env.home().join("default-browser"), format!("{entry}\n")).unwrap();
+        for hyprland in [true, false] {
+            let mut command = env.command(&["browser", "https://example.com/"]);
+            if !hyprland {
+                command.env_remove("HYPRLAND_INSTANCE_SIGNATURE");
+            }
+            let out = command.output().unwrap();
+            assert!(!out.status.success(), "{entry}, hyprland: {hyprland}");
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(err.contains("opens links with `space browser`"), "{err}");
+        }
+        thread::sleep(Duration::from_millis(200));
+        assert!(!env.home().join("browser-launched").exists(), "{entry}");
+    }
 }
