@@ -119,7 +119,7 @@ Pass a tab's id as it is rather than reading or making one up: what it's made of
 
 `--type status.changed,space.focused` prints only those, and `--no-snapshot` leaves the snapshot out.
 
-The `snapshot` and the `space.*` events carry each space's `clients`, as `space ls --json` has them.
+The `snapshot` and the `space.*` events carry each space's `clients`, as `space ls --json` has them. A window whose title alone changes raises no `space.*` event, so a script that reads `clients` from the events has them as of the last other change. `space ls --json` is always current.
 
 The events come from `space watch`, which the plugin runs, so they say what the sidebar shows. Without it, `space events` waits for it. When it restarts, as it does after an update, another snapshot comes, as things may have changed in between.
 

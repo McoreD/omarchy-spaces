@@ -68,6 +68,7 @@ Item {
   }
 
   function search(mode) { sidebarItem.search(mode) }
+  function findWindow() { sidebarItem.findWindow() }
   function endSearch() { sidebarItem.endSearch() }
   function toggleSidebar(screen) { sidebarItem.toggleSidebar(screen) }
   function toggleRail() { sidebarItem.toggleRail() }

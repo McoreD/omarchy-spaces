@@ -16,7 +16,9 @@ Click the logo above the rail, or press a key bound to `spaces.toggle_sidebar()`
 
 A key bound to `spaces.find_space()` finds a space: type to filter them by name, best match first. Up and Down (or `Ctrl+N` and `Ctrl+P`) move through the list, Enter, or a click, goes to that space, where you left it, and Escape stops.
 
-A key bound to `spaces.find_window()` finds a window instead, by its title or its app. Searching `antigravity` lists the windows with that in their title or that app, best match first, each with its app, its space and its tab. Enter, or a click, goes to that window: its space, its tab and the monitor it's on, and it takes the focus. This is for a window you can't place, such as a terminal or a browser tab that has a word in its title. The windows of `home` are searched too. Those on a special workspace, a scratchpad, aren't, as they belong to no space. With nothing typed, every window is listed.
+A key bound to `spaces.find_window()` finds a window instead, by its title or its app. Searching `antigravity` lists the windows with that in their title or that app, best match first, each with its app, its space and its tab. Enter, or a click, goes to that window: its space, its tab and the monitor it's on, and it takes the focus. This is for a window you can't place, such as a terminal or a browser tab that has a word in its title. The windows of `home` are searched too. Those on a special workspace, a scratchpad, aren't, as they belong to no space. With nothing typed, every window is listed, starting on the one that has focus, so Enter at once stays where you are.
+
+The key for finding windows, pressed during a search of the spaces, turns it into a search of the windows, keeping what you typed; pressed during one of the windows, it ends it. The key for finding spaces ends whichever search is open.
 
 Bind either in `bindings.lua`, as [Keys](keys.md) shows:
 

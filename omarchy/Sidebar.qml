@@ -46,7 +46,9 @@ Item {
   // to the space, or "windows" (`spaces.find_window()`), whose Enter goes to
   // the window, in its space and its tab.
   property string searchMode: "spaces"
-  readonly property bool windowSearch: root.searching && root.searchMode === "windows"
+  // It outlasts the search by the slide that closes the sidebar, so the list
+  // doesn't turn into the spaces' while it slides away (`settleMode`).
+  readonly property bool windowSearch: root.searchMode === "windows"
   // The screen it expands on, or last expanded on.
   property var screen: null
   // Hyprland's window motion, read from `hyprctl animations -j`.
@@ -182,12 +184,26 @@ Item {
     root.leading = root.windowsToMove()
     root.opened = true
     root.picked = ""
+    if (!root.searching) root.resetMode()
+  }
+
+  // Back to searching spaces. `stopSearching(true)` leaves it to `settleMode`,
+  // once the sidebar has slid shut.
+  function resetMode() {
+    settleMode.stop()
+    root.searchMode = "spaces"
+    if (!root.searching && root.filterText) root.setFilter("")
+  }
+  Timer {
+    id: settleMode
+    interval: root.motion.duration + 100
+    onTriggered: if (!root.searching) root.resetMode()
   }
 
   function hide() {
     if (!root.opened) return
     var wasSearching = root.searching
-    root.stopSearching()
+    root.stopSearching(true)
     root.leading = root.windowsToMove()
     root.opened = false
     if (root.controller) {
@@ -221,7 +237,6 @@ Item {
   // is hidden.
   function search(mode) {
     if (root.searching) return
-    root.searchMode = mode === "windows" ? "windows" : "spaces"
     if (root.controller) {
       root.controller.endNaming(false)
       root.controller.closeMenu()
@@ -233,8 +248,32 @@ Item {
     root.searchedAt = Date.now()
     root.picked = ""
     root.pending = false
+    root.searchMode = mode === "windows" ? "windows" : "spaces"
+    root.pickFocused()
     root.searching = true
     if (root.controller) root.controller.focusKeys()
+  }
+
+  // `spaces.find_window()`: starts a window search; with a search of the
+  // spaces open, turns it into one of the windows, keeping what you typed;
+  // with one of the windows open, ends it.
+  function findWindow() {
+    if (!root.searching) root.search("windows")
+    else if (root.searchMode === "windows") root.endSearch()
+    else {
+      root.searchMode = "windows"
+      root.picked = ""
+      root.pickFocused()
+    }
+  }
+
+  // In a window search with nothing typed, the cursor starts on the window
+  // that has focus, so Enter at once stays where you are. It starts on the
+  // first when that isn't listed.
+  function pickFocused() {
+    if (root.searchMode !== "windows" || root.filterText !== "" || !root.controller) return
+    var address = root.controller.focusedWindow()
+    if (address !== "") root.picked = "window:" + address
   }
 
   // Hands the keyboard back to the windows, and hides a sidebar that was
@@ -258,12 +297,12 @@ Item {
     root.searchEnded()
   }
 
-  function stopSearching() {
+  function stopSearching(closing) {
     root.searching = false
-    root.searchMode = "spaces"
+    if (closing === true && root.searchMode === "windows") settleMode.restart()
+    else root.resetMode()
     root.searchOnly = false
     root.pending = false
-    if (root.filterText) root.setFilter("")
   }
 
   function handleSearchKey(event, ctrl, printable) {
@@ -331,8 +370,9 @@ Item {
     var row = root.shownRows[index]
     if (root.controller) root.controller.closeMenu()
     root.endSearch()
-    // A window is focused, in its space and its tab. It says why in a
-    // notification if it can't.
+    // A window is focused, in its space and its tab, the space's own tab it
+    // was left on aside. A window that has gone meanwhile is ignored; any other
+    // failure is a notification.
     if (row.window) Quickshell.execDetached(["space", "window", "focus", row.address])
     else Quickshell.execDetached(["space", "go", row.id])
   }

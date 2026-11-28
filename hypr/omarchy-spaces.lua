@@ -412,11 +412,10 @@ local function find_space()
 end
 
 -- The same search over the windows instead, by title and app, whose Enter
--- focuses the window, in its space and its tab. The shell toggles the panel as
--- for `find_space`, and hands it the mode.
-local function find_window()
-  return "omarchy-shell shell toggle " .. PLUGIN .. " '{\"mode\":\"windows\"}'"
-end
+-- focuses the window, in its space and its tab. A call to the plugin, not a
+-- toggle of its panel, which the shell would close when a search is open: this
+-- turns a search of the spaces into one of the windows.
+local find_window = shell_call("findWindow")
 
 -- With no space to send it to, you pick one.
 local pick_for_tab = shell_call("sendTab")

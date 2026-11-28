@@ -194,6 +194,17 @@ Item {
     root.moveWindowSilent = silent === true
   }
 
+  // The address of the window that has focus, "0x…", or "" with none. As in
+  // `sendWindow`, one the focus has left for an empty workspace doesn't count.
+  function focusedWindow() {
+    var toplevel = Hyprland.activeToplevel
+    var focused = Hyprland.focusedWorkspace
+    var onFocused = !!toplevel && !!toplevel.workspace && !!focused && toplevel.workspace.id === focused.id
+    var address = onFocused ? String(toplevel.address || "").trim() : ""
+    if (!address) return ""
+    return address.indexOf("0x") === 0 ? address : "0x" + address
+  }
+
   // Sends the window the picker opened on to a space, following unless
   // `silent`.
   function sendWindowTo(id, silent) {
