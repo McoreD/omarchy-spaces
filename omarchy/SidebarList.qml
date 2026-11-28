@@ -86,6 +86,12 @@ Item {
   // A window found by the search: its title over its app and space, as tall
   // as a space row that has widgets.
   readonly property int windowHeight: Math.max(root.slot, Math.ceil(nameMetrics.height) + root.detailHeight + Style.spacing.xxs * 3)
+  // Whether this is the screen the sidebar is expanded on, where a search is
+  // typed. A window search lists windows there only: the rails of the other
+  // screens keep the spaces.
+  readonly property bool searchHere: !!root.sidebar.screen && !!root.screen
+    && root.sidebar.screen.name === root.screen.name
+  readonly property var listRows: root.sidebar.windowSearch && !root.searchHere ? root.sidebar.rows : root.sidebar.shownRows
   // How much its text shows: all of it while the sidebar is expanded on this
   // screen, none of it otherwise, fading quickly between, so the rail is
   // icons alone.
@@ -111,7 +117,7 @@ Item {
   }
 
   function reveal() {
-    if (root.sidebar.shownRows.length > 0) list.positionViewAtIndex(root.sidebar.selectedIndex, ListView.Contain)
+    if (root.listRows.length > 0) list.positionViewAtIndex(root.sidebar.selectedIndex, ListView.Contain)
   }
 
   FontMetrics {
@@ -343,7 +349,7 @@ Item {
       ListView {
         id: list
         anchors.fill: parent
-        model: root.sidebar.shownRows
+        model: root.listRows
         clip: true
         spacing: Style.spacing.xxs
         boundsBehavior: Flickable.StopAtBounds
@@ -353,7 +359,7 @@ Item {
           id: rowItem
           required property var modelData
           required property int index
-          readonly property bool selected: index === root.sidebar.selectedIndex
+          readonly property bool selected: (!root.sidebar.windowSearch || root.searchHere) && index === root.sidebar.selectedIndex
           // Its name is being typed.
           readonly property bool renaming: !!root.controller && root.controller.renaming !== "" && root.controller.renaming === modelData.id
           readonly property bool menuOpen: !!root.controller && root.controller.menuFor !== "" && root.controller.menuFor === modelData.id
@@ -708,7 +714,7 @@ Item {
       Text {
         anchors.centerIn: parent
         width: parent.width
-        visible: root.sidebar.shownRows.length === 0 && (root.sidebar.error !== "" || root.sidebar.filterText !== "")
+        visible: root.listRows.length === 0 && (root.sidebar.error !== "" || root.sidebar.filterText !== "")
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.Wrap
         textFormat: Text.PlainText

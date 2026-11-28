@@ -4607,6 +4607,32 @@ fn window_focus_finds_a_window_on_a_renamed_tab() {
 }
 
 #[test]
+fn window_focus_takes_a_scratchpad_window_without_recording_a_tab() {
+    let env = Env::new();
+    env.add_window("s1:1");
+    env.add_window("s1:2");
+    env.add_window("s2:1");
+    let scratch = env.add_window("special:scratch");
+    env.set_active("s1:2");
+    env.ok(&["ls"]);
+    // s1 was left on its second tab.
+    env.ok(&["go", "s2"]);
+    env.dispatched();
+
+    // It is in no space: it is only focused, and nothing is remembered.
+    env.ok(&["window", "focus", &scratch]);
+    assert_eq!(
+        env.dispatched(),
+        [format!(
+            r#"hl.dsp.focus({{ window = "address:{scratch}" }})"#
+        )]
+    );
+    env.set_active("s2:1");
+    env.ok(&["go", "s1"]);
+    assert_eq!(env.active(), "s1:2");
+}
+
+#[test]
 fn window_focus_does_nothing_for_a_window_that_is_gone() {
     let env = Env::new();
     let window = env.add_window("s1:1");
