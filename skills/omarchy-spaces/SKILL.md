@@ -103,7 +103,7 @@ A command given no space or tab acts on the one it's run from (the window it run
 space ls --json                 # spaces, tabs, data and agent status
 space current [--json]          # the space and tab a command run here acts on
 space new [dir] --silent --json [-- <cmd...>] # open a space without going there; prints its id; optionally runs a command. Opens a terminal, whatever the user's [new_space] setting, unless you pass --open
-space new [dir] --open <what>   # terminal, files, an Omarchy agent's id, comma-separated, or none (an empty space, only with you on it)
+space new [dir] --open <what>   # terminal, files, an Omarchy agent's id, comma-separated, or none (an empty space, only with you on it, unless tabs.style is omarchy, which keeps it)
 space config get|set|unset <key> [value]   # restore.*, sounds.enabled, new_space.open (e.g. files,claude|none); leave them to the user unless asked
 space config schema --json                 # every setting with its options and value (the Settings screen's source)
 space tab new --silent --json [-- <cmd...>]   # the same for a tab; -s <space> for another space
