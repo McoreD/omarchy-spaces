@@ -23,7 +23,7 @@ See [Restoring your spaces](restore.md) and [Agent status](agent-status.md) for 
 
 ## Tabs
 
-`[tabs] style` is `browser` (the default) or `omarchy`. A browser's tabs are numbered 1, 2, 3, … again as one ends, and a number past the last goes to a new tab after it. Omarchy's keep their numbers, always show 1–5 on the bar (an empty one faded) and go to exactly the number you ask for. [Spaces and tabs](spaces-and-tabs.md#tabs) has the details. A value that is neither gets a warning, and is read as `browser`. Edit the file and it counts within a moment while `space watch` runs (the plugin runs it), and otherwise from the next `space` command or `hyprctl reload`: it notes the style where Hyprland's keys read it. Going back to `browser` closes the gaps the other style left.
+`[tabs] style` is `browser` (the default) or `omarchy`. A browser's tabs are numbered 1, 2, 3, … again as one ends, and a number past the last goes to a new tab after it. Omarchy's keep their numbers, always show 1–5 on the bar (an empty one faded) and go to exactly the number you ask for. [Spaces and tabs](spaces-and-tabs.md#tabs) has the details. A value that is neither gets a warning, and is read as `browser`. Edit the file and it counts within a moment while `space watch` runs (the plugin runs it), and otherwise from the next `space` command: it notes the style where Hyprland's keys read it. Going back to `browser` closes the gaps the other style left.
 
 ## Terminal
 

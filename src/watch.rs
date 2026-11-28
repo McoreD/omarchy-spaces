@@ -411,7 +411,16 @@ fn serve_hub() -> Option<events::Hub> {
 /// Another process: it waits for the commands that can end a tab, as it does
 /// then.
 fn renumber_in_background() {
-    let run = std::env::current_exe().and_then(|exe| {
+    // After the binary is replaced in place, Linux says the one still running
+    // is "<path> (deleted)": the new one is at the path without that.
+    let exe = std::env::current_exe().map(|exe| {
+        let text = exe.to_string_lossy();
+        match text.strip_suffix(" (deleted)") {
+            Some(path) => std::path::PathBuf::from(path),
+            None => exe,
+        }
+    });
+    let run = exe.and_then(|exe| {
         std::process::Command::new(exe)
             .arg("renumber")
             .stdin(std::process::Stdio::null())

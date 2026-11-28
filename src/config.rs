@@ -62,11 +62,20 @@ impl TabStyle {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Tabs {
-    /// `browser` or `omarchy`. Anything else is read as `browser`, with a
-    /// warning.
+    /// `browser` or `omarchy`. Anything else, of any type, is read as
+    /// `browser`, with a warning, and the rest of the file still counts.
+    #[serde(deserialize_with = "style_or_nothing")]
     pub style: String,
     #[serde(flatten)]
     unknown: Unknown,
+}
+
+/// The style as written, or nothing (read as `browser`) when it isn't a string.
+fn style_or_nothing<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(match toml::Value::deserialize(d)? {
+        toml::Value::String(word) => word,
+        _ => String::new(),
+    })
 }
 
 impl Default for Tabs {
@@ -139,12 +148,9 @@ impl Config {
                 let config: Self = toml::from_str(&text)
                     .with_context(|| format!("can't read {}", paths::tilde(path)))?;
                 let mut config = config;
+                // A style that isn't one is read as a browser's. `tab_style()`
+                // is the one that warns of it, so that it's said once.
                 if TabStyle::of(&config.tabs.style).is_none() {
-                    eprintln!(
-                        "space: warning: '{}' isn't a value for tabs.style, in {}: using browser",
-                        config.tabs.style,
-                        paths::tilde(path)
-                    );
                     config.tabs.style = TabStyle::Browser.word().into();
                 }
                 for setting in config.unknown() {
@@ -306,7 +312,10 @@ mod tests {
         assert_eq!(config.tab_style(), TabStyle::Browser);
         assert_eq!(config.tabs.style, "browser");
         assert!(!config.restore.auto);
-        assert!(read("[tabs]\nstyle = 3\n").is_err());
+        // Not a string: the same, and the rest of the file still counts.
+        let config = read("[tabs]\nstyle = 3\n[restore]\nauto = false\n").unwrap();
+        assert_eq!(config.tab_style(), TabStyle::Browser);
+        assert!(!config.restore.auto);
         let config = read("[tabs]\nshape = 1\n").unwrap();
         assert_eq!(config.unknown(), ["tabs.shape"]);
     }
