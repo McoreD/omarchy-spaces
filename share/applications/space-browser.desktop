@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Browser in this space
+Comment=Open links in the browser window of the space you are in
+Exec=space browser %u
+Icon=web-browser
+Terminal=false
+NoDisplay=true
+Categories=Network;WebBrowser;
+MimeType=x-scheme-handler/http;x-scheme-handler/https;

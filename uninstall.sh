@@ -70,6 +70,17 @@ main() {
   if [[ -L $link && $(readlink "$link") == "$plugin/"* ]]; then
     rm -f "$link"
   fi
+  # Links open in Omarchy's browser again if this was theirs: its entry goes.
+  local entry="$HOME/.local/share/applications/space-browser.desktop"
+  if [[ -L $entry && $(readlink "$entry") == "$plugin/"* ]]; then
+    local scheme
+    for scheme in http https; do
+      if [[ $(xdg-mime query default "x-scheme-handler/$scheme" 2>/dev/null) == space-browser.desktop ]]; then
+        xdg-mime default omarchy-browser.desktop "x-scheme-handler/$scheme"
+      fi
+    done
+    rm -f "$entry"
+  fi
   local skill_link
   for skill_link in \
     "$HOME/.agents/skills/omarchy-spaces" \
