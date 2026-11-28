@@ -10,8 +10,9 @@ use serde::Serialize;
 
 use super::space::{neighbour, switch};
 use super::{
-    SpaceTarget, focus, forget, fresh_key, hold_tabs, live_selector, moved, open_terminal_then,
-    remember, resolve_dir, session_selector, session_workspace, take_turn, target_space,
+    SpaceTarget, focus, forget_ended, fresh_key, hold_tabs, live_selector, moved,
+    open_terminal_then, remember, resolve_dir, session_selector, session_workspace, take_turn,
+    target_space,
 };
 use crate::config::{self, TabStyle};
 use crate::context;
@@ -774,7 +775,7 @@ pub fn send_tab(tab: Option<String>, to: SpaceTarget) -> Result<()> {
             remember(&id, next);
         }
     } else if id != HOME && !lives_on {
-        forget(&id);
+        forget_ended(&id);
     }
     let ended = here.space() == id && id != HOME && !lives_on;
     if let Some(left_at) = here.key()
@@ -955,8 +956,8 @@ fn leave_tab(hypr: &Hypr, id: &str, key: u8, from: &hypr::Workspace, focused: bo
         .to_string();
     switch(hypr, &to)?;
     // The space is gone (switching noted where you left it): nothing to go
-    // back to.
-    forget(id);
+    // back to. Unless it's kept, empty.
+    forget_ended(id);
     Ok(())
 }
 

@@ -30,7 +30,7 @@ test("parses a line of space watch", () => {
   assert.deepEqual(state.monitors.map((m) => [m.name, m.space, m.tab, m.refresh, m.tiled]), [["eDP-1", "s1", "s1:2", 120, true], ["DP-1", "s1", "s1:11", 60, false]])
   const rows = state.spaces
   assert.equal(rows.length, 4)
-  assert.deepEqual(rows[0], { id: "home", label: "home", named: false, icon: "", folder: "", meta: {}, active: false, windows: 4, leftAt: 1000, status: "", terminals: [], clients: [] })
+  assert.deepEqual(rows[0], { id: "home", label: "home", named: false, icon: "", folder: "", meta: {}, active: false, windows: 4, kept: false, leftAt: 1000, status: "", terminals: [], clients: [] })
   assert.equal(rows[3].windows, -1, "no count without Hyprland")
   assert.equal(rows[3].named, true)
   assert.deepEqual(rowsOf([{ label: "x" }]), [], "rows without an id are dropped")
@@ -493,7 +493,17 @@ test("offers rename, an icon and close, saying why close doesn't apply", () => {
   assert.deepEqual(close(rows[2]), ["close", false, "No windows"])
   assert.equal(close({ id: "s4", windows: 1 })[2], "1 window")
   assert.equal(close(rows[3])[1], false, "no count without Hyprland")
+  // A space that is kept when it's empty ends only by closing it, empty or not.
+  assert.deepEqual(close({ id: "s5", windows: 0, kept: true }), ["close", true, "No windows"])
+  assert.equal(close({ id: "s5", windows: 0, kept: false })[1], false, "a browser's ends by itself")
+  assert.equal(close({ id: "s5", windows: -1, kept: true })[1], false, "no count without Hyprland")
+  assert.equal(close({ id: "s5", windows: 2, kept: true })[2], "2 windows")
   assert.deepEqual(rowActions(rows[1]).map((a) => a.separatorBefore), [false, false, true])
+})
+
+test("reads whether a space is kept when it's empty", () => {
+  const rows = rowsOf([{ id: "home", windows: 1 }, { id: "s1", windows: 0, kept: true }, { id: "s2", windows: 0 }])
+  assert.deepEqual(rows.map((row) => row.kept), [false, true, false])
 })
 
 test("renames a space or a tab with its own command", () => {

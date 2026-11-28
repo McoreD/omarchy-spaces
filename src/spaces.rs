@@ -1,12 +1,18 @@
 //! Spaces: what Spaces remembers about each one, in
 //! `~/.local/state/omarchy-spaces/spaces.json`.
 //!
-//! A space is a set of Hyprland workspaces, `<id>:1` to `<id>:10`, and lives
-//! as long as they do: when its last window closes and you leave it,
-//! Hyprland drops its workspaces and the space is gone. Hyprland is the
-//! source of truth for which spaces exist and their windows; this file only
-//! adds what Hyprland can't hold. Entries for spaces Hyprland no longer has
-//! are pruned whenever the live list is read.
+//! A space is a set of Hyprland workspaces, `<id>:1` to `<id>:10`, and with
+//! `tabs.style = "browser"` lives as long as they do: when its last window
+//! closes and you leave it, Hyprland drops its workspaces and the space is
+//! gone. Hyprland is the source of truth for which spaces exist and their
+//! windows; this file only adds what Hyprland can't hold. Entries for spaces
+//! Hyprland no longer has are pruned whenever the live list is read.
+//!
+//! With `tabs.style = "omarchy"` an empty space is kept instead, until it is
+//! closed explicitly: its entry stays, and the spaces listed are those
+//! Hyprland has and those with an entry. A closing space (`Entry::closing`)
+//! is the exception, so that its entry isn't made again while its windows
+//! are still on their way out.
 //!
 //! An id is a space's for good: no other is ever given it, and the space gets
 //! it back when it's restored (`restore.rs`). So what's still kept by an id,
@@ -61,6 +67,13 @@ pub struct Entry {
     /// tab: when Hyprland drops the workspace, the name goes with it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tabs: BTreeMap<u8, String>,
+    /// Set by `space close` while the windows of a live space are closing,
+    /// with `tabs.style = "omarchy"`, so that the space isn't kept: its entry
+    /// goes once Hyprland drops its workspaces, as a browser's would. A close
+    /// that was cancelled (an app asked to save) leaves it set, and the space
+    /// ends the next time it empties.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub closing: bool,
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -143,10 +156,17 @@ impl Store {
         self.spaces.entry(id.to_string()).or_default()
     }
 
-    /// Forgets spaces Hyprland no longer has. `home` is always there.
-    pub fn prune(&mut self, live: &BTreeSet<String>) {
+    /// Forgets spaces Hyprland no longer has, except, when `keep` (the
+    /// Omarchy style of tabs), those that aren't being closed: an empty space
+    /// is kept until you close it. `home` is always there.
+    pub fn prune(&mut self, live: &BTreeSet<String>, keep: bool) {
         self.spaces
-            .retain(|id, _| id == name::HOME || live.contains(id));
+            .retain(|id, entry| id == name::HOME || live.contains(id) || (keep && !entry.closing));
+        if !keep {
+            for entry in self.spaces.values_mut() {
+                entry.closing = false;
+            }
+        }
     }
 
     /// An id for a new space: `s1`, `s2`, ..., the next that never was one's.
@@ -356,8 +376,65 @@ mod tests {
         assert_eq!(store.get("s2").unwrap().tabs[&3], "server");
 
         let live: BTreeSet<String> = ["s2".to_string(), "s4".to_string()].into();
-        store.prune(&live);
+        store.prune(&live, false);
         assert_eq!(store.spaces.keys().collect::<Vec<_>>(), ["home", "s2"]);
+    }
+
+    #[test]
+    fn keeps_empty_spaces_with_the_omarchy_style_unless_they_are_closing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::lock(dir.path()).unwrap();
+        for id in ["s1", "s2", "s3", "home"] {
+            store.entry(id).name = Some(id.into());
+        }
+        store.entry("s3").closing = true;
+        let live: BTreeSet<String> = ["s1".to_string()].into();
+
+        // A browser's: only what Hyprland has.
+        let mut browser = Store::load(dir.path()).unwrap();
+        browser.spaces = store.spaces.clone();
+        browser.prune(&live, false);
+        assert_eq!(browser.spaces.keys().collect::<Vec<_>>(), ["home", "s1"]);
+
+        // Omarchy's: the empty ones stay, and what is closing goes.
+        store.prune(&live, true);
+        assert_eq!(
+            store.spaces.keys().collect::<Vec<_>>(),
+            ["home", "s1", "s2"]
+        );
+        assert_eq!(store.get("s2").unwrap().name.as_deref(), Some("s2"));
+
+        // A closing one that Hyprland still has stays until it goes; going
+        // back to a browser's forgets that it was closing.
+        let live: BTreeSet<String> = ["s1".to_string(), "s2".to_string()].into();
+        store.entry("s2").closing = true;
+        store.prune(&live, true);
+        assert!(store.get("s2").unwrap().closing);
+        store.prune(&live, false);
+        assert!(!store.get("s2").unwrap().closing);
+        store.entry("s2").closing = true;
+        store.prune(&BTreeSet::new(), true);
+        assert!(
+            store.get("s2").is_none(),
+            "gone once Hyprland has dropped it"
+        );
+    }
+
+    #[test]
+    fn a_kept_space_keeps_its_id_from_new_spaces() {
+        let dir = tempfile::tempdir().unwrap();
+        let set = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect();
+        let mut store = Store::lock(dir.path()).unwrap();
+        let first = store.fresh_id(&set(&[]));
+        store.entry(&first).name = Some("kept".into());
+        store.save().unwrap();
+        drop(store);
+
+        // Nothing of it in Hyprland, but still its own.
+        let mut store = Store::lock(dir.path()).unwrap();
+        assert_ne!(store.fresh_id(&set(&[])), first);
+        store.next = 0;
+        assert_ne!(store.fresh_id(&set(&[])), first, "even without the count");
     }
 
     #[test]

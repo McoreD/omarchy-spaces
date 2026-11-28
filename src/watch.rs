@@ -24,7 +24,7 @@
 //! prints, and when its binary has been replaced (`cargo install`), so that
 //! whatever started it can start it again: the plugin restarts it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Write;
 use std::path::Path;
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -104,6 +104,9 @@ pub fn watch(sounds: bool) -> Result<()> {
     let mut style = config::tab_style();
     let mut focused = hypr.active_window_address()?;
     let mut read_all = true;
+    // Set when the style went back to a browser's: the spaces kept empty end
+    // with this reading, and where they were left is forgotten with them.
+    let mut ended_kept = false;
     let mut slow_at = Instant::now();
     // When to read again after a switch shown before its burst settled.
     let mut again_at: Option<Instant> = None;
@@ -191,6 +194,7 @@ pub fn watch(sounds: bool) -> Result<()> {
             if style != now {
                 if style == TabStyle::Omarchy {
                     renumber_in_background();
+                    ended_kept = true;
                 }
                 style = now;
                 refresh(&hypr, &mut snapshot);
@@ -267,9 +271,30 @@ pub fn watch(sounds: bool) -> Result<()> {
             read_all = true;
             continue;
         }
+        let before: BTreeSet<String> = if ended_kept {
+            store.spaces.keys().cloned().collect()
+        } else {
+            BTreeSet::new()
+        };
         let rows = live::rows(&mut store, Some(&live), &last);
         if let Err(e) = store.save() {
             eprintln!("space: warning: {e:#}");
+        }
+        if ended_kept {
+            ended_kept = false;
+            let gone: Vec<&String> = before
+                .iter()
+                .filter(|id| !store.spaces.contains_key(*id))
+                .collect();
+            if !gone.is_empty()
+                && let Err(e) = Last::update(&state_dir, |visits| {
+                    for id in &gone {
+                        visits.remove(id);
+                    }
+                })
+            {
+                eprintln!("space: warning: {e:#}");
+            }
         }
         known = store.saved().clone();
         let session = restore::session_of(

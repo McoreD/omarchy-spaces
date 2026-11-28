@@ -108,6 +108,10 @@ struct Space<'a> {
     windows: Option<u32>,
     left_at: u64,
     status: Option<Status>,
+    /// Whether it stays when its last window closes, until you close it
+    /// (`tabs.style = "omarchy"`). Left out when it doesn't.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    kept: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     terminals: Vec<Terminal<'a>>,
     /// Every window it has, as the search finds them. A title that changes
@@ -193,6 +197,7 @@ fn space<'a>(row: &'a Row, snapshot: &'a Snapshot) -> Space<'a> {
         windows: row.windows,
         left_at: row.left_at,
         status: row.status,
+        kept: row.kept,
         terminals: row.terminals.iter().map(|t| terminal(&row.id, t)).collect(),
         clients: snapshot
             .windows_of(&row.id)

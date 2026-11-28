@@ -8,8 +8,8 @@ use anyhow::{Result, bail};
 use serde::Serialize;
 
 use super::{
-    focus, forget, fresh_space, moved, open_items_then, remember, resolve_dir, take_turn,
-    target_space,
+    focus, forget, forget_ended, fresh_space, keeps_empty, moved, open_items_then, remember,
+    resolve_dir, take_turn, target_space,
 };
 use crate::context;
 use crate::folder::Folder;
@@ -51,6 +51,8 @@ struct CreatedSpace {
 /// the space is empty, and lasts while you are on it: Hyprland keeps the
 /// workspace of a monitor that shows it, and lets it go once you leave it
 /// with nothing open, which ends the space, as a space ends with its windows.
+/// With `tabs.style = "omarchy"` it is kept until you close it, so `--silent`
+/// can make one without going there.
 pub fn new(opts: NewOptions) -> Result<()> {
     let custom_name = match opts.name {
         Some(raw) => spaces::clean_name(&raw)?,
@@ -64,7 +66,7 @@ pub fn new(opts: NewOptions) -> Result<()> {
         !opts.command.is_empty(),
         opts.silent,
     )?;
-    if items.is_empty() && opts.silent {
+    if items.is_empty() && opts.silent && !keeps_empty() {
         bail!(
             "an empty space is only there while you are on it: leave out --silent, or open something"
         );
@@ -243,7 +245,7 @@ pub(super) fn switch(hypr: &Hypr, target: &str) -> Result<()> {
     }
     focus(hypr, target, key)?;
     // A space left with nothing open is gone (see `new`), and with it where
-    // you left it.
+    // you left it, unless it's kept.
     if active.windows == 0
         && here.space() != HOME
         && let Ok(workspaces) = hypr.workspaces()
@@ -251,7 +253,7 @@ pub(super) fn switch(hypr: &Hypr, target: &str) -> Result<()> {
             .iter()
             .any(|ws| name::locate(ws.id, &ws.name).space() == here.space())
     {
-        forget(here.space());
+        forget_ended(here.space());
     }
     Ok(())
 }
@@ -470,7 +472,8 @@ fn restamp(store: &mut Store, order: &[String]) {
 /// `space close [space]`: closes every window of a space, the caller's or
 /// active one by default, which ends it. If you are in it, you go back to the
 /// space you were in before, or `home`. Each app is asked, as `super+w` asks
-/// it, so it can still stop to save.
+/// it, so it can still stop to save. With `tabs.style = "omarchy"` it is also
+/// the only way to end a space, an empty one included.
 pub fn close(target: Option<String>) -> Result<()> {
     let hypr = Hypr::from_env()?;
     let (rows, seen) = live::load_rows(Some(&hypr))?;
@@ -496,12 +499,14 @@ pub fn close(target: Option<String>) -> Result<()> {
 
     if live.active.as_deref() == Some(id.as_str()) {
         let last = Last::load(&paths::state_dir())?;
-        let spaces = live.spaces();
         let to = last
-            .latest_except(&id, |s| s == HOME || spaces.contains(s))
+            .latest_except(&id, |s| s == HOME || rows.iter().any(|r| r.id == s))
             .unwrap_or(HOME)
             .to_string();
         switch(&hypr, &to)?;
+    }
+    if keeps_empty() {
+        end_kept(&id, live.spaces().contains(&id))?;
     }
     for address in &windows {
         hypr.dispatch(&hypr::close_window(address))?;
@@ -513,6 +518,22 @@ pub fn close(target: Option<String>) -> Result<()> {
         n => println!("Closed {n} windows in '{label}'"),
     }
     Ok(())
+}
+
+/// Ends a space that is kept when it's empty. One Hyprland still has is only
+/// marked, as its windows are about to close and the watcher mustn't make it
+/// again meanwhile; it goes with its workspaces. One it has none of is gone
+/// at once.
+fn end_kept(id: &str, live: bool) -> Result<()> {
+    let mut store = Store::lock(&paths::state_dir())?;
+    if live {
+        if let Some(entry) = store.spaces.get_mut(id) {
+            entry.closing = true;
+        }
+    } else {
+        store.spaces.remove(id);
+    }
+    store.save()
 }
 
 /// `space ls`: every space, the active one marked, with a window count.

@@ -408,6 +408,20 @@ pub(crate) fn remember(space: &str, key: u8) {
     }
 }
 
+/// Whether a space that has nothing open is kept until it's closed
+/// (`tabs.style = "omarchy"`), rather than ending when you leave it.
+pub(crate) fn keeps_empty() -> bool {
+    config::tab_style() == TabStyle::Omarchy
+}
+
+/// Forgets where a space was left, as it has ended: but not a space that is
+/// kept when it's empty, which is still there to go back to.
+pub(super) fn forget_ended(space: &str) {
+    if !keeps_empty() {
+        forget(space);
+    }
+}
+
 /// Forgets where a space was left, as it's gone.
 pub(super) fn forget(space: &str) {
     if let Err(e) = Last::update(&paths::state_dir(), |last| last.remove(space)) {

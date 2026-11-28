@@ -223,7 +223,7 @@ pub static SETTINGS: &[Setting] = &[
     Setting {
         key: "tabs.style",
         label: "Tabs",
-        help: "Like a browser, numbers close up as tabs end; like Omarchy, they stay and 1-5 always show.",
+        help: "Like a browser, numbers close up as tabs end and an empty space ends when you leave it; like Omarchy, they stay, 1-5 always show, and an empty space is kept until you close it.",
         kind: Kind::Choice(TAB_STYLES),
         default: Initial::Choice("browser"),
         get: |config| Value::Choice(config.tabs.style.clone()),

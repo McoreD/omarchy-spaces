@@ -277,6 +277,7 @@ pub fn restore(file: Option<PathBuf>, auto: bool) -> Result<()> {
             id: String::new(),
             // In the sidebar, they keep their order.
             order: now + spaces.len() as u64,
+            started: now,
         };
         if !space.saved.windows.is_empty() {
             space.open_terminals(&hypr, &config, &mut opened, || {
@@ -379,6 +380,9 @@ struct Restoring {
     /// The windows of `saved`, those open by now.
     addresses: Vec<Option<String>>,
     order: u64,
+    /// When the restore began: a place in the sidebar from before it is one
+    /// that a kept space had.
+    started: u64,
 }
 
 impl Restoring {
@@ -528,7 +532,12 @@ impl Restoring {
             entry.name = entry.name.take().or_else(|| saved.name.clone());
             entry.icon = entry.icon.take().or_else(|| saved.icon.clone());
             entry.folder = entry.folder.take().or_else(|| saved.folder.clone());
-            entry.order = self.order;
+            // A space that was kept, empty, through the restart keeps its
+            // place, among those that were kept with it.
+            let kept = crate::commands::keeps_empty() && (1..self.started).contains(&entry.order);
+            if !kept {
+                entry.order = self.order;
+            }
         }
         store.save()?;
         drop(store);

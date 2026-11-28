@@ -6042,3 +6042,225 @@ exit 0
         "status file should be cleared on shell exit: {remaining:?}"
     );
 }
+
+/// A kept space: ren, named "Work", with an icon and metadata, whose last
+/// window (on tab 3) was closed, and left for mail. Returns mail's window.
+fn keeps_ren_empty(env: &Env) -> String {
+    env.add_window("1");
+    let first = env.add_terminal("s1:1", &env.dir("ren"));
+    let third = env.add_window("s1:3");
+    let mail = env.add_terminal("s2:1", &env.dir("mail"));
+    env.ok(&["go", "s1"]);
+    env.ok(&["rename", "s1", "Work"]);
+    env.ok(&["icon", "s1", "w"]);
+    env.ok(&["meta", "set", "-s", "s1", "branch", "feat/x"]);
+    env.ok(&["tab", "go", "3"]);
+    env.ok(&["go", "s2"]);
+    env.close_window(&first);
+    env.close_window(&third);
+    mail
+}
+
+#[test]
+fn the_omarchy_tab_style_keeps_an_empty_space_until_it_is_closed() {
+    let env = Env::new();
+    env.write_config(OMARCHY_TABS);
+    let order_of = |env: &Env| {
+        let rows = env.ls_json();
+        rows.iter().position(|r| r["id"] == "s1")
+    };
+    keeps_ren_empty(&env);
+
+    // Its last window closed and it was left: it is still a space, shown empty.
+    let rows = env.ls_json();
+    let ids: Vec<&Value> = rows.iter().map(|r| &r["id"]).collect();
+    assert_eq!(ids, ["home", "s1", "s2"]);
+    assert_eq!(rows[1]["label"], "Work");
+    assert_eq!(rows[1]["icon"], "w");
+    assert_eq!(rows[1]["meta"]["branch"], "feat/x");
+    assert_eq!(rows[1]["windows"], 0);
+    assert_eq!(rows[1]["kept"], true);
+    assert_eq!(rows[1]["tabs"], json!([]));
+    assert_eq!(rows[0]["kept"], false, "home is not a kept space");
+    assert!(!env.workspace_names().contains(&"s1:3".to_string()));
+
+    // Every command that reads the spaces keeps it, and `renumber` too.
+    env.ok(&["renumber"]);
+    assert_eq!(order_of(&env), Some(1));
+
+    // Going to it lands on the tab it was left on, empty.
+    env.ok(&["go", "Work"]);
+    assert_eq!(env.active(), "s1:3");
+    let rows = env.ls_json();
+    assert_eq!(rows[1]["active"], true);
+    assert_eq!(rows[1]["windows"], 0);
+
+    // Opening something in it works, and so does sending a window there.
+    let dir = env.dir("ren");
+    env.ok(&["terminal"]);
+    assert_eq!(env.launched(1), [dir.display().to_string()]);
+    env.ok(&["go", "s2"]);
+    assert_eq!(order_of(&env), Some(1), "left empty again, still there");
+    env.ok(&["go", "home"]);
+    let moved = env.add_window("1");
+    env.ok(&["window", "send", "s1", "--window", &moved]);
+    assert_eq!(env.window_place(&moved), "s1:3");
+    env.close_window(&moved);
+    env.ok(&["go", "home"]);
+
+    // Only closing ends it, on an empty space too, with no workspace.
+    assert!(!env.workspace_names().iter().any(|n| n.starts_with("s1:")));
+    assert_eq!(env.ok(&["close", "Work"]), "No windows open in 'Work'\n");
+    let ids: Vec<Value> = env.ls_json().iter().map(|r| r["id"].clone()).collect();
+    assert_eq!(ids, ["home", "s2"]);
+    let state = fs::read_to_string(env.state().join("spaces.json")).unwrap();
+    assert!(!state.contains("\"s1\""), "{state}");
+}
+
+#[test]
+fn the_omarchy_tab_style_closes_an_empty_space_you_are_in_and_never_reuses_its_id() {
+    let env = Env::new();
+    env.write_config(OMARCHY_TABS);
+    env.add_window("1");
+    env.add_terminal("s1:1", &env.dir("ren"));
+    env.ok(&["go", "s1"]);
+    // Opened empty, from home, with nothing to open: kept, even silently.
+    env.set_active("1");
+    env.ok(&["new", "--open", "none"]);
+    assert_eq!(env.active(), "s2:1");
+    env.ok(&["go", "home"]);
+    env.ok(&[
+        "new",
+        "--open",
+        "none",
+        "--silent",
+        &env.dir("mail").display().to_string(),
+    ]);
+    assert_eq!(env.active(), "1", "not visited");
+    let ids: Vec<Value> = env.ls_json().iter().map(|r| r["id"].clone()).collect();
+    assert_eq!(ids, ["home", "s1", "s2", "s3"]);
+
+    env.ok(&["go", "s2"]);
+    // Closed from inside: back to the space before, and gone.
+    assert_eq!(env.ok(&["close"]), "No windows open in '~'\n");
+    assert_eq!(env.active(), "1");
+    let ids: Vec<Value> = env.ls_json().iter().map(|r| r["id"].clone()).collect();
+    assert_eq!(ids, ["home", "s1", "s3"]);
+
+    // Its id is nobody else's.
+    env.ok(&["new", "--open", "none", "--silent"]);
+    let ids: Vec<Value> = env.ls_json().iter().map(|r| r["id"].clone()).collect();
+    assert_eq!(ids, ["home", "s1", "s3", "s4"]);
+}
+
+#[test]
+fn the_omarchy_tab_style_leaves_the_space_when_its_only_tab_is_closed() {
+    let env = Env::new();
+    env.write_config(OMARCHY_TABS);
+    env.add_window("1");
+    env.add_terminal("s2:1", &env.dir("mail"));
+    env.add_terminal("s1:2", &env.dir("ren"));
+    env.ok(&["go", "s2"]);
+    env.ok(&["go", "s1"]);
+    assert_eq!(env.ok(&["tab", "close"]), "Closed 1 window on tab 2\n");
+    assert_eq!(
+        env.active(),
+        "s2:1",
+        "moves on, as it does with browser tabs"
+    );
+    let rows = env.ls_json();
+    let ids: Vec<&Value> = rows.iter().map(|r| &r["id"]).collect();
+    assert_eq!(ids, ["home", "s1", "s2"], "but the space stays");
+    assert_eq!(rows[1]["windows"], 0);
+    env.ok(&["go", "s1"]);
+    assert_eq!(env.active(), "s1:2", "on the tab it was left on");
+}
+
+#[test]
+fn the_browser_tab_style_still_ends_an_empty_space() {
+    let env = Env::new();
+    env.add_window("1");
+    keeps_ren_empty(&env);
+    let rows = env.ls_json();
+    let ids: Vec<&Value> = rows.iter().map(|r| &r["id"]).collect();
+    assert_eq!(ids, ["home", "s2"]);
+    assert!(rows.iter().all(|r| r["kept"] == false));
+    let err = env.fails(&["new", "--open", "none", "--silent"]);
+    assert!(err.contains("leave out --silent"), "{err}");
+}
+
+#[test]
+fn going_back_to_the_browser_tab_style_ends_the_empty_spaces_cleanly() {
+    let env = Env::new();
+    env.write_config(OMARCHY_TABS);
+    keeps_ren_empty(&env);
+    assert_eq!(env.ls_json().len(), 3);
+
+    env.ok(&["config", "set", "tabs.style", "browser"]);
+    let ids: Vec<Value> = env.ls_json().iter().map(|r| r["id"].clone()).collect();
+    assert_eq!(ids, ["home", "s2"]);
+    let state = fs::read_to_string(env.state().join("spaces.json")).unwrap();
+    assert!(!state.contains("\"s1\""), "{state}");
+    assert!(!state.contains("closing"), "{state}");
+}
+
+#[test]
+fn a_kept_space_shows_empty_on_the_watch_line_and_survives_a_watch_restart() {
+    let env = Env::new();
+    env.write_config(OMARCHY_TABS);
+    keeps_ren_empty(&env);
+    let watch = Watch::start(&env);
+    watch.joined(&env);
+    let state = watch.settled(Duration::from_millis(400));
+    let spaces = state["spaces"].as_array().unwrap();
+    let ids: Vec<&Value> = spaces.iter().map(|s| &s["id"]).collect();
+    assert_eq!(ids, ["home", "s1", "s2"]);
+    assert_eq!(spaces[1]["kept"], true);
+    assert_eq!(spaces[1]["windows"], 0);
+    assert_eq!(spaces[1]["label"], "Work");
+    assert!(spaces[0].get("kept").is_none(), "left out when not kept");
+    drop(watch);
+
+    // Another process, as after a restart of the shell or the watch.
+    let ids: Vec<Value> = env.ls_json().iter().map(|r| r["id"].clone()).collect();
+    assert_eq!(ids, ["home", "s1", "s2"]);
+}
+
+#[test]
+fn the_omarchy_tab_style_keeps_empty_spaces_across_a_restart_in_their_place() {
+    let env = Env::new();
+    env.write_config(OMARCHY_TABS);
+    let (notes, mail) = (env.dir("notes"), env.dir("mail"));
+    fs::create_dir_all(env.state()).unwrap();
+    // A reboot leaves spaces.json as it was: s4 was empty and kept, between
+    // the two that had windows, which the session restores.
+    let entries = json!({ "version": 1, "next": 5, "spaces": {
+        "s1": { "name": "Taxes", "order": 20 },
+        "s3": { "order": 10 },
+        "s4": { "name": "Over", "order": 15 } } });
+    fs::write(env.state().join("spaces.json"), entries.to_string()).unwrap();
+    let saved = json!({ "version": 1, "instance": "before", "spaces": [
+        { "id": "s3", "windows": [{ "tab": 1, "terminal": { "folder": notes } }] },
+        { "id": "s1", "name": "Taxes", "windows": [
+            { "tab": 1, "terminal": { "folder": mail } } ] },
+    ] });
+    fs::write(env.state().join("session.json"), saved.to_string()).unwrap();
+
+    env.ok(&["restore"]);
+    let rows = env.ls_json();
+    let spaces: Vec<(&Value, &Value, &Value)> = rows[1..]
+        .iter()
+        .map(|r| (&r["id"], &r["label"], &r["windows"]))
+        .collect();
+    assert_eq!(
+        spaces,
+        [
+            (&json!("s3"), &json!("s3"), &json!(1)),
+            (&json!("s4"), &json!("Over"), &json!(0)),
+            (&json!("s1"), &json!("Taxes"), &json!(1)),
+        ]
+    );
+    env.ok(&["new", "--open", "none", "--silent", notes.to_str().unwrap()]);
+    let ids: Vec<Value> = env.ls_json().iter().map(|r| r["id"].clone()).collect();
+    assert_eq!(ids, ["home", "s3", "s4", "s1", "s5"]);
+}

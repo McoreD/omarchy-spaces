@@ -17,7 +17,9 @@ const NO_MONITOR = { name: "", space: "", tab: "", style: "browser", refresh: 0,
 //             as `tabs.style` says; "browser" if omitted), and the tabs its
 //             bar does: [{ id, slot, label, named,
 //             status, windows, active }], slot 0 for no number
-//   spaces:   the rows, in the sidebar's order, each with the windows it has:
+//   spaces:   the rows, in the sidebar's order, each with whether it is kept
+//             when it's empty (`kept`, with `tabs.style` "omarchy"), and the
+//             windows it has:
 //             clients: [{ address, tab, slot, class, title }], tab "" and slot
 //             0 for a workspace without a number
 export function parseState(text) {
@@ -70,6 +72,7 @@ export function parseState(text) {
         meta: plainObject(row.meta),
         active: row.active === true,
         windows: typeof row.windows === "number" ? row.windows : -1,
+        kept: row.kept === true,
         leftAt: number(row.left_at),
         status: status(row.status),
         terminals: parseTerminals(row.terminals),
@@ -268,6 +271,9 @@ export function sameRows(a, b) {
 export function rowActions(row) {
   if (!row || row.id === "home") return []
   const windows = row.windows > 0 ? row.windows : 0
+  // A space that is kept when it's empty ends only here, empty or not, as long
+  // as Hyprland says how many windows it has.
+  const keptEmpty = row.kept === true && row.windows === 0
   const actions = [
     { id: "rename", icon: "\u{f0cb6}", label: "Rename", enabled: true, hint: "", separatorBefore: false },
     { id: "icon", icon: "\u{f01f5}", label: row.icon ? "Change icon" : "Set icon", enabled: true, hint: "", separatorBefore: false },
@@ -279,7 +285,7 @@ export function rowActions(row) {
     id: "close",
     icon: "\u{f0156}",
     label: "Close space",
-    enabled: windows > 0,
+    enabled: windows > 0 || keptEmpty,
     hint: windows === 1 ? "1 window" : windows > 1 ? windows + " windows" : "No windows",
     separatorBefore: true,
   })

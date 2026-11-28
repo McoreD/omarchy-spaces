@@ -22,7 +22,7 @@ A space left out is the one the command is run from (see [Where a command acts](
 
 The config's [`[new_space] open`](configuration.md#what-a-new-space-opens) is for a space opened without `--silent` and without `-- <cmd...>`, as the sidebar's `+` and a key do. With either, so in a script, only a terminal opens, unless `--open` says otherwise.
 
-`--open <what>` says what to open for this space, in place of that setting: any of `terminal`, `files` and an Omarchy agent's id, comma-separated, as `--open files,claude`, side by side on its first tab. `--open none`, or `--open ""`, opens an empty space, which you go to and which ends if you leave it empty. A mistake in `--open` (a word it doesn't know, an agent that isn't installed) opens nothing and says so. `-- <cmd...>` runs in the terminal, so a terminal opens for it, first, if `--open` has none. An empty space can't be opened with `--silent`, as it only lasts while you're on it.
+`--open <what>` says what to open for this space, in place of that setting: any of `terminal`, `files` and an Omarchy agent's id, comma-separated, as `--open files,claude`, side by side on its first tab. `--open none`, or `--open ""`, opens an empty space, which you go to and which ends if you leave it empty (with `tabs.style` `omarchy`, it is kept until you close it). A mistake in `--open` (a word it doesn't know, an agent that isn't installed) opens nothing and says so. `-- <cmd...>` runs in the terminal, so a terminal opens for it, first, if `--open` has none. An empty space can't be opened with `--silent`, as it only lasts while you're on it, unless `tabs.style` is `omarchy`, which keeps it: then `--silent` makes it without going there.
 
 ## Tabs
 
