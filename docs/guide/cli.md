@@ -40,14 +40,15 @@ A tab left out is the one the command is run from.
 ## Windows
 
 ```sh
-space window send <space|next|prev> [--silent] [--window <address>]  # the window to another space, on the tab you left it on
+space window ls [--json]                                             # list windows across spaces, the focused one marked; --json for scripts
 space window focus <address>                                         # go to a window, in its space and its tab, on its monitor, and focus it
+space window send <space|next|prev> [--silent] [--window <address>]  # the window to another space, on the tab you left it on
 space window tab <n> [--silent] [--window <address>]                 # the window to tab n of its space on this monitor
 ```
 
-`focus` goes to the window at the address, on the tab it is on and not the one you last left its space on, whichever monitor that is; going back to the space then lands on that tab. The rest take the focused window. `--window` names another, by the address `hyprctl clients` shows, so a script can say which window it means when focus may move before the command runs. The window's own space and tab are then where it moves from and what "the tab you left it on" means; `next` and `prev` still count from the space you are on. If the window is gone, nothing happens.
+`ls` lists every window across spaces (`home` included), ordered by space, tab and address; windows on special workspaces aren't listed. `--json` prints `{ version, windows }`, each with its `address`, `space` (the id), `space_label`, `tab` (the id, or `null` on a workspace without a number), `slot` (the tab number shown on its monitor, or `null`), `monitor` (or `null`), `class` (the app), `title` and `focused`. `focus` goes to the window at the address, on the tab it is on and not the one you last left its space on, whichever monitor that is; going back to the space then lands on that tab. The rest take the focused window. `--window` names another, by the address `hyprctl clients` shows, so a script can say which window it means when focus may move before the command runs. The window's own space and tab are then where it moves from and what "the tab you left it on" means; `next` and `prev` still count from the space you are on. If the window is gone, nothing happens.
 
-With the `clients` of `space ls --json`, `focus` makes a window finder: [`examples/space-find-window`](../../examples/space-find-window) lists every window in Omarchy's menu and goes to the one you pick.
+Together, `ls --json` and `focus` make a window finder: [`examples/space-find-window`](../../examples/space-find-window) lists every window in Omarchy's menu and goes to the one you pick.
 
 ## Data of your own
 
@@ -103,7 +104,6 @@ A terminal that Spaces opens has `SPACE_ID` set to its space, for when there's n
 
 - A space has its `tabs`, each with its `id`, for commands, and its `slot`, the number it shows on its `monitor` (`null` for none). It has its `meta` too.
 - A terminal's `tab` is its tab's id.
-- `clients` is every window a space has, `home`'s too, by tab and then address, each with its `address`, its `tab` (the id, `null` on a workspace without a number), its `class` (the app) and its `title`, as it is now. Windows on special workspaces aren't listed.
 - `status` is `working`, `waiting` or `null`. Only `space watch`, which follows agents, can tell that one is done, so `space events` says so but `space ls` can't.
 - `version` goes up only when a change would break a script. New fields can come without.
 
@@ -120,8 +120,6 @@ Pass a tab's id as it is rather than reading or making one up: what it's made of
 - `status.changed`: an agent in a terminal is working, waiting or done, or no longer
 
 `--type status.changed,space.focused` prints only those, and `--no-snapshot` leaves the snapshot out.
-
-The `snapshot` and the `space.*` events carry each space's `clients`, as `space ls --json` has them. A window whose title alone changes raises no `space.*` event, so a script that reads `clients` from the events has them as of the last other change. `space ls --json` is always current.
 
 The events come from `space watch`, which the plugin runs, so they say what the sidebar shows. Without it, `space events` waits for it. When it restarts, as it does after an update, another snapshot comes, as things may have changed in between.
 

@@ -140,7 +140,7 @@ enum Cmd {
     /// id, as `space ls --json` shows it.
     #[command(subcommand)]
     Tab(TabCmd),
-    /// Move the focused window to another space or tab.
+    /// List, focus, and move windows across spaces and tabs.
     #[command(subcommand)]
     Window(WindowCmd),
 }
@@ -272,6 +272,12 @@ enum TabCmd {
 
 #[derive(Subcommand)]
 enum WindowCmd {
+    /// List every window across spaces, the focused one marked.
+    Ls {
+        /// Print JSON, for scripts.
+        #[arg(long)]
+        json: bool,
+    },
     /// Send the focused window to another space, on the tab you'd land on
     /// going there, and go with it.
     Send {
@@ -446,6 +452,7 @@ fn main() -> ExitCode {
         Cmd::Shell => shell::shell(),
         Cmd::Renumber => commands::renumber(),
         Cmd::Tab(command) => run_tab(command),
+        Cmd::Window(WindowCmd::Ls { json }) => commands::list_windows(json),
         Cmd::Window(WindowCmd::Send {
             space,
             silent,

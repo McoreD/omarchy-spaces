@@ -4375,7 +4375,7 @@ fn watch_exposes_folder_meta_and_terminals_for_widgets() {
 }
 
 #[test]
-fn ls_lists_each_spaces_windows() {
+fn window_ls_lists_windows_across_spaces() {
     let env = Env::new();
     let notes = env.dir("notes");
     let first = env.add_terminal("s1:1", &notes);
@@ -4392,27 +4392,36 @@ fn ls_lists_each_spaces_windows() {
     env.title_window(&scratch, "foot", "scratchpad console");
     env.title_window(&bare, "chat", "Chat");
 
-    let rows = env.ls_json();
-    let clients = |id: &str| rows.iter().find(|row| row["id"] == id).unwrap()["clients"].clone();
+    let listed: Value = serde_json::from_str(&env.ok(&["window", "ls", "--json"])).unwrap();
+    assert_eq!(listed["version"], 1);
     assert_eq!(
-        clients("s1"),
+        listed["windows"],
         json!([
-            { "address": first, "tab": "s1:1", "class": "foot", "title": "zz-first" },
-            { "address": second, "tab": "s1:2", "class": "antigravity", "title": "Antigravity - plan" },
-            { "address": other, "tab": "s1:12", "class": "firefox", "title": "Docs" },
+            { "address": bare, "space": "home", "space_label": "home", "tab": null, "slot": null, "monitor": null, "class": "chat", "title": "Chat", "focused": false },
+            { "address": home, "space": "home", "space_label": "home", "tab": "home:3", "slot": 3, "monitor": "eDP-1", "class": "obsidian", "title": "Notes", "focused": false },
+            { "address": first, "space": "s1", "space_label": "notes", "tab": "s1:1", "slot": 1, "monitor": "eDP-1", "class": "foot", "title": "zz-first", "focused": true },
+            { "address": second, "space": "s1", "space_label": "notes", "tab": "s1:2", "slot": 2, "monitor": "eDP-1", "class": "antigravity", "title": "Antigravity - plan", "focused": false },
+            { "address": other, "space": "s1", "space_label": "notes", "tab": "s1:12", "slot": 2, "monitor": "DP-1", "class": "firefox", "title": "Docs", "focused": false },
         ])
     );
-    // `home`'s windows are listed too, a workspace without a number having no
-    // tab (and so first), and a special workspace's windows belong to no space.
-    assert_eq!(
-        clients("home"),
-        json!([
-            { "address": bare, "tab": null, "class": "chat", "title": "Chat" },
-            { "address": home, "tab": "home:3", "class": "obsidian", "title": "Notes" },
-        ])
-    );
-    let all = serde_json::to_string(&rows).unwrap();
+    let all = serde_json::to_string(&listed).unwrap();
     assert!(!all.contains("scratchpad console"), "{all}");
+
+    // `space ls --json` stays focused on spaces and doesn't carry `clients`.
+    for row in env.ls_json() {
+        assert!(row.get("clients").is_none(), "{row}");
+    }
+
+    // Human-readable output marks the focused window with `*`.
+    let plain = env.ok(&["window", "ls"]);
+    let lines: Vec<&str> = plain.lines().collect();
+    assert_eq!(lines.len(), 5, "{plain}");
+    assert!(lines[0].starts_with("  ") && lines[0].contains(&bare) && lines[0].contains("Chat"));
+    assert!(
+        lines[2].starts_with("* ") && lines[2].contains(&first) && lines[2].contains("tab 1") && lines[2].contains("zz-first"),
+        "{}",
+        lines[2]
+    );
 }
 
 #[test]
@@ -4428,11 +4437,20 @@ fn a_window_on_a_renamed_tab_is_listed_by_the_tab_it_shows_as() {
     env.ok(&["renumber"]);
     assert_eq!(env.active(), "s1:1");
 
-    let rows = env.ls_json();
-    let s1 = rows.iter().find(|row| row["id"] == "s1").unwrap();
+    let listed: Value = serde_json::from_str(&env.ok(&["window", "ls", "--json"])).unwrap();
     assert_eq!(
-        s1["clients"],
-        json!([{ "address": second, "tab": "s1:1", "class": "foot", "title": "kept" }])
+        listed["windows"],
+        json!([{
+            "address": second,
+            "space": "s1",
+            "space_label": "s1",
+            "tab": "s1:1",
+            "slot": 1,
+            "monitor": "eDP-1",
+            "class": "foot",
+            "title": "kept",
+            "focused": true,
+        }])
     );
 }
 

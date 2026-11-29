@@ -111,8 +111,9 @@ space meta get|set|rm <key>     # data of your own on a space; set takes a value
 space status set|clear <state>  # external status (working, waiting/blocked/error, done, idle, clear); takes -s, -w, or --pid
 space events                    # a line of JSON per change
 space tab go <n|id> | next | prev | rename [tab] <name> | send [tab] <space> | close [tab]
-space window send <space|next|prev> [--silent]
+space window ls [--json]
 space window focus <address>
+space window send <space|next|prev> [--silent]
 omarchy-shell shell call com.t4t5.spaces toggleSidebar ''
 omarchy-shell shell call com.t4t5.spaces toggleRail ''
 ```

@@ -1,20 +1,16 @@
 #!/usr/bin/env bash
 # Finds a window in any space with Omarchy's menu, by its title or its app, and
-# goes to it: its space, its tab and its monitor. Built on `space ls --json`,
-# whose `clients` are each space's windows, and `space window focus`. It needs
-# `jq`.
+# goes to it: its space, its tab and its monitor. Built on
+# `space window ls --json` and `space window focus`. It needs `jq`.
 set -euo pipefail
 
 # One line per window: its address, its title, and "app · space · tab n".
-rows=$(space ls --json | jq -r '
-  .spaces[] as $space
-  | ($space.tabs // []) as $tabs
-  | $space.clients[]?
-  | . as $window
-  | ([$tabs[] | select(.id == $window.tab) | .slot][0] // null) as $slot
+rows=$(space window ls --json | jq -r '
+  .windows[]
   | [.address, (if .title != "" then .title else .class end),
-     ([.class, $space.label, (if $slot then "tab \($slot)" else empty end)] | join(" · "))]
-  | @tsv')
+     ([.class, .space_label, (if .slot then "tab \(.slot)" else empty end)] | join(" · "))]
+  | map(gsub("[\t\r\n]"; " "))
+  | join("\t")')
 [[ -n $rows ]] || exit 0
 
 # Each as "<icon><TAB><title><TAB><subtext>", which the menu shows as the title
@@ -29,5 +25,5 @@ picked=$(omarchy-menu-select "Window" "${options[@]}" -- --width 600) || exit 0
 [[ -n $picked ]] || exit 0
 
 # The menu returns "<title><TAB><subtext>": the first window that has them.
-address=$(awk -F'\t' -v want="$picked" '$2 "\t" $3 == want { print $1; exit }' <<<"$rows")
+address=$(PICKED="$picked" awk -F'\t' '$2 "\t" $3 == ENVIRON["PICKED"] { print $1; exit }' <<<"$rows")
 [[ -n $address ]] && exec space window focus "$address"
