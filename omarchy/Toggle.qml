@@ -11,13 +11,8 @@ Item {
 
   readonly property bool opened: !!service && service.searching === true
 
-  // `{"mode":"windows"}` searches the windows, anything else the spaces
-  // (`spaces.find_space()`). `spaces.find_window()` calls `findWindow` below,
-  // so this takes the payload only for a script that toggles the panel.
   function open(payloadJson) {
-    var payload = {}
-    try { payload = JSON.parse(payloadJson || "{}") || {} } catch (e) { payload = {} }
-    if (service) service.search(payload.mode)
+    if (service) service.search()
   }
 
   function close() {
@@ -60,15 +55,6 @@ Item {
   // Called through `omarchy-shell shell call com.t4t5.spaces sendWindow`.
   function sendWindow(arg) {
     if (service) service.sendWindow(arg)
-  }
-
-  // `spaces.find_window()`. A shell call rather than a toggle of the panel,
-  // as the shell would close a search already open before the plugin could
-  // see it was the other kind: this turns one of the spaces into one of the
-  // windows, and closes one of the windows. Called through `omarchy-shell
-  // shell call com.t4t5.spaces findWindow`.
-  function findWindow(arg) {
-    if (service) service.findWindow()
   }
 
   // What shows, for `just stress`. Called through `omarchy-shell shell call

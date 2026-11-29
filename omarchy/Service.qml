@@ -67,8 +67,7 @@ Item {
     }
   }
 
-  function search(mode) { sidebarItem.search(mode) }
-  function findWindow() { sidebarItem.findWindow() }
+  function search() { sidebarItem.search() }
   function endSearch() { sidebarItem.endSearch() }
   function toggleSidebar(screen) { sidebarItem.toggleSidebar(screen) }
   function toggleRail() { sidebarItem.toggleRail() }
@@ -80,7 +79,7 @@ Item {
   // What the sidebar and the bars show, for `just stress` to check.
   function shown() {
     return JSON.stringify({
-      space: sidebarItem.rows.filter(function(row) { return row.active }).map(function(row) { return row.id }),
+      space: sidebarItem.shownRows.filter(function(row) { return row.active }).map(function(row) { return row.id }),
       focused: watchItem.now.focused,
       monitors: watchItem.now.monitors.map(function(m) { return { name: m.name, space: m.space, tab: m.tab } }),
     })

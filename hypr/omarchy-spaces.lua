@@ -411,12 +411,6 @@ local function find_space()
   return { panel = PLUGIN }
 end
 
--- The same search over the windows instead, by title and app, whose Enter
--- focuses the window, in its space and its tab. A call to the plugin, not a
--- toggle of its panel, which the shell would close when a search is open: this
--- turns a search of the spaces into one of the windows.
-local find_window = shell_call("findWindow")
-
 -- With no space to send it to, you pick one.
 local pick_for_tab = shell_call("sendTab")
 local function send_tab(to)
@@ -462,7 +456,6 @@ local M = {
   toggle_sidebar = shell_call("toggleSidebar"),
   toggle_rail = shell_call("toggleRail"),
   find_space = find_space,
-  find_window = find_window,
 
   new_space = run("new"),
   next_space = run("next"),

@@ -83,7 +83,6 @@ if package.searchpath("hypr.omarchy-spaces", package.path) then
   spaces.bind_tab_keys()
   o.rebind("SUPER + B", "Show or hide spaces", spaces.toggle_sidebar())
   o.rebind("SUPER + P", "Find space", spaces.find_space())
-  o.rebind("SUPER + SHIFT + P", "Find window", spaces.find_window())
   o.rebind("SUPER + N", "New space", spaces.new_space())
   o.rebind("SUPER + SHIFT + J", "Next space", spaces.next_space())
   o.rebind("SUPER + SHIFT + K", "Previous space", spaces.prev_space())
@@ -91,7 +90,7 @@ end
 ```
 
 Available helpers on `require("hypr.omarchy-spaces")`:
-- **Spaces**: `toggle_sidebar()`, `toggle_rail()`, `find_space()`, `find_window()`, `new_space()`, `next_space()`, `prev_space()`, `rename_space()`.
+- **Spaces**: `toggle_sidebar()`, `toggle_rail()`, `find_space()`, `new_space()`, `next_space()`, `prev_space()`, `rename_space()`.
 - **Tabs**: `bind_tab_keys()`, `new_tab()`, `go_to_tab(n)`, `next_tab()`, `prev_tab()`, `rename_tab()`, `send_tab([target])`.
 - **Windows**: `terminal()`, `move_window_to_tab(n[, follow])`, `send_window([target[, follow]])`.
 

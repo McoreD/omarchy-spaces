@@ -15,9 +15,7 @@ const NO_MONITOR = { name: "", space: "", tab: "", refresh: 0, tiled: false, tab
 //             each shows, by their ids (tab "" on a workspace without a
 //             number), and the tabs its bar does: [{ id, slot, label, named,
 //             status, windows, active }], slot 0 for no number
-//   spaces:   the rows, in the sidebar's order, each with the windows it has:
-//             clients: [{ address, tab, slot, class, title }], tab "" and slot
-//             0 for a workspace without a number
+//   spaces:   the rows, in the sidebar's order
 export function parseState(text) {
   let state
   try {
@@ -70,7 +68,6 @@ export function parseState(text) {
         leftAt: number(row.left_at),
         status: status(row.status),
         terminals: parseTerminals(row.terminals),
-        clients: parseClients(row.clients),
       })),
   }
 }
@@ -90,19 +87,6 @@ function parseTerminals(list) {
       program: typeof t.program === "string" ? t.program : "",
       label: typeof t.label === "string" ? t.label : "",
       status: status(t.status),
-    }))
-}
-
-function parseClients(list) {
-  if (!Array.isArray(list)) return []
-  return list
-    .filter((c) => c && typeof c.address === "string" && c.address !== "")
-    .map((c) => ({
-      address: c.address,
-      tab: typeof c.tab === "string" ? c.tab : "",
-      slot: number(c.slot),
-      class: typeof c.class === "string" ? c.class : "",
-      title: typeof c.title === "string" ? c.title : "",
     }))
 }
 
@@ -205,58 +189,6 @@ export function filterRows(rows, query) {
     .filter((entry) => entry.score >= 0)
     .sort((a, b) => b.score - a.score || a.index - b.index)
     .map((entry) => entry.row)
-}
-
-// What the sidebar lists in a window search (`spaces.find_window()`): the
-// windows whose title or app matches `query`, scored as a name is, best first,
-// and in the order of the spaces, then of the space's windows, among those
-// that score the same. Each is an item of its own, `{ id, window: true,
-// space, spaceLabel, address, tab, slot, title, app, label }`, which says
-// which space it is in. Its id is made of its address alone: a title that
-// changes (browsers retitle all the time) is the same item, so the cursor
-// stays on it. With no query, every window, in that order.
-export function windowRows(rows, query) {
-  const q = String(query || "").trim()
-  const found = []
-  rows.forEach((row, index) => {
-    const clients = Array.isArray(row.clients) ? row.clients : []
-    clients.forEach((client, at) => {
-      const matched = q ? Math.max(score(q, client.title), score(q, client.class)) : 0
-      if (matched < 0) return
-      found.push({ row, client, index, at, matched })
-    })
-  })
-  found.sort((a, b) => b.matched - a.matched || a.index - b.index || a.at - b.at)
-  return found.map((entry) => ({
-    id: "window:" + entry.client.address,
-    window: true,
-    space: entry.row.id,
-    spaceLabel: entry.row.label,
-    address: entry.client.address,
-    tab: entry.client.tab,
-    slot: entry.client.slot,
-    title: entry.client.title,
-    app: entry.client.class,
-    label: entry.client.title || entry.client.class,
-    icon: "",
-    active: false,
-    leftAt: 0,
-    status: "",
-  }))
-}
-
-// Whether two lists of what the sidebar shows would look the same. A row's
-// windows are left out: they matter only once a window search lists them, and
-// then they are items of their own. So a window retitled while you search
-// spaces, or aren't searching, leaves the list as it is.
-export function sameRows(a, b) {
-  // Only the rows' own `clients`: a key of that name in their metadata is theirs.
-  const plain = (items) => JSON.stringify(items.map((item) => {
-    const copy = Object.assign({}, item)
-    delete copy.clients
-    return copy
-  }))
-  return plain(a) === plain(b)
 }
 
 // A row's right-click menu: which actions apply, and why not when one

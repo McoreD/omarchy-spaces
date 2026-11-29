@@ -42,13 +42,6 @@ Item {
   property bool opened: false
   property bool searching: false
   property bool searchOnly: false
-  // What the search finds: "spaces" (`spaces.find_space()`), whose Enter goes
-  // to the space, or "windows" (`spaces.find_window()`), whose Enter goes to
-  // the window, in its space and its tab.
-  property string searchMode: "spaces"
-  // It outlasts the search by the slide that closes the sidebar, so the list
-  // doesn't turn into the spaces' while it slides away (`settleMode`).
-  readonly property bool windowSearch: root.searchMode === "windows"
   // The screen it expands on, or last expanded on.
   property var screen: null
   // Hyprland's window motion, read from `hyprctl animations -j`.
@@ -58,13 +51,9 @@ Item {
   // has them so.
   property var pendingOrder: null
   readonly property var rows: Spaces.ordered(root.now.spaces, root.pendingOrder)
-  // What the list shows: the spaces, those that match the search, or, in a
-  // window search, the windows that do (Spaces.windowRows). It is only
-  // replaced when it would look different, so a title that changes while the
-  // list has no windows doesn't rebuild it.
-  property var shownRows: []
-  // The item you moved the cursor to, by its id (a window's is its address's),
-  // which a fresh list then keeps it on; "" while it's where it starts.
+  readonly property var shownRows: Spaces.filterRows(root.rows, root.filterText)
+  // The space you moved the cursor to, by its id, which a fresh list then
+  // keeps it on; "" while it's where it starts.
   property string picked: ""
   readonly property int selectedIndex: Spaces.cursorIndex(root.shownRows, root.filterText, root.picked)
   readonly property string error: root.watch && root.rows.length === 0 ? root.watch.error : ""
@@ -184,26 +173,12 @@ Item {
     root.leading = root.windowsToMove()
     root.opened = true
     root.picked = ""
-    if (!root.searching) root.resetMode()
-  }
-
-  // Back to searching spaces. `stopSearching(true)` leaves it to `settleMode`,
-  // once the sidebar has slid shut.
-  function resetMode() {
-    settleMode.stop()
-    root.searchMode = "spaces"
-    if (!root.searching && root.filterText) root.setFilter("")
-  }
-  Timer {
-    id: settleMode
-    interval: root.motion.duration + 100
-    onTriggered: if (!root.searching) root.resetMode()
   }
 
   function hide() {
     if (!root.opened) return
     var wasSearching = root.searching
-    root.stopSearching(true)
+    root.stopSearching()
     root.leading = root.windowsToMove()
     root.opened = false
     if (root.controller) {
@@ -235,7 +210,7 @@ Item {
 
   // Takes the keyboard to search the list, showing the sidebar for it if it
   // is hidden.
-  function search(mode) {
+  function search() {
     if (root.searching) return
     if (root.controller) {
       root.controller.endNaming(false)
@@ -248,33 +223,8 @@ Item {
     root.searchedAt = Date.now()
     root.picked = ""
     root.pending = false
-    root.searchMode = mode === "windows" ? "windows" : "spaces"
-    root.pickFocused()
     root.searching = true
     if (root.controller) root.controller.focusKeys()
-  }
-
-  // `spaces.find_window()`: starts a window search; with a search of the
-  // spaces open, turns it into one of the windows, keeping what you typed;
-  // with one of the windows open, ends it.
-  function findWindow() {
-    if (!root.searching) root.search("windows")
-    else if (root.searchMode === "windows") root.endSearch()
-    else {
-      root.searchMode = "windows"
-      root.pending = false
-      root.picked = ""
-      root.pickFocused()
-    }
-  }
-
-  // In a window search with nothing typed, the cursor starts on the window
-  // that has focus, so Enter at once stays where you are. It starts on the
-  // first when that isn't listed.
-  function pickFocused() {
-    if (root.searchMode !== "windows" || root.filterText !== "" || !root.controller) return
-    var address = root.controller.focusedWindow()
-    if (address !== "") root.picked = "window:" + address
   }
 
   // Hands the keyboard back to the windows, and hides a sidebar that was
@@ -298,12 +248,11 @@ Item {
     root.searchEnded()
   }
 
-  function stopSearching(closing) {
+  function stopSearching() {
     root.searching = false
-    if (closing === true && root.searchMode === "windows") settleMode.restart()
-    else root.resetMode()
     root.searchOnly = false
     root.pending = false
+    if (root.filterText) root.setFilter("")
   }
 
   function handleSearchKey(event, ctrl, printable) {
@@ -337,20 +286,9 @@ Item {
     })
   }
 
-  function refreshShown() {
-    var next = root.windowSearch ? Spaces.windowRows(root.rows, root.filterText)
-      : Spaces.filterRows(root.rows, root.filterText)
-    if (!Spaces.sameRows(root.shownRows, next)) root.shownRows = next
-  }
-
-  onRowsChanged: root.refreshShown()
-  onFilterTextChanged: root.refreshShown()
-  onWindowSearchChanged: root.refreshShown()
-
   function setFilter(next) {
     root.filterText = next
     root.picked = ""
-    root.pickFocused()
   }
 
   function move(delta) {
@@ -372,19 +310,8 @@ Item {
     var row = root.shownRows[index]
     if (root.controller) root.controller.closeMenu()
     root.endSearch()
-    // A window is focused, in its space and its tab, the space's own tab it
-    // was left on aside. A window that has gone meanwhile is ignored; any other
-    // failure is a notification.
-    if (row.window) Quickshell.execDetached(["space", "window", "focus", row.address])
-    else Quickshell.execDetached(["space", "go", row.id])
-  }
-
-  // Goes to a space by its id, ending the search: a click on a space of
-  // another screen's rail, which isn't in the search's list.
-  function goTo(id) {
-    if (root.controller) root.controller.closeMenu()
-    root.endSearch()
-    Quickshell.execDetached(["space", "go", id])
+    // It says why in a notification if it can't.
+    Quickshell.execDetached(["space", "go", row.id])
   }
 
   // Moves the space at `from` in the list to `to`, where a drag dropped it.
@@ -453,7 +380,6 @@ Item {
   }
 
   Component.onCompleted: {
-    root.refreshShown()
     motionProc.running = true
     gapsProc.running = true
   }
