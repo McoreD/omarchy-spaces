@@ -52,6 +52,8 @@ struct Hyprland {
     pids: std::collections::HashMap<u32, u32>,
     /// The classes of windows that aren't terminals.
     classes: std::collections::HashMap<u32, String>,
+    /// The titles of windows, by address.
+    titles: std::collections::HashMap<u32, String>,
     /// Whether it says how windows are laid out, as 0.56 does.
     layouts: bool,
     /// Whether it answers with something unreadable.
@@ -241,12 +243,13 @@ impl Hyprland {
                         .map(|(ws, address)| {
                             let id = self.ensure(ws);
                             let class = self.classes.get(&address).cloned().unwrap_or_default();
+                            let title = self.titles.get(&address).cloned().unwrap_or_default();
                             let pid = self
                                 .pids
                                 .get(&address)
                                 .copied()
                                 .unwrap_or_else(|| 1000 + self.shared.get(&address).unwrap_or(&address));
-                            json!({ "address": format!("0x{address:x}"), "class": class, "stableId": format!("{address:x}"), "pid": pid, "workspace": { "id": id, "name": ws } })
+                            json!({ "address": format!("0x{address:x}"), "class": class, "title": title, "stableId": format!("{address:x}"), "pid": pid, "workspace": { "id": id, "name": ws } })
                         })
                         .collect(),
                 )
@@ -413,6 +416,16 @@ impl Hyprland {
                     let there = self.elsewhere.clone().expect("a second monitor");
                     self.go(there);
                 }
+                return "ok".into();
+            }
+            if let Some(window) = field(expression, "window") {
+                let address = window.strip_prefix("address:0x").unwrap();
+                let address = u32::from_str_radix(address, 16).unwrap();
+                let Some(index) = self.addresses.iter().position(|a| *a == address) else {
+                    return "error: no such window".into();
+                };
+                let target = self.windows[index].clone();
+                self.go(target);
                 return "ok".into();
             }
             let target = self.resolve(quoted(expression).unwrap());
@@ -668,6 +681,14 @@ impl Env {
         hypr.addresses.remove(i);
         hypr.pids.remove(&address);
         hypr.tidy();
+    }
+
+    /// The window at `address` is titled `title`, of an app of class `class`.
+    fn title_window(&self, address: &str, class: &str, title: &str) {
+        let address = u32::from_str_radix(address.trim_start_matches("0x"), 16).unwrap();
+        let mut hypr = self.hypr.lock().unwrap();
+        hypr.classes.insert(address, class.into());
+        hypr.titles.insert(address, title.into());
     }
 
     fn set_pid(&self, address: &str, pid: u32) {
@@ -4516,6 +4537,207 @@ fn watch_exposes_folder_meta_and_terminals_for_widgets() {
     assert_eq!(s1["terminals"][0]["folder"], app.to_str().unwrap());
     assert_eq!(s1["terminals"][0]["status"], "working");
     drop(watch);
+}
+
+#[test]
+fn window_ls_lists_windows_across_spaces() {
+    let env = Env::new();
+    let notes = env.dir("notes");
+    let first = env.add_terminal("s1:1", &notes);
+    let second = env.add_window("s1:2");
+    let other = env.add_window("s1:12");
+    let home = env.add_window("3");
+    let scratch = env.add_window("special:scratch");
+    let bare = env.add_window("-5");
+    env.set_active("s1:1");
+    env.title_window(&first, "foot", "zz-first");
+    env.title_window(&second, "antigravity", "Antigravity - plan");
+    env.title_window(&other, "firefox", "Docs");
+    env.title_window(&home, "obsidian", "Notes");
+    env.title_window(&scratch, "foot", "scratchpad console");
+    env.title_window(&bare, "chat", "Chat");
+
+    let listed: Value = serde_json::from_str(&env.ok(&["window", "ls", "--json"])).unwrap();
+    assert_eq!(listed["version"], 1);
+    assert_eq!(
+        listed["windows"],
+        json!([
+            { "address": bare, "space": "home", "space_label": "home", "tab": null, "slot": null, "monitor": null, "class": "chat", "title": "Chat", "focused": false },
+            { "address": home, "space": "home", "space_label": "home", "tab": "home:3", "slot": 3, "monitor": "eDP-1", "class": "obsidian", "title": "Notes", "focused": false },
+            { "address": first, "space": "s1", "space_label": "notes", "tab": "s1:1", "slot": 1, "monitor": "eDP-1", "class": "foot", "title": "zz-first", "focused": true },
+            { "address": second, "space": "s1", "space_label": "notes", "tab": "s1:2", "slot": 2, "monitor": "eDP-1", "class": "antigravity", "title": "Antigravity - plan", "focused": false },
+            { "address": other, "space": "s1", "space_label": "notes", "tab": "s1:12", "slot": 2, "monitor": "DP-1", "class": "firefox", "title": "Docs", "focused": false },
+        ])
+    );
+    let all = serde_json::to_string(&listed).unwrap();
+    assert!(!all.contains("scratchpad console"), "{all}");
+
+    // `space ls --json` stays focused on spaces and doesn't carry `clients`.
+    for row in env.ls_json() {
+        assert!(row.get("clients").is_none(), "{row}");
+    }
+
+    // Human-readable output marks the focused window with `*`.
+    let plain = env.ok(&["window", "ls"]);
+    let lines: Vec<&str> = plain.lines().collect();
+    assert_eq!(lines.len(), 5, "{plain}");
+    assert!(lines[0].starts_with("  ") && lines[0].contains(&bare) && lines[0].contains("Chat"));
+    assert!(
+        lines[2].starts_with("* ")
+            && lines[2].contains(&first)
+            && lines[2].contains("tab 1")
+            && lines[2].contains("zz-first"),
+        "{}",
+        lines[2]
+    );
+}
+
+#[test]
+fn a_window_on_a_renamed_tab_is_listed_by_the_tab_it_shows_as() {
+    let env = Env::new();
+    let first = env.add_window("s1:1");
+    let second = env.add_window("s1:2");
+    env.set_active("s1:2");
+    env.title_window(&second, "foot", "kept");
+    // The first tab ends and the second becomes the first: its workspace is
+    // renamed, so its address is still `s1:2`.
+    env.close_window(&first);
+    env.ok(&["renumber"]);
+    assert_eq!(env.active(), "s1:1");
+
+    let listed: Value = serde_json::from_str(&env.ok(&["window", "ls", "--json"])).unwrap();
+    assert_eq!(
+        listed["windows"],
+        json!([{
+            "address": second,
+            "space": "s1",
+            "space_label": "s1",
+            "tab": "s1:1",
+            "slot": 1,
+            "monitor": "eDP-1",
+            "class": "foot",
+            "title": "kept",
+            "focused": true,
+        }])
+    );
+}
+
+#[test]
+fn window_go_goes_to_the_windows_own_tab_not_the_one_last_left() {
+    let env = Env::new();
+    let one = env.add_terminal("s1:1", &env.dir("ren"));
+    let two = env.add_window("s1:2");
+    env.add_window("s2:1");
+    env.set_active("s2:1");
+    env.ok(&["ls"]);
+    env.dispatched();
+
+    // A space that isn't active, on a tab that isn't the one it was left on.
+    env.ok(&["tab", "go", "s1:1"]);
+    env.ok(&["tab", "go", "s2:1"]);
+    env.dispatched();
+    env.ok(&["window", "go", &two]);
+    assert_eq!(env.active(), "s1:2");
+    assert_eq!(
+        env.dispatched(),
+        [format!(r#"hl.dsp.focus({{ window = "address:{two}" }})"#)]
+    );
+
+    // It is the tab the space is now on, so going back to the space lands there.
+    env.ok(&["go", "s2"]);
+    assert_eq!(env.active(), "s2:1");
+    env.ok(&["go", "s1"]);
+    assert_eq!(env.active(), "s1:2");
+
+    // And again, to the other tab, by its address.
+    env.ok(&["window", "go", &one]);
+    assert_eq!(env.active(), "s1:1");
+    env.ok(&["go", "s2"]);
+    env.ok(&["go", "s1"]);
+    assert_eq!(env.active(), "s1:1");
+}
+
+#[test]
+fn window_go_reaches_a_window_on_another_monitor_and_in_home() {
+    let env = Env::new();
+    let here = env.add_window("s1:1");
+    let there = env.add_window("s1:11");
+    let plain = env.add_window("3");
+    env.plug_in("s1:11");
+    env.set_active("s1:1");
+    env.ok(&["ls"]);
+
+    env.ok(&["window", "go", &there]);
+    assert_eq!(env.active(), "s1:11");
+    env.ok(&["window", "go", &plain]);
+    assert_eq!(env.active(), "3");
+    env.ok(&["window", "go", &here]);
+    assert_eq!(env.active(), "s1:1");
+}
+
+#[test]
+fn window_go_finds_a_window_on_a_renamed_tab() {
+    let env = Env::new();
+    let first = env.add_window("s1:1");
+    let second = env.add_window("s1:2");
+    env.add_window("s2:1");
+    env.set_active("s1:2");
+    // The first tab ends and the second becomes the first: its workspace is
+    // renamed, so its address is still `s1:2`.
+    env.close_window(&first);
+    env.ok(&["renumber"]);
+    env.ok(&["go", "s2"]);
+    assert_eq!(env.active(), "s2:1");
+
+    env.ok(&["window", "go", &second]);
+    assert_eq!(env.active(), "s1:1");
+    assert_eq!(
+        env.dispatched().last().unwrap(),
+        &format!(r#"hl.dsp.focus({{ window = "address:{second}" }})"#)
+    );
+}
+
+#[test]
+fn window_go_takes_a_scratchpad_window_without_recording_a_tab() {
+    let env = Env::new();
+    env.add_window("s1:1");
+    env.add_window("s1:2");
+    env.add_window("s2:1");
+    let scratch = env.add_window("special:scratch");
+    env.set_active("s1:2");
+    env.ok(&["ls"]);
+    // s1 was left on its second tab.
+    env.ok(&["go", "s2"]);
+    env.dispatched();
+
+    // It is in no space: it is only focused, and nothing is remembered.
+    env.ok(&["window", "go", &scratch]);
+    assert_eq!(
+        env.dispatched(),
+        [format!(
+            r#"hl.dsp.focus({{ window = "address:{scratch}" }})"#
+        )]
+    );
+    env.set_active("s2:1");
+    env.ok(&["go", "s1"]);
+    assert_eq!(env.active(), "s1:2");
+}
+
+#[test]
+fn window_go_does_nothing_for_a_window_that_is_gone() {
+    let env = Env::new();
+    let window = env.add_window("s1:1");
+    env.add_window("s2:1");
+    env.set_active("s2:1");
+    env.ok(&["ls"]);
+    env.close_window(&window);
+    env.dispatched();
+
+    env.ok(&["window", "go", &window]);
+    assert_eq!(env.active(), "s2:1");
+    assert!(env.dispatched().is_empty());
+    // Not an address at all.
+    env.fails(&["window", "go", "nope"]);
 }
 
 #[test]

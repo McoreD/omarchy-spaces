@@ -149,7 +149,7 @@ enum Cmd {
     /// id, as `space ls --json` shows it.
     #[command(subcommand)]
     Tab(TabCmd),
-    /// Move the focused window to another space or tab.
+    /// List, go to, and move windows across spaces and tabs.
     #[command(subcommand)]
     Window(WindowCmd),
 }
@@ -285,6 +285,12 @@ enum TabCmd {
 
 #[derive(Subcommand)]
 enum WindowCmd {
+    /// List every window across spaces, the focused one marked.
+    Ls {
+        /// Print JSON, for scripts.
+        #[arg(long)]
+        json: bool,
+    },
     /// Send the focused window to another space, on the tab you'd land on
     /// going there, and go with it.
     Send {
@@ -301,6 +307,13 @@ enum WindowCmd {
         /// is gone.
         #[arg(long, value_parser = window_address)]
         window: Option<String>,
+    },
+    /// Go to a window by its address: its space and its tab, on whichever
+    /// monitor it is, and focus it. It does nothing if the window is gone.
+    Go {
+        /// The window's address, as `hyprctl clients` shows it.
+        #[arg(value_parser = window_address)]
+        window: String,
     },
     /// Move the focused window to tab N of the active space, and go with it.
     Tab {
@@ -459,11 +472,13 @@ fn main() -> ExitCode {
         Cmd::Shell => shell::shell(),
         Cmd::Renumber => commands::renumber(),
         Cmd::Tab(command) => run_tab(command),
+        Cmd::Window(WindowCmd::Ls { json }) => commands::list_windows(json),
         Cmd::Window(WindowCmd::Send {
             space,
             silent,
             window,
         }) => commands::send_window(space, silent, window.as_deref()),
+        Cmd::Window(WindowCmd::Go { window }) => commands::go_to_window(&window),
         Cmd::Window(WindowCmd::Tab { n, silent, window }) => {
             commands::window_to_tab(n, silent, window.as_deref())
         }
