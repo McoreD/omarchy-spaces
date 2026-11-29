@@ -323,9 +323,13 @@ Item {
   }
 
   // Reads `search.windows` from the config. A read that is already running
-  // is left to finish: the next search starts another.
+  // may have begun before a write, so another follows it.
+  property bool searchReadAgain: false
   function readSearchSetting() {
-    if (searchProc.running) return
+    if (searchProc.running) {
+      root.searchReadAgain = true
+      return
+    }
     searchProc.running = true
   }
 
@@ -336,6 +340,11 @@ Item {
     command: ["space", "config", "get", "search.windows"]
     stdout: StdioCollector {
       onStreamFinished: root.searchWindows = Spaces.parseFlag(text)
+    }
+    onExited: {
+      if (!root.searchReadAgain) return
+      root.searchReadAgain = false
+      searchProc.running = true
     }
   }
 

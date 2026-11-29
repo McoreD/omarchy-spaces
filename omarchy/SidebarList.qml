@@ -91,6 +91,9 @@ Item {
   // screens keep the spaces.
   readonly property bool searchHere: !!root.sidebar.screen && !!root.screen
     && root.sidebar.screen.name === root.screen.name
+  // The rail of another screen while a search lists windows: it shows every
+  // space, not the search's list, so its rows aren't the search's items.
+  readonly property bool otherRail: root.sidebar.listsWindows && !root.searchHere
   readonly property var listRows: root.sidebar.listsWindows && !root.searchHere ? root.sidebar.rows : root.sidebar.shownRows
   // How much its text shows: all of it while the sidebar is expanded on this
   // screen, none of it otherwise, fading quickly between, so the rail is
@@ -653,7 +656,7 @@ Item {
             acceptedButtons: Qt.LeftButton | Qt.RightButton
             cursorShape: rowItem.renaming ? Qt.IBeamCursor
               : rowItem.dragged ? Qt.ClosedHandCursor : Qt.PointingHandCursor
-            onContainsMouseChanged: if (containsMouse && root.dragFrom < 0) root.sidebar.select(rowItem.index)
+            onContainsMouseChanged: if (containsMouse && root.dragFrom < 0 && !root.otherRail) root.sidebar.select(rowItem.index)
             onPressed: function(mouse) {
               rowMouse.wasDrag = false
               rowMouse.pressY = rowMouse.mapToItem(list, mouse.x, mouse.y).y
@@ -684,7 +687,8 @@ Item {
             onClicked: function(mouse) {
               if (rowItem.renaming || rowMouse.wasDrag) return
               if (mouse.button !== Qt.RightButton) {
-                root.sidebar.activate(rowItem.index)
+                if (root.otherRail) root.sidebar.goTo(rowItem.modelData.id)
+                else root.sidebar.activate(rowItem.index)
               } else if (root.controller && !rowItem.isWindow && Spaces.rowActions(rowItem.modelData).length > 0) {
                 // The base covers the screen, so its coordinates are the
                 // screen's, which the menu's surface shares.

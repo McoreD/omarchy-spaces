@@ -388,6 +388,14 @@ Item {
     else Quickshell.execDetached(["space", "go", row.id])
   }
 
+  // Goes to a space by its id, ending the search: a click on a space of
+  // another screen's rail, which isn't in the search's list.
+  function goTo(id) {
+    if (root.controller) root.controller.closeMenu()
+    root.endSearch()
+    Quickshell.execDetached(["space", "go", id])
+  }
+
   // Moves the space at `from` in the list to `to`, where a drag dropped it.
   // The list shows the new order at once rather than waiting for `space
   // watch` to print it, so the row doesn't jump back first. Only the whole
