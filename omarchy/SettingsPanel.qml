@@ -74,6 +74,7 @@ PanelWindow {
     root.current = Spaces.firstFocus(root.items)
     root.cell = 0
     root.onTabs = false
+    list.positionViewAtBeginning()
     Qt.callLater(function() { keys.forceActiveFocus() })
   }
 
