@@ -104,6 +104,10 @@ Item {
   property bool settingsOpen: false
   property var settingsScreen: null
   property var settingsList: []
+  // The pages (tabs) the settings are on, the one shown, which is kept while
+  // the shell runs, and the rows of that page.
+  property var settingsPages: []
+  property string settingsPage: ""
   property var settingsItems: []
   property var settingsValues: ({})
   // The writes still to do, the argument of each by key, and the key being
@@ -200,6 +204,14 @@ Item {
     }
   }
 
+  // Shows another page of the settings. The rows are set before the page, so
+  // the panel that watches the page finds them.
+  function showSettingsPage(page) {
+    if (page === root.settingsPage) return
+    root.settingsItems = Spaces.settingsItems(root.settingsList, page)
+    root.settingsPage = page
+  }
+
   function settingNamed(key) {
     for (var i = 0; i < root.settingsList.length; i++) {
       if (root.settingsList[i].key === key) return root.settingsList[i]
@@ -259,11 +271,15 @@ Item {
       onStreamFinished: {
         if (!Spaces.readCounts(root.readAt, root.ticks, root.writingKey !== "" || Object.keys(root.pendingWrites).length > 0)) return
         var list = Spaces.parseSchema(text)
-        var items = Spaces.settingsItems(list)
+        var pages = Spaces.schemaPages(list)
+        var page = Spaces.currentPage(pages, root.settingsPage)
+        var items = Spaces.settingsItems(list, page)
         root.settingsList = list
+        if (!Spaces.sameItems(pages, root.settingsPages)) root.settingsPages = pages
         root.settingsValues = Spaces.schemaValues(list)
         // The same rows stay as they are, so the view doesn't move.
         if (!Spaces.sameItems(items, root.settingsItems)) root.settingsItems = items
+        if (page !== root.settingsPage) root.settingsPage = page
       }
     }
     stderr: StdioCollector {

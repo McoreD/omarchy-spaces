@@ -20,6 +20,13 @@ import "Spaces.mjs" as Spaces
 // Ctrl+N and Ctrl+P) move through the rows that can be changed, Space or Enter
 // changes one, and Escape closes it. Like them it has a surface of its own
 // above the windows: a click outside the card closes it.
+//
+// The settings are on pages, a row of tabs along the top (Spaces.schemaPages,
+// from the schema's `page` of each section), and only the page shown is drawn;
+// the card is as tall as it needs, up to the screen, and a page longer than
+// that scrolls with the cursor. A long choice is two columns of rows. Ctrl+Tab
+// and Ctrl+Shift+Tab switch page, as do Left and Right with the cursor on the
+// tabs, which Up from the first row reaches.
 PanelWindow {
   id: root
 
@@ -32,6 +39,11 @@ PanelWindow {
   // The item the cursor is on, in `items`, and for a grid the cell in it.
   property int current: -1
   property int cell: 0
+  // Whether the cursor is on the row of tabs, not in the page.
+  property bool onTabs: false
+  readonly property var pages: controller ? controller.settingsPages : []
+  readonly property string page: controller ? controller.settingsPage : ""
+  readonly property bool tabsShown: pages.length > 1
   // How many cells of a grid fit in a row, as wide as the list.
   readonly property int cellMin: Math.round(rowHeight * 2.0)
   readonly property int gridCols: Spaces.gridColumns(list.width - Style.spacing.controlPaddingX, root.cellMin)
@@ -61,11 +73,19 @@ PanelWindow {
     if (!visible) return
     root.current = Spaces.firstFocus(root.items)
     root.cell = 0
+    root.onTabs = false
     Qt.callLater(function() { keys.forceActiveFocus() })
   }
 
   // The cursor stays where it is when the rows are read again, if it still
   // can; else it goes to the first row.
+  // Another page starts at its first row, from the top.
+  onPageChanged: {
+    root.current = Spaces.firstFocus(root.items)
+    root.cell = 0
+    list.positionViewAtBeginning()
+  }
+
   onItemsChanged: {
     if (root.current < 0 || root.current >= root.items.length || !Spaces.canFocus(root.items[root.current])) {
       root.current = Spaces.firstFocus(root.items)
@@ -75,21 +95,52 @@ PanelWindow {
     }
   }
 
-  onCurrentChanged: {
-    if (root.current < 0) return
+  onCurrentChanged: root.reveal()
+  onCellChanged: root.reveal()
+  onOnTabsChanged: if (root.onTabs) list.positionViewAtBeginning()
+
+  // Scrolls the list so the cursor shows.
+  function reveal() {
+    if (root.current < 0 || root.onTabs) return
     // Going up, the section and the heading come into view with the row.
     list.positionViewAtIndex(Spaces.leadIn(root.items, root.current), ListView.Contain)
     list.positionViewAtIndex(root.current, ListView.Contain)
+    // A grid taller than the view: the row of cells the cursor is on too.
+    var here = root.items[root.current]
+    var holder = list.itemAtIndex(root.current)
+    if (!here || here.kind !== "grid" || !holder) return
+    var cols = here.cols > 0 ? here.cols : root.gridCols
+    var cellH = here.cols > 0 ? root.rowHeight : root.cellHeight
+    var top = holder.y + Math.floor(root.cell / cols) * cellH
+    if (top < list.contentY) list.contentY = top
+    else if (top + cellH > list.contentY + list.height) list.contentY = top + cellH - list.height
+  }
+
+  // Shows the page `by` (1 or -1) from this one.
+  function turnPage(by) {
+    if (!root.tabsShown || !root.controller) return
+    root.controller.showSettingsPage(Spaces.pageAfter(root.pages, root.page, by))
   }
 
   // Moves the cursor one step: "up", "down", "left" or "right".
   function step(dir) {
+    if (root.onTabs) {
+      if (dir === "left") root.turnPage(-1)
+      else if (dir === "right") root.turnPage(1)
+      else if (dir === "down") root.onTabs = false
+      return
+    }
+    if (dir === "up" && root.tabsShown && Spaces.atTop(root.items, { index: root.current, cell: root.cell }, root.gridCols)) {
+      root.onTabs = true
+      return
+    }
     var next = Spaces.moveCursor(root.items, { index: root.current, cell: root.cell }, dir, root.gridCols)
     root.cell = next.cell
     root.current = next.index
   }
 
   function place(index, cell) {
+    root.onTabs = false
     root.cell = cell
     root.current = index
   }
@@ -115,6 +166,8 @@ PanelWindow {
       var ctrl = event.modifiers & Qt.ControlModifier
       if (event.key === Qt.Key_Escape) {
         root.controller.closeSettings()
+      } else if (ctrl && (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab)) {
+        root.turnPage(event.key === Qt.Key_Backtab || (event.modifiers & Qt.ShiftModifier) ? -1 : 1)
       } else if (event.key === Qt.Key_Up || event.key === Qt.Key_Backtab || (ctrl && event.key === Qt.Key_P)) {
         root.step("up")
       } else if (event.key === Qt.Key_Down || event.key === Qt.Key_Tab || (ctrl && event.key === Qt.Key_N)) {
@@ -124,7 +177,7 @@ PanelWindow {
       } else if (event.key === Qt.Key_Right) {
         root.step("right")
       } else if (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-        if (!event.isAutoRepeat) root.change(root.current, root.cell)
+        if (!event.isAutoRepeat && !root.onTabs) root.change(root.current, root.cell)
       } else {
         return
       }
@@ -180,6 +233,66 @@ PanelWindow {
         opacity: 0.15
       }
 
+      // The pages, side by side. The cursor is on the one shown when it is on
+      // the tabs.
+      Row {
+        id: tabRow
+        visible: root.tabsShown
+        width: parent.width
+        height: visible ? root.rowHeight : 0
+
+        Repeater {
+          model: root.pages
+
+          delegate: Rectangle {
+            id: tab
+            required property string modelData
+            readonly property bool shown: modelData === root.page
+
+            width: Math.floor(tabRow.width / Math.max(1, root.pages.length))
+            height: root.rowHeight
+            radius: Style.cornerRadius
+            color: shown && root.onTabs ? Style.hoverFillFor(root.foreground, root.accent) : "transparent"
+
+            Text {
+              anchors.fill: parent
+              anchors.leftMargin: Style.spacing.xxs
+              anchors.rightMargin: Style.spacing.xxs
+              horizontalAlignment: Text.AlignHCenter
+              verticalAlignment: Text.AlignVCenter
+              textFormat: Text.PlainText
+              text: tab.modelData
+              color: tab.shown ? root.accent : root.foreground
+              opacity: tab.shown ? 1 : 0.6
+              font.family: Style.font.family
+              font.pixelSize: Style.font.bodySmall
+              font.bold: tab.shown
+              elide: Text.ElideRight
+            }
+
+            // The line under the page that is shown.
+            Rectangle {
+              visible: tab.shown
+              anchors.bottom: parent.bottom
+              anchors.horizontalCenter: parent.horizontalCenter
+              width: parent.width - Style.spacing.controlPaddingX * 2
+              height: Math.max(2, Style.spacing.hairline * 2)
+              radius: height / 2
+              color: root.accent
+            }
+
+            MouseArea {
+              anchors.fill: parent
+              cursorShape: Qt.PointingHandCursor
+              onClicked: {
+                root.onTabs = true
+                if (root.controller) root.controller.showSettingsPage(tab.modelData)
+              }
+            }
+          }
+        }
+      }
+
       Text {
         visible: !!root.controller && root.controller.settingsReadError !== ""
         width: parent.width
@@ -200,7 +313,7 @@ PanelWindow {
         id: list
         width: parent.width
         // Scrolls when there are more settings than fit.
-        height: Math.min(contentHeight, root.height - card.y - root.edge * 2 - root.rowHeight * 2)
+        height: Math.min(contentHeight, root.height - card.y - root.edge * 2 - root.rowHeight * (root.tabsShown ? 3 : 2))
         model: root.items
         clip: true
         boundsBehavior: Flickable.StopAtBounds
@@ -216,7 +329,11 @@ PanelWindow {
           readonly property string kind: modelData.kind
           readonly property bool isOption: kind === "option"
           readonly property bool isGrid: kind === "grid"
-          readonly property bool hot: isOption && index === root.current
+          readonly property bool hot: isOption && !root.onTabs && index === root.current
+          // A grid of plain rows in `cols` columns (a long choice), or of cells.
+          readonly property bool compact: isGrid && modelData.cols > 0
+          readonly property int gridCols: compact ? modelData.cols : root.gridCols
+          readonly property int gridCellHeight: compact ? root.rowHeight : root.cellHeight
           readonly property bool on: isOption && Spaces.isOn(modelData, root.values)
           readonly property bool radio: isOption && modelData.type === "choice"
           readonly property bool hasIcon: isOption && modelData.icon !== ""
@@ -225,7 +342,7 @@ PanelWindow {
           width: list.width
           height: kind === "section" ? root.sectionHeight + (index > 0 ? Style.spacing.md : 0)
             : kind === "subheading" ? root.sectionHeight
-            : kind === "grid" ? Math.ceil(modelData.cells.length / root.gridCols) * root.cellHeight + root.sectionHeight
+            : kind === "grid" ? Math.ceil(modelData.cells.length / gridCols) * gridCellHeight + root.sectionHeight
             : kind === "heading" ? heading.implicitHeight
             : Math.max(root.rowHeight, optionText.implicitHeight + Style.spacing.xxs * 2)
 
@@ -277,14 +394,14 @@ PanelWindow {
                 id: cellItem
                 required property var modelData
                 required property int index
-                readonly property bool hot: item.index === root.current && index === root.cell
+                readonly property bool hot: !root.onTabs && item.index === root.current && index === root.cell
                 readonly property bool on: Spaces.isOn(modelData, root.values)
-                readonly property real cellWidth: Math.floor((list.width - Style.spacing.controlPaddingX) / root.gridCols)
+                readonly property real cellWidth: Math.floor((list.width - Style.spacing.controlPaddingX) / item.gridCols)
 
-                x: Style.spacing.controlPaddingX / 2 + (index % root.gridCols) * cellWidth
-                y: Math.floor(index / root.gridCols) * root.cellHeight
+                x: Style.spacing.controlPaddingX / 2 + (index % item.gridCols) * cellWidth
+                y: Math.floor(index / item.gridCols) * item.gridCellHeight
                 width: cellWidth - Style.spacing.xxs
-                height: root.cellHeight - Style.spacing.xxs
+                height: item.gridCellHeight - Style.spacing.xxs
                 radius: Style.cornerRadius
                 color: on ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.28) : (hot ? Style.hoverFillFor(root.foreground, root.accent) : "transparent")
                 // Lit when it is on: the accent. The cursor is a ring of its own,
@@ -302,8 +419,47 @@ PanelWindow {
                   border.color: root.foreground
                 }
 
+                // A plain row of a long choice: a radio and the name.
+                Rectangle {
+                  id: cellRadio
+                  visible: item.compact
+                  x: Style.spacing.controlPaddingX / 2
+                  anchors.verticalCenter: parent.verticalCenter
+                  width: root.boxSize
+                  height: root.boxSize
+                  radius: width / 2
+                  color: "transparent"
+                  border.width: Math.max(1, Style.spacing.hairline)
+                  border.color: cellItem.on ? root.accent : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.5)
+
+                  Rectangle {
+                    visible: cellItem.on
+                    anchors.centerIn: parent
+                    width: Math.round(root.boxSize * 0.5)
+                    height: width
+                    radius: width / 2
+                    color: root.accent
+                  }
+                }
+
+                Text {
+                  visible: item.compact
+                  anchors.left: cellRadio.right
+                  anchors.leftMargin: Style.spacing.controlGap
+                  anchors.right: parent.right
+                  anchors.rightMargin: Style.spacing.xxs
+                  anchors.verticalCenter: parent.verticalCenter
+                  textFormat: Text.PlainText
+                  text: item.compact ? cellItem.modelData.label : ""
+                  color: cellItem.hot ? Style.hoverStateColor(root.foreground, root.accent) : root.foreground
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.body
+                  elide: Text.ElideMiddle
+                }
+
                 Item {
                   id: cellIcon
+                  visible: !item.compact
                   anchors.horizontalCenter: parent.horizontalCenter
                   y: Style.spacing.xs
                   width: root.iconSize
@@ -339,6 +495,7 @@ PanelWindow {
                 }
 
                 Text {
+                  visible: !item.compact
                   anchors.top: cellIcon.bottom
                   anchors.left: parent.left
                   anchors.right: parent.right

@@ -29,15 +29,19 @@ o.rebind("SUPER + SHIFT + P", "Find window", spaces.find_window())
 
 ## Settings
 
-With the sidebar expanded, the gear beside its toggle opens the Settings screen, beside the sidebar. It lists Spaces' settings by section, each with its name and a line of help:
+With the sidebar expanded, the gear beside its toggle opens the Settings screen, beside the sidebar. It has a row of tabs along the top, **New spaces**, **General** and **Browser**, and shows one page at a time, each setting with its name and a line of help. The card is as tall as its page needs, up to the height of the screen, and a page longer than that scrolls. It opens on the page you last had open while the shell runs.
+
+- **Switching pages**: click a tab, press Ctrl+Tab or Ctrl+Shift+Tab, or press Up from the first row to put the cursor on the tabs and use Left and Right. Down goes back to the rows.
+
+What is on each page:
 
 - **New spaces**: what a new space opens. None, Terminal and Files are ticks. Omarchy's agents that are installed come under "Agents" as a grid of icons with short names (Claude Code is "Claude"), the ones that are on lit in the accent colour, with the full name of the one under the cursor below. Pick as many as you like and they open side by side, in that order, on the new space's first tab. Choosing None clears the others, and choosing anything clears None.
-- **Restore**: whether your spaces, the agents' conversations and the browser's windows come back after a restart (see [Restoring your spaces](restore.md)).
-- **Sounds**: whether to play a sound when an agent needs you or finishes unseen.
-- **Tabs**: Like a browser, or Like Omarchy: whether the numbers close up as tabs end, or stay, with 1–5 always on the bar, and whether an empty space ends when you leave it or is kept until you close it (see [Spaces and tabs](spaces-and-tabs.md#tabs)).
-- **Browser**: Open links in: Automatic, or one of the profiles of your default browser (a Chromium-family one), as a list of radio rows. The profiles are read from the browser each time the screen opens, so one you add or rename is there. See [Browser](browser.md#choosing-a-profile).
+- **General, Restore**: whether your spaces, the agents' conversations and the browser's windows come back after a restart (see [Restoring your spaces](restore.md)).
+- **General, Sounds**: whether to play a sound when an agent needs you or finishes unseen.
+- **General, Tabs**: Like a browser, or Like Omarchy: whether the numbers close up as tabs end, or stay, with 1–5 always on the bar, and whether an empty space ends when you leave it or is kept until you close it (see [Spaces and tabs](spaces-and-tabs.md#tabs)).
+- **Browser**: Open links in: Automatic, or one of the profiles of your default browser (a Chromium-family one), as radio rows in two columns, so a long list is about half as tall. The profiles are read from the browser each time the screen opens, so one you add or rename is there. See [Browser](browser.md#choosing-a-profile).
 
-A switch is a tick box and a choice, where a setting has one, is a list of radio rows. Each change is saved to `~/.config/omarchy-spaces/config.toml` as you make it (`space config set`), leaving the rest of the file as it is, and the screen shows what the file says each time it opens. If a change can't be saved, the reason shows under that setting. If the file has a value that isn't valid for a setting, that setting shows its default with a note, and changing it replaces the bad value; the other settings are read as usual. Up and Down move through the rows (the section titles are skipped) and, in the grid, by a row of icons, with Left and Right moving along it; Space or Enter changes the one under the cursor, a click does too, and Escape or a click outside closes the screen. The list scrolls when it is longer than the screen. `omarchy-shell shell call com.t4t5.spaces settings ''` opens it, or closes it if it's open.
+A switch is a tick box and a choice, where a setting has one, is a list of radio rows. Each change is saved to `~/.config/omarchy-spaces/config.toml` as you make it (`space config set`), leaving the rest of the file as it is, and the screen shows what the file says each time it opens. If a change can't be saved, the reason shows under that setting. If the file has a value that isn't valid for a setting, that setting shows its default with a note, and changing it replaces the bad value; the other settings are read as usual. Up and Down move through the rows (the section titles are skipped) and, in a grid or in two columns, by a row, with Left and Right moving along it; Space or Enter changes the one under the cursor, a click does too, and Escape or a click outside closes the screen. The list scrolls with the cursor. `omarchy-shell shell call com.t4t5.spaces settings ''` opens it, or closes it if it's open.
 
 The screen is drawn from `space config schema --json`, so a setting that command lists is on it with nothing else to add. `sounds.done` and `sounds.waiting`, which are paths, are for the config file only.
 

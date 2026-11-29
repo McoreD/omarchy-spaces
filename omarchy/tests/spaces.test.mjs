@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 
-import { readCounts, parseSchema, schemaValues, settingsItems, sameItems, isOn, nextFocus, firstFocus, leadIn, moveCursor, optionAt, cellLabel, gridColumns, toggled, settingArg, NONE, cursorIndex, EMPTY, fileUrl, filterIcons, gridMove, isGlyph, isImageIcon, isVersionError, needsUpdate, parseEmojis, parseGlyphs, parseManifestVersion, badgeColor, parseBarEntry, pluginSettings, sidebarSlot, widgetWidths, tabsSlot, expandPath, customModuleUrl, headerOnBar, numeralFor, publicSpace, publicSpaceRow, publicTab, publicTerminal, closeTabWarning, fairCap, barLook, DEFAULT_PALETTE, monogram, themePalette, ease, filterRows, windowRows, sameRows, gapLeft, findTab, focusedMonitor, initialIndex, monitorNamed, nameInput, ordered, orderSettled, parseState, recessAlpha, renameCommand, rowActions, browserProfileChoices, profileChoicesError, profileActions, profileCommand, score, stepAction, statusColors, tabActions, windowMotion, startsDrag, dropIndex, dragShift, moveRow, tabDragOffset, tabDropIndex, reorderTabs, sameTabs, tabCells, tabGaps, tabShifts } from "../Spaces.mjs"
+import { schemaPages, currentPage, pageAfter, atTop, LONG_CHOICE, readCounts, parseSchema, schemaValues, settingsItems, sameItems, isOn, nextFocus, firstFocus, leadIn, moveCursor, optionAt, cellLabel, gridColumns, toggled, settingArg, NONE, cursorIndex, EMPTY, fileUrl, filterIcons, gridMove, isGlyph, isImageIcon, isVersionError, needsUpdate, parseEmojis, parseGlyphs, parseManifestVersion, badgeColor, parseBarEntry, pluginSettings, sidebarSlot, widgetWidths, tabsSlot, expandPath, customModuleUrl, headerOnBar, numeralFor, publicSpace, publicSpaceRow, publicTab, publicTerminal, closeTabWarning, fairCap, barLook, DEFAULT_PALETTE, monogram, themePalette, ease, filterRows, windowRows, sameRows, gapLeft, findTab, focusedMonitor, initialIndex, monitorNamed, nameInput, ordered, orderSettled, parseState, recessAlpha, renameCommand, rowActions, browserProfileChoices, profileChoicesError, profileActions, profileCommand, score, stepAction, statusColors, tabActions, windowMotion, startsDrag, dropIndex, dragShift, moveRow, tabDragOffset, tabDropIndex, reorderTabs, sameTabs, tabCells, tabGaps, tabShifts } from "../Spaces.mjs"
 
 // A line of `space watch`, with a tab on each of two monitors.
 const line = (spaces, more) => JSON.stringify({ version: 2, space: "0.1.0", focused: "eDP-1", monitors: [
@@ -702,10 +702,10 @@ const SCHEMA = {
       ],
       groups: [{ name: "Agents", grid: true }],
     },
-    { key: "tabs.style", section: "tabs", section_title: "Tabs", label: "Tabs", help: "", type: "choice", default: "browser", value: "omarchy",
+    { key: "tabs.style", section: "tabs", section_title: "Tabs", page: "General", label: "Tabs", help: "", type: "choice", default: "browser", value: "omarchy",
       options: [{ value: "browser", label: "Like a browser" }, { value: "omarchy", label: "Like Omarchy" }] },
-    { key: "restore.auto", section: "restore", section_title: "Restore", label: "Restore on start", help: "Open them again.", type: "bool", default: true, value: true },
-    { key: "restore.agents", section: "restore", section_title: "Restore", label: "Agents", help: "", type: "bool", default: true, value: false },
+    { key: "restore.auto", section: "restore", section_title: "Restore", page: "General", label: "Restore on start", help: "Open them again.", type: "bool", default: true, value: true },
+    { key: "restore.agents", section: "restore", section_title: "Restore", page: "General", label: "Agents", help: "", type: "bool", default: true, value: false },
   ],
 }
 const schema = () => parseSchema(JSON.stringify(SCHEMA))
@@ -770,6 +770,85 @@ test("the panel lists each section, setting and option, and the cursor skips the
   assert.equal(leadIn(items, 9), 7)
   assert.equal(leadIn(items, 12), 11)
   assert.equal(leadIn(items, 13), 13)
+})
+
+const parsed = (...list) => parseSchema(JSON.stringify({ settings: list }))
+const longChoice = (count) => ({
+  key: "browser.profile", section: "browser", section_title: "Browser", page: "Browser", label: "Open links in", help: "", type: "choice", default: "auto", value: "Profile 2",
+  options: Array.from({ length: count }, (_, i) => ({ value: i === 0 ? "auto" : "Profile " + i, label: i === 0 ? "Automatic" : "Person " + i })),
+})
+
+test("the settings are on pages, a page's sections together", () => {
+  const settings = [...schema(), ...parsed(longChoice(12))]
+  assert.equal(settings[0].page, "New spaces", "without a page, its section's title")
+  assert.equal(settings[1].page, "General")
+  assert.deepEqual(schemaPages(settings), ["New spaces", "General", "Browser"])
+  assert.deepEqual(schemaPages([]), [])
+  assert.equal(currentPage(["A", "B"], "B"), "B")
+  assert.equal(currentPage(["A", "B"], "gone"), "A")
+  assert.equal(currentPage([], "A"), "")
+  assert.equal(pageAfter(["A", "B", "C"], "A", 1), "B")
+  assert.equal(pageAfter(["A", "B", "C"], "C", 1), "A", "round to the first")
+  assert.equal(pageAfter(["A", "B", "C"], "A", -1), "C", "round to the last")
+  assert.equal(pageAfter(["A", "B"], "gone", 1), "A")
+  assert.equal(pageAfter([], "A", 1), "")
+
+  const general = settingsItems(settings, "General")
+  assert.deepEqual(general.filter((item) => item.kind === "section").map((item) => item.title), ["Tabs", "Restore"], "a page of two sections titles them")
+  const newSpaces = settingsItems(settings, "New spaces")
+  assert.notEqual(newSpaces[0].kind, "section", "a page of one section has no title for it")
+  assert.equal(newSpaces[0].kind, "heading")
+  assert.equal(settingsItems(settings, "Gone").length, 0)
+  assert.equal(settingsItems(settings).filter((item) => item.kind === "section").length, 4, "no page: all, titled")
+  assert.equal(sameItems(settingsItems(settings, "General"), general), true)
+})
+
+test("a long choice is two columns of rows, and the cursor moves across them", () => {
+  assert.equal(LONG_CHOICE, 6)
+  const settings = parsed(longChoice(12))
+  const items = settingsItems(settings, "Browser")
+  assert.deepEqual(items.map((item) => item.kind), ["heading", "grid"], "no section title on a page of one")
+  assert.equal(items[1].cols, 2)
+  assert.equal(items[1].cells.length, 12)
+  assert.equal(items[1].cells[0].label, "Automatic", "a row keeps its whole name")
+  assert.equal(items[1].cells[0].type, "choice")
+  assert.equal(isOn(items[1].cells[2], schemaValues(settings)), true, "the profile that is chosen")
+  assert.equal(optionAt(items, { index: 1, cell: 3 }).value, "Profile 3")
+  // The panel's own column count (here 4) doesn't matter to it.
+  const go = (cell, dir) => moveCursor(items, { index: 1, cell }, dir, 4)
+  assert.deepEqual(go(0, "right"), { index: 1, cell: 1 })
+  assert.deepEqual(go(1, "right"), { index: 1, cell: 2 }, "along, over the row's end")
+  assert.deepEqual(go(0, "down"), { index: 1, cell: 2 }, "a row is two cells")
+  assert.deepEqual(go(5, "up"), { index: 1, cell: 3 })
+  assert.deepEqual(go(10, "down"), { index: 1, cell: 0 }, "past the last row: round to the top, as ever")
+  assert.deepEqual(go(11, "down"), { index: 1, cell: 1 }, "keeping its column")
+  assert.deepEqual(go(1, "up"), { index: 1, cell: 11 }, "past the first row: round to the last, in its column")
+  assert.equal(atTop(items, { index: 1, cell: 1 }, 4), true, "its first row")
+  assert.equal(atTop(items, { index: 1, cell: 2 }, 4), false, "its second")
+  assert.equal(settingsItems(parsed(longChoice(LONG_CHOICE + 1)), "Browser")[1].kind, "grid")
+  assert.equal(settingsItems(parsed(longChoice(LONG_CHOICE)), "Browser")[1].kind, "option", "six or fewer are rows")
+  assert.equal(settingsItems(parsed(longChoice(LONG_CHOICE)), "Browser").length, 1 + LONG_CHOICE)
+})
+
+test("Up from the first row goes to the tabs", () => {
+  const items = settingsItems(schema(), "New spaces")
+  const first = firstFocus(items)
+  assert.equal(atTop(items, { index: first, cell: 0 }, 2), true)
+  assert.equal(atTop(items, { index: first + 1, cell: 0 }, 2), false)
+  assert.equal(atTop([], { index: -1, cell: 0 }, 2), false)
+  // A page that starts with a grid: its first row only.
+  const grid = [{ kind: "grid", cells: [1, 2, 3, 4, 5].map((n) => ({ value: n })) }]
+  assert.equal(atTop(grid, { index: 0, cell: 1 }, 2), true)
+  assert.equal(atTop(grid, { index: 0, cell: 2 }, 2), false)
+})
+
+test("moving between a grid of one width and another keeps the column as near as it can", () => {
+  const items = [
+    { kind: "grid", cols: 2, cells: [0, 1, 2, 3].map((n) => ({ value: n })) },
+    { kind: "grid", cells: [0, 1, 2, 3, 4, 5, 6].map((n) => ({ value: n })) },
+  ]
+  assert.deepEqual(moveCursor(items, { index: 0, cell: 3 }, "down", 4), { index: 1, cell: 1 }, "into the panel's grid, column 1 of its first row")
+  assert.deepEqual(moveCursor(items, { index: 1, cell: 3 }, "up", 4), { index: 0, cell: 3 }, "column 3 isn't in two columns: its last")
 })
 
 test("a group that isn't a grid is rows under its name", () => {

@@ -1114,7 +1114,8 @@ export function moveRow(rows, from, to) {
 // sectionTitle, label, help, type, none, options, default, value }: `type` is
 // "bool" (value true or false), "choice" (the value of one of `options`) or
 // "multi" (a list of the values of those that are on; with `none`, the empty
-// list is a None row of its own). An option is { value, label, icon, group }
+// list is a None row of its own). `page` is the tab of the panel it is on (a
+// page's sections are together; without one, its section's title is). An option is { value, label, icon, group }
 // (an icon theme name, or none; the name of the group it is drawn in, or "").
 // `groups` says, by name, whether a group is drawn as a grid of icons with
 // short names (true) or as rows; `problem` is why its value in the file
@@ -1155,6 +1156,7 @@ export function parseSchema(text) {
       key: entry.key,
       section: section,
       sectionTitle: String(entry.section_title || section),
+      page: String(entry.page || entry.section_title || section),
       label: String(entry.label || entry.key),
       help: String(entry.help || ""),
       type: type,
@@ -1184,21 +1186,55 @@ export function schemaValues(settings) {
   return values
 }
 
+// The panel's pages, in order: the title of each `page` the settings name,
+// once. They are the tabs along the top of the panel.
+export function schemaPages(settings) {
+  const pages = []
+  settings.forEach(function(setting) { if (pages.indexOf(setting.page) < 0) pages.push(setting.page) })
+  return pages
+}
+
+// The page to show: `wanted` if there is such a page, else the first; "" for
+// none.
+export function currentPage(pages, wanted) {
+  return pages.indexOf(wanted) >= 0 ? wanted : (pages.length > 0 ? pages[0] : "")
+}
+
+// The page `by` (1 or -1) from `current`, going round; the first when
+// `current` isn't one.
+export function pageAfter(pages, current, by) {
+  const at = pages.indexOf(current)
+  if (at < 0) return pages.length > 0 ? pages[0] : ""
+  return pages[(((at + by) % pages.length) + pages.length) % pages.length]
+}
+
+// A choice of more options than this is laid out in two columns.
+export const LONG_CHOICE = 6
+export const LONG_COLUMNS = 2
+
 // What the panel lists, top to bottom: a "section" title where a section
-// starts, then for each setting either one "option" row (a switch, which
+// starts (when `page` is given, only the settings of that page are listed,
+// and a page of one section has no title for it, the tab being its name),
+// then for each setting either one "option" row (a switch, which
 // shows its label and help itself) or, for a choice or several, a "heading"
 // with the label and help and an "option" row for each option, None first for
 // a setting that has it. The options of a group come under a "subheading" of
 // its name; for a group drawn as a grid they are the `cells` of one "grid"
 // item, which is one stop of the cursor with a cell of its own (`moveCursor`).
+// The options of a long choice (more than `LONG_CHOICE`, in no group) are such
+// a grid too, of `cols` = 2 columns of plain rows, so it is about half as tall.
 // Only options and grids can have the cursor.
-export function settingsItems(settings) {
+export function settingsItems(settings, page) {
   const items = []
   let section = null
-  settings.forEach(function(setting) {
+  const shown = page ? settings.filter(function(setting) { return setting.page === page }) : settings
+  const sections = []
+  shown.forEach(function(setting) { if (sections.indexOf(setting.section) < 0) sections.push(setting.section) })
+  const titled = !page || sections.length > 1
+  shown.forEach(function(setting) {
     if (setting.section !== section) {
       section = setting.section
-      items.push({ kind: "section", title: setting.sectionTitle })
+      if (titled) items.push({ kind: "section", title: setting.sectionTitle })
     }
     if (setting.type === "bool") {
       items.push({ kind: "option", key: setting.key, type: "bool", value: "", name: setting.label, icon: "", help: setting.help, problem: setting.problem })
@@ -1206,6 +1242,13 @@ export function settingsItems(settings) {
     }
     items.push({ kind: "heading", key: setting.key, name: setting.label, help: setting.help, problem: setting.problem })
     if (setting.none) items.push({ kind: "option", key: setting.key, type: setting.type, value: NONE, name: "None", icon: "", help: "", problem: "" })
+    if (setting.type === "choice" && setting.options.length > LONG_CHOICE && setting.options.every(function(option) { return option.group === "" })) {
+      items.push({
+        kind: "grid", key: setting.key, type: setting.type, cols: LONG_COLUMNS,
+        cells: setting.options.map(function(option) { return { key: setting.key, type: setting.type, value: option.value, name: option.label, label: option.label, icon: option.icon } }),
+      })
+      return
+    }
     let group = ""
     let grid = null
     setting.options.forEach(function(option) {
@@ -1343,6 +1386,7 @@ export function moveCursor(items, cursor, dir, cols) {
   const here = items[cursor.index]
   const inGrid = !!here && here.kind === "grid"
   if (inGrid) {
+    cols = here.cols || cols
     const count = here.cells.length
     const cell = cursor.cell
     if (dir === "left") return cell > 0 ? { index: cursor.index, cell: cell - 1 } : cursor
@@ -1359,10 +1403,20 @@ export function moveCursor(items, cursor, dir, cols) {
   const target = items[next]
   if (target.kind !== "grid") return { index: next, cell: 0 }
   const count = target.cells.length
-  const column = inGrid ? cursor.cell % cols : 0
+  const targetCols = target.cols || cols
+  const column = inGrid ? Math.min(cursor.cell % cols, targetCols - 1) : 0
   if (by > 0) return { index: next, cell: Math.min(column, count - 1) }
-  const lastRow = Math.floor((count - 1) / cols) * cols
+  const lastRow = Math.floor((count - 1) / targetCols) * targetCols
   return { index: next, cell: Math.min(lastRow + column, count - 1) }
+}
+
+// Whether the cursor is on the first row of what it can be on, so Up goes to
+// the row of tabs. `cols` is as in `moveCursor`.
+export function atTop(items, cursor, cols) {
+  if (cursor.index !== firstFocus(items)) return false
+  const here = items[cursor.index]
+  if (!here) return false
+  return here.kind !== "grid" || cursor.cell < (here.cols || cols)
 }
 
 // The option under the cursor: the item itself, or the cell of a grid; null
