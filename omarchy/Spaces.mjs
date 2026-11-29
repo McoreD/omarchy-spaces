@@ -258,6 +258,22 @@ function windowItem(row, client) {
   }
 }
 
+// Whether the list is the combined search's, spaces with their windows: a
+// search is open, it is of the spaces (not of the windows, which always list
+// windows), and the setting is on. Outside a search it is never, so the rails
+// are plain.
+export function combinesSearch(searching, windowSearch, setting) {
+  return searching === true && windowSearch !== true && setting === true
+}
+
+// The second line of a window in the list: its app, the tab, and its space
+// unless the list shows that space just above it (`withSpace` false).
+export function windowDetail(item, withSpace) {
+  return [item.app, withSpace ? item.spaceLabel : "", item.slot > 0 ? "tab " + item.slot : ""]
+    .filter(function(part) { return part !== "" && part !== undefined })
+    .join(" · ")
+}
+
 // What the sidebar lists in a space search when `search.windows` is on: the
 // spaces that match `query`, each followed by its windows that match (title or
 // app, scored as a name is, best first). A space whose own name matches comes

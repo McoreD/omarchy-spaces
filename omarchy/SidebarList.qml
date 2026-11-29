@@ -632,7 +632,7 @@ Item {
               Text {
                 width: parent.width
                 textFormat: Text.PlainText
-                text: !rowItem.isWindow ? "" : [rowItem.modelData.app, rowItem.modelData.spaceLabel, rowItem.modelData.slot > 0 ? "tab " + rowItem.modelData.slot : ""].filter(function(part) { return part !== "" }).join(" · ")
+                text: !rowItem.isWindow ? "" : Spaces.windowDetail(rowItem.modelData, !root.sidebar.combinedSearch)
                 color: root.foreground
                 opacity: 0.6
                 font.family: root.fontFamily

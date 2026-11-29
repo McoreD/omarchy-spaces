@@ -51,7 +51,7 @@ Item {
   readonly property bool windowSearch: root.searchMode === "windows"
   // Whether a search of the spaces lists windows too, under their space
   // (`search.windows`, Spaces.searchRows). A window search always lists them.
-  readonly property bool combinedSearch: !root.windowSearch && !!root.controller && root.controller.searchWindows
+  readonly property bool combinedSearch: Spaces.combinesSearch(root.searching, root.windowSearch, !!root.controller && root.controller.searchWindows)
   readonly property bool listsWindows: root.windowSearch || root.combinedSearch
   // The screen it expands on, or last expanded on.
   property var screen: null
