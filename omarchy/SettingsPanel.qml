@@ -77,8 +77,6 @@ PanelWindow {
     Qt.callLater(function() { keys.forceActiveFocus() })
   }
 
-  // The cursor stays where it is when the rows are read again, if it still
-  // can; else it goes to the first row.
   // Another page starts at its first row, from the top.
   onPageChanged: {
     root.current = Spaces.firstFocus(root.items)
@@ -86,7 +84,11 @@ PanelWindow {
     list.positionViewAtBeginning()
   }
 
+  // The cursor stays where it is when the rows are read again, if it still
+  // can; else it goes to the first row. The list is laid out again first, so
+  // the cursor is brought into view after.
   onItemsChanged: {
+    Qt.callLater(root.reveal)
     if (root.current < 0 || root.current >= root.items.length || !Spaces.canFocus(root.items[root.current])) {
       root.current = Spaces.firstFocus(root.items)
       root.cell = 0
@@ -95,25 +97,33 @@ PanelWindow {
     }
   }
 
-  onCurrentChanged: root.reveal()
-  onCellChanged: root.reveal()
-  onOnTabsChanged: if (root.onTabs) list.positionViewAtBeginning()
-
-  // Scrolls the list so the cursor shows.
+  // Scrolls the list so the cursor shows. Only the keyboard (and a re-read
+  // of the rows) does this, never the mouse: hovering must not move the list
+  // under the pointer.
   function reveal() {
     if (root.current < 0 || root.onTabs) return
-    // Going up, the section and the heading come into view with the row.
-    list.positionViewAtIndex(Spaces.leadIn(root.items, root.current), ListView.Contain)
-    list.positionViewAtIndex(root.current, ListView.Contain)
-    // A grid taller than the view: the row of cells the cursor is on too.
     var here = root.items[root.current]
+    if (!here) return
     var holder = list.itemAtIndex(root.current)
-    if (!here || here.kind !== "grid" || !holder) return
+    if (here.kind !== "grid" || !holder) {
+      // The section and the heading come into view with the row.
+      list.positionViewAtIndex(Spaces.leadIn(root.items, root.current), ListView.Contain)
+      list.positionViewAtIndex(root.current, ListView.Contain)
+      return
+    }
+    // A grid, perhaps taller than the view: the row of cells the cursor is
+    // on, and on its first row the heading (and any failure) above it too.
     var cols = here.cols > 0 ? here.cols : root.gridCols
     var cellH = here.cols > 0 ? root.rowHeight : root.cellHeight
-    var top = holder.y + Math.floor(root.cell / cols) * cellH
-    if (top < list.contentY) list.contentY = top
-    else if (top + cellH > list.contentY + list.height) list.contentY = top + cellH - list.height
+    var row = Math.floor(root.cell / cols)
+    var low = holder.y + row * cellH
+    var high = low + cellH
+    if (row === 0) {
+      var lead = list.itemAtIndex(Spaces.leadIn(root.items, root.current))
+      if (lead) low = lead.y
+    }
+    if (low < list.contentY) list.contentY = low
+    else if (high > list.contentY + list.height) list.contentY = high - list.height
   }
 
   // Shows the page `by` (1 or -1) from this one.
@@ -127,16 +137,21 @@ PanelWindow {
     if (root.onTabs) {
       if (dir === "left") root.turnPage(-1)
       else if (dir === "right") root.turnPage(1)
-      else if (dir === "down") root.onTabs = false
+      else if (dir === "down") {
+        root.onTabs = false
+        root.reveal()
+      }
       return
     }
     if (dir === "up" && root.tabsShown && Spaces.atTop(root.items, { index: root.current, cell: root.cell }, root.gridCols)) {
       root.onTabs = true
+      list.positionViewAtBeginning()
       return
     }
     var next = Spaces.moveCursor(root.items, { index: root.current, cell: root.cell }, dir, root.gridCols)
     root.cell = next.cell
     root.current = next.index
+    root.reveal()
   }
 
   function place(index, cell) {

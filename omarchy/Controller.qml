@@ -272,7 +272,8 @@ Item {
         if (!Spaces.readCounts(root.readAt, root.ticks, root.writingKey !== "" || Object.keys(root.pendingWrites).length > 0)) return
         var list = Spaces.parseSchema(text)
         var pages = Spaces.schemaPages(list)
-        var page = Spaces.currentPage(pages, root.settingsPage)
+        // Nothing read (an error): the page stays, to come back to.
+        var page = pages.length > 0 ? Spaces.currentPage(pages, root.settingsPage) : root.settingsPage
         var items = Spaces.settingsItems(list, page)
         root.settingsList = list
         if (!Spaces.sameItems(pages, root.settingsPages)) root.settingsPages = pages
