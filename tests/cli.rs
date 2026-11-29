@@ -4418,7 +4418,10 @@ fn window_ls_lists_windows_across_spaces() {
     assert_eq!(lines.len(), 5, "{plain}");
     assert!(lines[0].starts_with("  ") && lines[0].contains(&bare) && lines[0].contains("Chat"));
     assert!(
-        lines[2].starts_with("* ") && lines[2].contains(&first) && lines[2].contains("tab 1") && lines[2].contains("zz-first"),
+        lines[2].starts_with("* ")
+            && lines[2].contains(&first)
+            && lines[2].contains("tab 1")
+            && lines[2].contains("zz-first"),
         "{}",
         lines[2]
     );
@@ -4455,7 +4458,7 @@ fn a_window_on_a_renamed_tab_is_listed_by_the_tab_it_shows_as() {
 }
 
 #[test]
-fn window_focus_goes_to_the_windows_own_tab_not_the_one_last_left() {
+fn window_go_goes_to_the_windows_own_tab_not_the_one_last_left() {
     let env = Env::new();
     let one = env.add_terminal("s1:1", &env.dir("ren"));
     let two = env.add_window("s1:2");
@@ -4468,7 +4471,7 @@ fn window_focus_goes_to_the_windows_own_tab_not_the_one_last_left() {
     env.ok(&["tab", "go", "s1:1"]);
     env.ok(&["tab", "go", "s2:1"]);
     env.dispatched();
-    env.ok(&["window", "focus", &two]);
+    env.ok(&["window", "go", &two]);
     assert_eq!(env.active(), "s1:2");
     assert_eq!(
         env.dispatched(),
@@ -4482,7 +4485,7 @@ fn window_focus_goes_to_the_windows_own_tab_not_the_one_last_left() {
     assert_eq!(env.active(), "s1:2");
 
     // And again, to the other tab, by its address.
-    env.ok(&["window", "focus", &one]);
+    env.ok(&["window", "go", &one]);
     assert_eq!(env.active(), "s1:1");
     env.ok(&["go", "s2"]);
     env.ok(&["go", "s1"]);
@@ -4490,7 +4493,7 @@ fn window_focus_goes_to_the_windows_own_tab_not_the_one_last_left() {
 }
 
 #[test]
-fn window_focus_reaches_a_window_on_another_monitor_and_in_home() {
+fn window_go_reaches_a_window_on_another_monitor_and_in_home() {
     let env = Env::new();
     let here = env.add_window("s1:1");
     let there = env.add_window("s1:11");
@@ -4499,16 +4502,16 @@ fn window_focus_reaches_a_window_on_another_monitor_and_in_home() {
     env.set_active("s1:1");
     env.ok(&["ls"]);
 
-    env.ok(&["window", "focus", &there]);
+    env.ok(&["window", "go", &there]);
     assert_eq!(env.active(), "s1:11");
-    env.ok(&["window", "focus", &plain]);
+    env.ok(&["window", "go", &plain]);
     assert_eq!(env.active(), "3");
-    env.ok(&["window", "focus", &here]);
+    env.ok(&["window", "go", &here]);
     assert_eq!(env.active(), "s1:1");
 }
 
 #[test]
-fn window_focus_finds_a_window_on_a_renamed_tab() {
+fn window_go_finds_a_window_on_a_renamed_tab() {
     let env = Env::new();
     let first = env.add_window("s1:1");
     let second = env.add_window("s1:2");
@@ -4521,7 +4524,7 @@ fn window_focus_finds_a_window_on_a_renamed_tab() {
     env.ok(&["go", "s2"]);
     assert_eq!(env.active(), "s2:1");
 
-    env.ok(&["window", "focus", &second]);
+    env.ok(&["window", "go", &second]);
     assert_eq!(env.active(), "s1:1");
     assert_eq!(
         env.dispatched().last().unwrap(),
@@ -4530,7 +4533,7 @@ fn window_focus_finds_a_window_on_a_renamed_tab() {
 }
 
 #[test]
-fn window_focus_takes_a_scratchpad_window_without_recording_a_tab() {
+fn window_go_takes_a_scratchpad_window_without_recording_a_tab() {
     let env = Env::new();
     env.add_window("s1:1");
     env.add_window("s1:2");
@@ -4543,7 +4546,7 @@ fn window_focus_takes_a_scratchpad_window_without_recording_a_tab() {
     env.dispatched();
 
     // It is in no space: it is only focused, and nothing is remembered.
-    env.ok(&["window", "focus", &scratch]);
+    env.ok(&["window", "go", &scratch]);
     assert_eq!(
         env.dispatched(),
         [format!(
@@ -4556,7 +4559,7 @@ fn window_focus_takes_a_scratchpad_window_without_recording_a_tab() {
 }
 
 #[test]
-fn window_focus_does_nothing_for_a_window_that_is_gone() {
+fn window_go_does_nothing_for_a_window_that_is_gone() {
     let env = Env::new();
     let window = env.add_window("s1:1");
     env.add_window("s2:1");
@@ -4565,11 +4568,11 @@ fn window_focus_does_nothing_for_a_window_that_is_gone() {
     env.close_window(&window);
     env.dispatched();
 
-    env.ok(&["window", "focus", &window]);
+    env.ok(&["window", "go", &window]);
     assert_eq!(env.active(), "s2:1");
     assert!(env.dispatched().is_empty());
     // Not an address at all.
-    env.fails(&["window", "focus", "nope"]);
+    env.fails(&["window", "go", "nope"]);
 }
 
 #[test]

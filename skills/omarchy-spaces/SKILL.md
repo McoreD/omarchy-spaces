@@ -112,7 +112,7 @@ space status set|clear <state>  # external status (working, waiting/blocked/erro
 space events                    # a line of JSON per change
 space tab go <n|id> | next | prev | rename [tab] <name> | send [tab] <space> | close [tab]
 space window ls [--json]
-space window focus <address>
+space window go <address>
 space window send <space|next|prev> [--silent]
 omarchy-shell shell call com.t4t5.spaces toggleSidebar ''
 omarchy-shell shell call com.t4t5.spaces toggleRail ''

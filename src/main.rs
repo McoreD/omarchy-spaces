@@ -140,7 +140,7 @@ enum Cmd {
     /// id, as `space ls --json` shows it.
     #[command(subcommand)]
     Tab(TabCmd),
-    /// List, focus, and move windows across spaces and tabs.
+    /// List, go to, and move windows across spaces and tabs.
     #[command(subcommand)]
     Window(WindowCmd),
 }
@@ -297,7 +297,7 @@ enum WindowCmd {
     },
     /// Go to a window by its address: its space and its tab, on whichever
     /// monitor it is, and focus it. It does nothing if the window is gone.
-    Focus {
+    Go {
         /// The window's address, as `hyprctl clients` shows it.
         #[arg(value_parser = window_address)]
         window: String,
@@ -458,7 +458,7 @@ fn main() -> ExitCode {
             silent,
             window,
         }) => commands::send_window(space, silent, window.as_deref()),
-        Cmd::Window(WindowCmd::Focus { window }) => commands::focus_window(&window),
+        Cmd::Window(WindowCmd::Go { window }) => commands::go_to_window(&window),
         Cmd::Window(WindowCmd::Tab { n, silent, window }) => {
             commands::window_to_tab(n, silent, window.as_deref())
         }

@@ -1,4 +1,4 @@
-//! Window-level commands: `window ls`, `window focus`, `window tab`, and `window send`.
+//! Window-level commands: `window ls`, `window go`, `window tab`, and `window send`.
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -293,11 +293,11 @@ fn format_windows(windows: &[WindowItem]) -> String {
     out
 }
 
-/// `space window focus <address>`: goes to the window at `address`, on its
+/// `space window go <address>`: goes to the window at `address`, on its
 /// space and its tab, on whichever monitor that is, and focuses it. The tab
 /// is the one the window is on, not the one you last left the space on. It does
 /// nothing if the window is gone.
-pub fn focus_window(address: &str) -> Result<()> {
+pub fn go_to_window(address: &str) -> Result<()> {
     let hypr = Hypr::from_env()?;
     let clients = hypr.clients()?;
     let Some(client) = clients

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Finds a window in any space with Omarchy's menu, by its title or its app, and
 # goes to it: its space, its tab and its monitor. Built on
-# `space window ls --json` and `space window focus`. It needs `jq`.
+# `space window ls --json` and `space window go`. It needs `jq`.
 set -euo pipefail
 
 # One line per window: its address, its title, and "app · space · tab n".
@@ -26,4 +26,4 @@ picked=$(omarchy-menu-select "Window" "${options[@]}" -- --width 600) || exit 0
 
 # The menu returns "<title><TAB><subtext>": the first window that has them.
 address=$(PICKED="$picked" awk -F'\t' '$2 "\t" $3 == ENVIRON["PICKED"] { print $1; exit }' <<<"$rows")
-[[ -n $address ]] && exec space window focus "$address"
+[[ -n $address ]] && exec space window go "$address"
