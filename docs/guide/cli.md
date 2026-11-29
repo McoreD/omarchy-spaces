@@ -96,8 +96,9 @@ A terminal that Spaces opens has `SPACE_ID` set to its space, for when there's n
 
 ## JSON for scripts
 
-`space ls --json` prints `{ version, spaces }`:
+`space ls --json` prints `{ version, monitors, spaces }`:
 
+- `monitors` lists each monitor and the space it shows (`{ name, space }`), or `null` when Hyprland can't be reached.
 - A space has its `tabs`, each with its `id`, for commands, and its `slot`, the number it shows on its `monitor` (`null` for none). It has its `meta` too.
 - A terminal's `tab` is its tab's id.
 - `status` is `working`, `waiting` or `null`. Only `space watch`, which follows agents, can tell that one is done, so `space events` says so but `space ls` can't.

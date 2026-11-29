@@ -1,6 +1,7 @@
 //! Space-level commands: `new`, `go`, `next`/`prev`, `rename`, `icon`,
 //! `reorder`, `close`, and `ls`.
 
+use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -501,12 +502,24 @@ pub fn ls(json: bool) -> Result<()> {
         serde_json::to_writer_pretty(&mut out, &list::list(&rows, hyprland))?;
         writeln!(out)?;
     } else {
-        write!(out, "{}", format_rows(&rows))?;
+        let screens = live
+            .as_ref()
+            .map(|(snapshot, _)| snapshot.screens.as_slice());
+        write!(out, "{}", format_rows(&rows, screens))?;
     }
     Ok(())
 }
 
-fn format_rows(rows: &[Row]) -> String {
+fn format_rows(rows: &[Row], screens: Option<&[live::Screen]>) -> String {
+    // A space is marked `*` for the one you are on, and `·` for a space only
+    // another monitor shows, so every space some monitor is on is marked.
+    // With one monitor, or all in the same space, nothing but the `*` shows.
+    let elsewhere: BTreeSet<&str> = screens
+        .into_iter()
+        .flatten()
+        .filter(|screen| !screen.focused)
+        .map(|screen| screen.shows.space())
+        .collect();
     let id_width = rows.iter().map(|r| r.id.len()).max().unwrap_or(0);
     let width = rows
         .iter()
@@ -515,7 +528,13 @@ fn format_rows(rows: &[Row]) -> String {
         .unwrap_or(0);
     let mut out = String::new();
     for row in rows {
-        let marker = if row.active { '*' } else { ' ' };
+        let marker = if row.active {
+            '*'
+        } else if elsewhere.contains(row.id.as_str()) {
+            '·'
+        } else {
+            ' '
+        };
         let windows = match row.windows {
             Some(1) => "1 window".to_string(),
             Some(n) => format!("{n} windows"),

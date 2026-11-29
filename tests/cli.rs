@@ -2414,6 +2414,56 @@ fn ls_lists_spaces_with_counts() {
 }
 
 #[test]
+fn ls_json_lists_the_space_each_monitor_shows() {
+    let env = Env::new();
+    env.add_window("s1:1");
+    env.add_window("s2:11");
+    env.set_active("s1:1");
+    env.plug_in("s2:11");
+
+    let list: Value = serde_json::from_str(&env.ok(&["ls", "--json"])).unwrap();
+    assert_eq!(
+        list["monitors"],
+        json!([
+            { "name": "eDP-1", "space": "s1" },
+            { "name": "DP-1", "space": "s2" },
+        ])
+    );
+}
+
+#[test]
+fn ls_marks_a_space_only_another_monitor_shows() {
+    let env = Env::new();
+    let (ren, notes) = (env.dir("Projects/ren"), env.dir("Projects/notes"));
+    env.add_terminal("s1:1", &ren);
+    env.add_terminal("s2:11", &notes);
+    env.set_active("s1:1");
+    env.plug_in("s2:11");
+
+    assert_eq!(
+        env.ok(&["ls"]),
+        "  home  home   0 windows\n\
+         * s1    ren    1 window     ~/Projects/ren\n\
+         · s2    notes  1 window     ~/Projects/notes\n"
+    );
+}
+
+#[test]
+fn ls_with_one_monitor_marks_only_the_active_space() {
+    let env = Env::new();
+    let ren = env.dir("Projects/ren");
+    env.add_window("1");
+    env.add_terminal("s1:1", &ren);
+    env.set_active("s1:1");
+
+    assert_eq!(
+        env.ok(&["ls"]),
+        "  home  home  1 window\n\
+         * s1    ren   1 window     ~/Projects/ren\n"
+    );
+}
+
+#[test]
 fn windows_of_one_process_are_told_apart() {
     let env = Env::new();
     let (a, b) = (env.dir("a"), env.dir("b"));
