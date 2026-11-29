@@ -280,12 +280,7 @@ pub fn watch(sounds: bool) -> Result<()> {
         if let Some(hub) = &hub {
             hub.publish(events::State::of(&snapshot, &live, &rows));
         }
-        let json = serde_json::to_string(&view::state(
-            &snapshot,
-            &live,
-            &rows,
-            config.as_ref().is_some_and(|config| config.search.windows),
-        ))?;
+        let json = serde_json::to_string(&view::state(&snapshot, &live, &rows))?;
         if json != printed {
             // Nobody reading any more: done.
             if writeln!(out, "{json}").and_then(|()| out.flush()).is_err() {

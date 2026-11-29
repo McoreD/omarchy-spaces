@@ -5,13 +5,12 @@
 const VERSION = 2
 
 // Before there is any.
-export const EMPTY = { space: "", focused: "", searchWindows: false, monitors: [], spaces: [] }
+export const EMPTY = { space: "", focused: "", monitors: [], spaces: [] }
 const NO_MONITOR = { name: "", space: "", tab: "", refresh: 0, tiled: false, tabs: [] }
 
 // A line of `space watch`, or throws with a readable message:
 //   space:    `space`'s version (`Cargo.toml`), "" if omitted
 //   focused:  the monitor you are on, by name
-//   searchWindows: whether a search of the spaces lists windows too (`[search] windows`)
 //   monitors: [{ name, space, tab, refresh, tiled, tabs }], the space and tab
 //             each shows, by their ids (tab "" on a workspace without a
 //             number), and the tabs its bar does: [{ id, slot, label, named,
@@ -37,7 +36,6 @@ export function parseState(text) {
   return {
     space: typeof state.space === "string" ? state.space : "",
     focused: typeof state.focused === "string" ? state.focused : "",
-    searchWindows: state.search_windows === true,
     monitors: state.monitors
       .filter((monitor) => monitor && typeof monitor.name === "string" && typeof monitor.space === "string")
       .map((monitor) => ({
@@ -229,74 +227,22 @@ export function windowRows(rows, query) {
     })
   })
   found.sort((a, b) => b.matched - a.matched || a.index - b.index || a.at - b.at)
-  return found.map((entry) => windowItem(entry.row, entry.client))
-}
-
-// One window as an item of the sidebar's list (see `windowRows`).
-function windowItem(row, client) {
-  return {
-    id: "window:" + client.address,
+  return found.map((entry) => ({
+    id: "window:" + entry.client.address,
     window: true,
-    space: row.id,
-    spaceLabel: row.label,
-    address: client.address,
-    tab: client.tab,
-    slot: client.slot,
-    title: client.title,
-    app: client.class,
-    label: client.title || client.class,
+    space: entry.row.id,
+    spaceLabel: entry.row.label,
+    address: entry.client.address,
+    tab: entry.client.tab,
+    slot: entry.client.slot,
+    title: entry.client.title,
+    app: entry.client.class,
+    label: entry.client.title || entry.client.class,
     icon: "",
     active: false,
     leftAt: 0,
     status: "",
-  }
-}
-
-// Whether the list is the combined search's, spaces with their windows: a
-// search is open, it is of the spaces (not of the windows, which always list
-// windows), and the setting is on. Outside a search it is never, so the rails
-// are plain.
-export function combinesSearch(searching, windowSearch, setting) {
-  return searching === true && windowSearch !== true && setting === true
-}
-
-// The second line of a window in the list: its app, the tab, and its space
-// unless the list shows that space just above it (`withSpace` false).
-export function windowDetail(item, withSpace) {
-  return [item.app, withSpace ? item.spaceLabel : "", item.slot > 0 ? "tab " + item.slot : ""]
-    .filter(function(part) { return part !== "" && part !== undefined })
-    .join(" · ")
-}
-
-// What the sidebar lists in a space search when `search.windows` is on: the
-// spaces that match `query`, each followed by its windows that match (title or
-// app, scored as a name is, best first). A space whose own name matches comes
-// before every space that matches only through a window, so a window can't
-// outrank the space you meant; each group is in order of its best score, then
-// of the spaces. A space whose name doesn't match is listed for its windows
-// alone. Windows are items as in `windowRows`. With no query, the rows as
-// `filterRows` has them, and no windows.
-export function searchRows(rows, query) {
-  const q = String(query || "").trim()
-  if (!q) return rows.slice()
-  const named = []
-  const viaWindow = []
-  rows.forEach((row, index) => {
-    const windows = (Array.isArray(row.clients) ? row.clients : [])
-      .map((client, at) => ({ client, at, score: Math.max(score(q, client.title), score(q, client.class)) }))
-      .filter((entry) => entry.score >= 0)
-      .sort((a, b) => b.score - a.score || a.at - b.at)
-    const byName = score(q, row.label)
-    if (byName >= 0) named.push({ row, index, best: byName, windows })
-    else if (windows.length > 0) viaWindow.push({ row, index, best: windows[0].score, windows })
-  })
-  const order = (a, b) => b.best - a.best || a.index - b.index
-  const out = []
-  for (const entry of named.sort(order).concat(viaWindow.sort(order))) {
-    out.push(entry.row)
-    for (const found of entry.windows) out.push(windowItem(entry.row, found.client))
-  }
-  return out
+  }))
 }
 
 // Whether two lists of what the sidebar shows would look the same. A row's

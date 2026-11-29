@@ -49,11 +49,6 @@ Item {
   // It outlasts the search by the slide that closes the sidebar, so the list
   // doesn't turn into the spaces' while it slides away (`settleMode`).
   readonly property bool windowSearch: root.searchMode === "windows"
-  // Whether a search of the spaces lists windows too, under their space
-  // (`[search] windows` in the config, Spaces.searchRows). A window search
-  // always lists them.
-  readonly property bool combinedSearch: Spaces.combinesSearch(root.searching, root.windowSearch, root.now.searchWindows)
-  readonly property bool listsWindows: root.windowSearch || root.combinedSearch
   // The screen it expands on, or last expanded on.
   property var screen: null
   // Hyprland's window motion, read from `hyprctl animations -j`.
@@ -344,7 +339,6 @@ Item {
 
   function refreshShown() {
     var next = root.windowSearch ? Spaces.windowRows(root.rows, root.filterText)
-      : root.combinedSearch ? Spaces.searchRows(root.rows, root.filterText)
       : Spaces.filterRows(root.rows, root.filterText)
     if (!Spaces.sameRows(root.shownRows, next)) root.shownRows = next
   }
@@ -352,7 +346,6 @@ Item {
   onRowsChanged: root.refreshShown()
   onFilterTextChanged: root.refreshShown()
   onWindowSearchChanged: root.refreshShown()
-  onCombinedSearchChanged: root.refreshShown()
 
   function setFilter(next) {
     root.filterText = next
