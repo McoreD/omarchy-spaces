@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 
-import { readCounts, parseSchema, schemaValues, settingsItems, sameItems, isOn, nextFocus, firstFocus, leadIn, moveCursor, optionAt, cellLabel, gridColumns, toggled, settingArg, NONE, cursorIndex, EMPTY, fileUrl, filterIcons, gridMove, isGlyph, isImageIcon, isVersionError, needsUpdate, parseEmojis, parseGlyphs, parseManifestVersion, badgeColor, parseBarEntry, pluginSettings, sidebarSlot, widgetWidths, tabsSlot, expandPath, customModuleUrl, headerOnBar, numeralFor, publicSpace, publicSpaceRow, publicTab, publicTerminal, closeTabWarning, fairCap, barLook, DEFAULT_PALETTE, monogram, themePalette, ease, filterRows, windowRows, sameRows, gapLeft, findTab, focusedMonitor, initialIndex, monitorNamed, nameInput, ordered, orderSettled, parseState, recessAlpha, renameCommand, rowActions, score, stepAction, statusColors, tabActions, windowMotion, startsDrag, dropIndex, dragShift, moveRow, tabDragOffset, tabDropIndex, reorderTabs, sameTabs, tabCells, tabGaps, tabShifts } from "../Spaces.mjs"
+import { readCounts, parseSchema, schemaValues, settingsItems, sameItems, isOn, nextFocus, firstFocus, leadIn, moveCursor, optionAt, cellLabel, gridColumns, toggled, settingArg, NONE, cursorIndex, EMPTY, fileUrl, filterIcons, gridMove, isGlyph, isImageIcon, isVersionError, needsUpdate, parseEmojis, parseGlyphs, parseManifestVersion, badgeColor, parseBarEntry, pluginSettings, sidebarSlot, widgetWidths, tabsSlot, expandPath, customModuleUrl, headerOnBar, numeralFor, publicSpace, publicSpaceRow, publicTab, publicTerminal, closeTabWarning, fairCap, barLook, DEFAULT_PALETTE, monogram, themePalette, ease, filterRows, windowRows, sameRows, gapLeft, findTab, focusedMonitor, initialIndex, monitorNamed, nameInput, ordered, orderSettled, parseState, recessAlpha, renameCommand, rowActions, browserProfileChoices, profileChoicesError, profileActions, profileCommand, score, stepAction, statusColors, tabActions, windowMotion, startsDrag, dropIndex, dragShift, moveRow, tabDragOffset, tabDropIndex, reorderTabs, sameTabs, tabCells, tabGaps, tabShifts } from "../Spaces.mjs"
 
 // A line of `space watch`, with a tab on each of two monitors.
 const line = (spaces, more) => JSON.stringify({ version: 2, space: "0.1.0", focused: "eDP-1", monitors: [
@@ -30,7 +30,7 @@ test("parses a line of space watch", () => {
   assert.deepEqual(state.monitors.map((m) => [m.name, m.space, m.tab, m.refresh, m.tiled]), [["eDP-1", "s1", "s1:2", 120, true], ["DP-1", "s1", "s1:11", 60, false]])
   const rows = state.spaces
   assert.equal(rows.length, 4)
-  assert.deepEqual(rows[0], { id: "home", label: "home", named: false, icon: "", folder: "", meta: {}, active: false, windows: 4, kept: false, leftAt: 1000, status: "", terminals: [], clients: [] })
+  assert.deepEqual(rows[0], { id: "home", label: "home", named: false, icon: "", browserProfile: "", browserProfileBrowser: "", folder: "", meta: {}, active: false, windows: 4, kept: false, leftAt: 1000, status: "", terminals: [], clients: [] })
   assert.equal(rows[3].windows, -1, "no count without Hyprland")
   assert.equal(rows[3].named, true)
   assert.deepEqual(rowsOf([{ label: "x" }]), [], "rows without an id are dropped")
@@ -489,7 +489,7 @@ test("offers rename, an icon and close, saying why close doesn't apply", () => {
   const actions = (row) => rowActions(row).map((a) => [a.id, a.enabled, a.hint])
   const close = (row) => actions(row).find((a) => a[0] === "close")
   assert.deepEqual(rowActions(rows[0]), [], "home has none")
-  assert.deepEqual(actions(rows[1]), [["rename", true, ""], ["icon", true, ""], ["close", true, "3 windows"]])
+  assert.deepEqual(actions(rows[1]), [["rename", true, ""], ["icon", true, ""], ["browser-profile", true, ""], ["close", true, "3 windows"]])
   assert.deepEqual(close(rows[2]), ["close", false, "No windows"])
   assert.equal(close({ id: "s4", windows: 1 })[2], "1 window")
   assert.equal(close(rows[3])[1], false, "no count without Hyprland")
@@ -498,7 +498,7 @@ test("offers rename, an icon and close, saying why close doesn't apply", () => {
   assert.equal(close({ id: "s5", windows: 0, kept: false })[1], false, "a browser's ends by itself")
   assert.equal(close({ id: "s5", windows: -1, kept: true })[1], false, "no count without Hyprland")
   assert.equal(close({ id: "s5", windows: 2, kept: true })[2], "2 windows")
-  assert.deepEqual(rowActions(rows[1]).map((a) => a.separatorBefore), [false, false, true])
+  assert.deepEqual(rowActions(rows[1]).map((a) => a.separatorBefore), [false, false, false, true])
 })
 
 test("reads whether a space is kept when it's empty", () => {
@@ -609,8 +609,8 @@ test("moves through a grid", () => {
 
 test("offers an icon, and its removal once there is one", () => {
   const ids = (row) => rowActions(row).map((a) => a.id)
-  assert.deepEqual(ids({ id: "s1", icon: "", windows: 1 }), ["rename", "icon", "close"])
-  assert.deepEqual(ids({ id: "s1", icon: "🚀", windows: 1 }), ["rename", "icon", "clear-icon", "close"])
+  assert.deepEqual(ids({ id: "s1", icon: "", windows: 1 }), ["rename", "icon", "browser-profile", "close"])
+  assert.deepEqual(ids({ id: "s1", icon: "🚀", windows: 1 }), ["rename", "icon", "clear-icon", "browser-profile", "close"])
   assert.equal(rowActions({ id: "s1", icon: "🚀" })[1].label, "Change icon")
 })
 
@@ -915,4 +915,60 @@ test("reads how a monitor's tabs are numbered, and numbers the tenth 0 as Omarch
   assert.equal(numeralFor(9, null, true), "9")
   assert.equal(numeralFor(10, ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"], true), "j", "your own")
   assert.equal(reorderTabs({ space: "s1", style: "omarchy", tabs: [{ id: "a", slot: 1 }, { id: "b", slot: 2 }] }, 0, 1).style, "omarchy")
+})
+
+test("reads a space's browser profile, and none when it has none", () => {
+  const rows = rowsOf([
+    { id: "s1", browser_profile: "Profile 3", browser_profile_browser: "google-chrome" },
+    { id: "s2" },
+    { id: "s3", browser_profile: 4, browser_profile_browser: 9 },
+  ])
+  assert.deepEqual(rows.map((row) => [row.browserProfile, row.browserProfileBrowser]), [
+    ["Profile 3", "google-chrome"],
+    ["", ""],
+    ["", ""],
+  ])
+})
+
+const schemaText = (value, options, browser) => JSON.stringify({ version: 1, sections: [], settings: [
+  { key: "browser.profile", section: "browser", label: "Open links in", type: "choice", default: "auto", value,
+    browser: browser === undefined ? "google-chrome" : browser,
+    options: options || [{ value: "auto", label: "Automatic" }, { value: "Default", label: "Alex" }, { value: "Profile 3", label: "Work" }] },
+] })
+
+test("offers the profiles of the browser, the space's own ticked, and the default's name", () => {
+  const choices = browserProfileChoices(parseSchema(schemaText("Profile 3")))
+  assert.deepEqual(choices.options, [{ value: "Default", label: "Alex" }, { value: "Profile 3", label: "Work" }])
+  assert.equal(choices.defaultLabel, "Work")
+  assert.equal(choices.browser, "google-chrome")
+  assert.equal(browserProfileChoices(parseSchema(schemaText("auto"))).defaultLabel, "Automatic")
+  const rows = (current, browser) => profileActions(choices, current, browser).map((a) => [a.id, a.icon !== "", a.label, a.hint, a.enabled])
+  assert.deepEqual(rows(""), [["profile:", true, "Use default", "Work", true], ["profile:Default", false, "Alex", "", true], ["profile:Profile 3", false, "Work", "", true]])
+  assert.deepEqual(rows("Profile 3").map((r) => r[1]), [false, false, true])
+  assert.deepEqual(rows("Profile 3", "google-chrome").map((r) => r[1]), [false, false, true])
+  assert.deepEqual(rows("Profile 3", "brave-browser").map((r) => r[1]), [false, false, false], "another browser's profile ticks nothing")
+  assert.equal(rows("Profile 3", "brave-browser")[0][2], "Use default")
+  assert.deepEqual(rows("Profile 99").map((r) => r[1]), [false, false, false], "a gone profile ticks nothing")
+  // Keyboard navigation is the menu's own: it steps through the enabled ones.
+  assert.equal(stepAction(profileActions(choices, ""), -1, 1), 0)
+  assert.equal(stepAction(profileActions(choices, ""), 0, -1), 2)
+})
+
+test("the profile menu waits while it is read and never sticks without profiles", () => {
+  assert.deepEqual(profileActions(null, "").map((a) => [a.id, a.enabled]), [["loading", false]])
+  const none = browserProfileChoices(parseSchema("not json"))
+  assert.deepEqual(none, { options: [], defaultLabel: "Automatic", browser: "" })
+  assert.deepEqual(profileActions(none, "").map((a) => [a.id, a.enabled]), [["profile:", true], ["none", false]])
+  const failed = profileChoicesError("Couldn't read profiles")
+  assert.deepEqual(
+    profileActions(failed, "").map((a) => [a.id, a.label, a.enabled]),
+    [["profile:", "Use default", true], ["error", "Couldn't read profiles", false]],
+  )
+  assert.deepEqual(browserProfileChoices(parseSchema(schemaText("auto", [{ value: "auto", label: "Automatic" }]))).options, [])
+})
+
+test("sets a space's profile by its folder, or the default with none", () => {
+  assert.deepEqual(profileCommand("s1", "Profile 3"), ["space", "browser", "--profile", "Profile 3", "--space", "s1"])
+  assert.deepEqual(profileCommand("s1", ""), ["space", "browser", "--profile", "default", "--space", "s1"])
+  assert.deepEqual(profileCommand("s2", "Default").slice(3, 4), ["Default"], "the folder, not the word")
 })

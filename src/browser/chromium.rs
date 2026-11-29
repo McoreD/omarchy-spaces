@@ -40,13 +40,17 @@ pub(super) const ADAPTER: Adapter = Adapter {
 /// `None` for a new tab, and for a title that has more after the brand (a
 /// profile's name, another window's tab count), which isn't told from a page's.
 fn page_title(class: &str, title: &str) -> Option<String> {
-    let brand = match class {
-        "google-chrome" => "Google Chrome",
-        "chromium" => "Chromium",
-        "brave-browser" => "Brave",
+    let brands: &[&str] = match class {
+        "google-chrome" => &["Google Chrome"],
+        "chromium" => &["Chromium"],
+        "brave-browser" => &["Brave"],
+        "brave-origin" => &["Brave Origin", "Brave"],
+        "microsoft-edge" => &["Microsoft Edge", "Microsoft\u{200b} Edge"],
         _ => return None,
     };
-    let page = title.strip_suffix(brand)?.strip_suffix(" - ")?;
+    let page = brands
+        .iter()
+        .find_map(|brand| title.strip_suffix(brand)?.strip_suffix(" - "))?;
     (!page.is_empty() && page != "New Tab").then(|| page.to_string())
 }
 
@@ -61,7 +65,7 @@ const FAMILY: &[(&str, &str)] = &[
     ("microsoft-edge", "microsoft-edge"),
 ];
 
-fn data_dir(name: &str) -> Option<PathBuf> {
+pub(super) fn data_dir(name: &str) -> Option<PathBuf> {
     let (_, dir) = FAMILY.iter().find(|(known, _)| *known == name)?;
     Some(paths::config_dir().join(dir))
 }
@@ -214,7 +218,7 @@ fn arguments(browser: &Browser, new_window: bool) -> Option<String> {
         return None;
     }
     let mut args = Vec::new();
-    if let Some(profile) = &browser.profile {
+    if let Some(profile) = browser.profile.as_deref().filter(|p| !p.is_empty()) {
         args.push(format!("--profile-directory={profile}"));
     }
     if browser.app {
@@ -231,10 +235,16 @@ fn arguments(browser: &Browser, new_window: bool) -> Option<String> {
 
 /// Whether it's a page, and can't be taken for an option.
 fn is_url(url: &str) -> bool {
+    if url.is_empty() || url.chars().any(char::is_control) {
+        return false;
+    }
     ["http://", "https://", "file://", "chrome://", "about:"]
         .iter()
-        .any(|scheme| url.starts_with(scheme))
-        && !url.chars().any(char::is_control)
+        .any(|scheme| {
+            url.get(..scheme.len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(scheme))
+                && url.len() > scheme.len()
+        })
 }
 
 #[derive(Default)]
@@ -535,6 +545,16 @@ mod tests {
             "'--profile-directory=Default' '--app=https://b/'"
         );
         assert_eq!(arguments(&browser(&["javascript:x"], 0), true), None);
+        assert_eq!(arguments(&browser(&[""], 0), true), None);
+        assert_eq!(arguments(&browser(&["https://"], 0), true), None);
+        assert_eq!(
+            arguments(&browser(&["HTTPS://example.com/a"], 0), true).unwrap(),
+            "'--profile-directory=Default' '--new-window' 'HTTPS://example.com/a'"
+        );
+        assert_eq!(
+            arguments(&browser(&["HTTP://example.com/", "File:///tmp/a"], 0), true).unwrap(),
+            "'--profile-directory=Default' '--new-window' 'HTTP://example.com/' 'File:///tmp/a'"
+        );
         assert_eq!(
             arguments(&browser(&[], 0), true).unwrap(),
             "'--profile-directory=Default' '--new-window'",
@@ -579,6 +599,23 @@ mod tests {
         );
         assert_eq!(of("chromium", "Docs - Chromium"), Some("Docs".into()));
         assert_eq!(of("brave-browser", "Docs - Brave"), Some("Docs".into()));
+        assert_eq!(
+            of("brave-origin", "Docs - Brave Origin"),
+            Some("Docs".into())
+        );
+        assert_eq!(of("brave-origin", "Docs - Brave"), Some("Docs".into()));
+        assert_eq!(of("brave-origin", "New Tab - Brave Origin"), None);
+        assert_eq!(of("brave-origin", "Docs - Brave Origin - Work"), None);
+        assert_eq!(
+            of("microsoft-edge", "Docs - Microsoft Edge"),
+            Some("Docs".into())
+        );
+        assert_eq!(
+            of("microsoft-edge", "Docs - Microsoft\u{200b} Edge"),
+            Some("Docs".into())
+        );
+        assert_eq!(of("microsoft-edge", "New Tab - Microsoft Edge"), None);
+        assert_eq!(of("microsoft-edge", "Docs - Microsoft Edge - Work"), None);
         assert_eq!(of("google-chrome", "New Tab - Google Chrome"), None);
         assert_eq!(of("google-chrome", "Docs - Google Chrome - Work"), None);
         assert_eq!(of("google-chrome", "Google Chrome"), None);

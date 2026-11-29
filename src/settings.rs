@@ -8,16 +8,43 @@
 //! Settings that are a path or a free string (`sounds.done`, `sounds.waiting`)
 //! are not here: they are for the config file.
 
+use std::cell::OnceCell;
 use std::fs;
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value as Json, json};
 use toml_edit::{Array, DocumentMut, Item as Node, Table, Value as Toml};
 
-use crate::config::Config;
+use crate::commands::browser::{DefaultProfiles, pick_profile_from, profile_options_from};
+use crate::config::{AUTO, Config};
 use crate::newspace;
 use crate::paths;
 use crate::state;
+
+/// Lazy, per-command cache of the default browser's profiles so one command
+/// spawns `omarchy-cmd-default-browser` and reads `Local State` at most once
+/// (and zero times for unrelated keys), and tests can inject a fake provider.
+struct ProfileCache<'a> {
+    load: &'a dyn Fn() -> DefaultProfiles,
+    loaded: OnceCell<DefaultProfiles>,
+}
+
+impl<'a> ProfileCache<'a> {
+    fn new(load: &'a dyn Fn() -> DefaultProfiles) -> Self {
+        Self {
+            load,
+            loaded: OnceCell::new(),
+        }
+    }
+
+    fn live() -> Self {
+        Self::new(&crate::commands::browser::default_profiles)
+    }
+
+    fn get(&self) -> &DefaultProfiles {
+        self.loaded.get_or_init(self.load)
+    }
+}
 
 /// What a setting is now, or by default.
 #[derive(Debug, Clone, PartialEq)]
@@ -85,6 +112,9 @@ pub enum Kind {
     Bool,
     /// One of a fixed list.
     Choice(&'static [Choice]),
+    /// A profile of Omarchy's default Chromium-family browser, or Automatic
+    /// (`config::AUTO`, always first).
+    BrowserProfile,
     /// Any of a list that can change from one run to the next, in the order it
     /// gives. With `none`, the empty list has a word of its own, which is
     /// exclusive of the others.
@@ -102,7 +132,7 @@ impl Kind {
     fn name(self) -> &'static str {
         match self {
             Kind::Bool => "bool",
-            Kind::Choice(_) => "choice",
+            Kind::Choice(_) | Kind::BrowserProfile => "choice",
             Kind::Multi { .. } => "multi",
         }
     }
@@ -132,8 +162,9 @@ impl Setting {
         self.key.split_once('.').map_or("", |(_, name)| name)
     }
 
-    /// Every option of a `Choice` or `Multi`, unavailable ones too.
-    fn options(&self) -> Vec<Opt> {
+    /// Every option of a `Choice`, `BrowserProfile` or `Multi`, unavailable
+    /// ones too.
+    fn options_with(&self, profiles: &ProfileCache) -> Vec<Opt> {
         match self.kind {
             Kind::Bool => Vec::new(),
             Kind::Choice(choices) => choices
@@ -146,6 +177,7 @@ impl Setting {
                     group: String::new(),
                 })
                 .collect(),
+            Kind::BrowserProfile => profile_options_from(profiles.get()),
             Kind::Multi { options, .. } => options(),
         }
     }
@@ -157,6 +189,7 @@ pub const SECTIONS: &[(&str, &str)] = &[
     ("restore", "Restore"),
     ("sounds", "Sounds"),
     ("tabs", "Tabs"),
+    ("browser", "Browser"),
 ];
 
 const TAB_STYLES: &[Choice] = &[
@@ -228,6 +261,14 @@ pub static SETTINGS: &[Setting] = &[
         default: Initial::Choice("browser"),
         get: |config| Value::Choice(config.tabs.style.clone()),
     },
+    Setting {
+        key: "browser.profile",
+        label: "Open links in",
+        help: "The browser profile links open in, in every space that has none of its own. Automatic keeps to the profile a space's windows are in.",
+        kind: Kind::BrowserProfile,
+        default: Initial::Choice(AUTO),
+        get: |config| Value::Choice(config.browser_profile().unwrap_or(AUTO).to_string()),
+    },
 ];
 
 /// The setting `key` names.
@@ -250,12 +291,22 @@ fn find_in<'a>(settings: &'a [Setting], key: &str) -> Result<&'a Setting> {
 
 /// What `raw` means for a setting, or why it isn't one.
 pub fn parse(setting: &Setting, raw: &str) -> Result<Value> {
+    parse_with(setting, raw, &ProfileCache::live()).map(|(value, _)| value)
+}
+
+/// Parses `raw` for `setting`, returning the value and (for `browser.profile`
+/// when a concrete profile is picked) the default browser it belongs to.
+fn parse_with(
+    setting: &Setting,
+    raw: &str,
+    profiles: &ProfileCache,
+) -> Result<(Value, Option<String>)> {
     let key = setting.key;
     let word = raw.trim();
     match setting.kind {
         Kind::Bool => match word.to_lowercase().as_str() {
-            "true" | "on" => Ok(Value::Bool(true)),
-            "false" | "off" => Ok(Value::Bool(false)),
+            "true" | "on" => Ok((Value::Bool(true), None)),
+            "false" | "off" => Ok((Value::Bool(false), None)),
             _ => bail!("'{word}' isn't a value for {key}: use true, false, on or off"),
         },
         Kind::Choice(choices) => {
@@ -263,7 +314,7 @@ pub fn parse(setting: &Setting, raw: &str) -> Result<Value> {
                 .iter()
                 .find(|choice| choice.value.eq_ignore_ascii_case(word));
             match found {
-                Some(choice) => Ok(Value::Choice(choice.value.to_string())),
+                Some(choice) => Ok((Value::Choice(choice.value.to_string()), None)),
                 None => {
                     let values: Vec<&str> = choices.iter().map(|choice| choice.value).collect();
                     bail!(
@@ -272,6 +323,14 @@ pub fn parse(setting: &Setting, raw: &str) -> Result<Value> {
                     )
                 }
             }
+        }
+        Kind::BrowserProfile => {
+            if word.is_empty() || word.eq_ignore_ascii_case(AUTO) {
+                return Ok((Value::Choice(AUTO.to_string()), None));
+            }
+            pick_profile_from(profiles.get(), word)
+                .map(|(browser, folder)| (Value::Choice(folder), Some(browser)))
+                .map_err(|e| anyhow::anyhow!("'{word}' isn't a value for {key}: {e:#}"))
         }
         Kind::Multi { none, unknown, .. } => {
             let words: Vec<&str> = word
@@ -286,12 +345,12 @@ pub fn parse(setting: &Setting, raw: &str) -> Result<Value> {
                 if words.len() > 1 {
                     bail!("'none' can't go with anything else");
                 }
-                return Ok(Value::List(Vec::new()));
+                return Ok((Value::List(Vec::new()), None));
             }
             if words.is_empty() && !none {
                 bail!("{key} needs at least one value");
             }
-            let known = setting.options();
+            let known = setting.options_with(profiles);
             let mut values = Vec::new();
             for word in words {
                 let word = word.to_lowercase();
@@ -300,7 +359,7 @@ pub fn parse(setting: &Setting, raw: &str) -> Result<Value> {
                 }
                 values.push(word);
             }
-            Ok(Value::List(values))
+            Ok((Value::List(values), None))
         }
     }
 }
@@ -323,17 +382,23 @@ fn json(value: &Value) -> Json {
     }
 }
 
-/// What Spaces uses for each of `settings`, as `Config::load` judges the file:
-/// as a whole. A file that isn't TOML, or has a value that isn't valid, isn't
-/// used at all, so every setting is its default, and each has the `problem`
-/// (naming the setting at fault, where it is one). A value that is read as
-/// another (a `tabs.style` that is neither style is a browser's) has its
-/// `problem` alone.
-fn judge(settings: &[Setting], text: &str) -> Vec<(Value, Option<String>)> {
+/// What Spaces uses for each of `selected` (indices into `settings`), as
+/// `Config::load` judges the file: as a whole. A file that isn't TOML, or has
+/// a value that isn't valid, isn't used at all, so every setting is its
+/// default, and each has the `problem` (naming the setting at fault, where it
+/// is one). A value that is read as another (a `tabs.style` that is neither
+/// style is a browser's) has its `problem` alone, checked only for `selected`
+/// so querying an unrelated key never spawns `omarchy-cmd-default-browser`.
+fn judge_selected(
+    settings: &[Setting],
+    selected: &[usize],
+    text: &str,
+    profiles: &ProfileCache,
+) -> Vec<(Value, Option<String>)> {
     let defaults = |why: String| -> Vec<(Value, Option<String>)> {
-        settings
+        selected
             .iter()
-            .map(|setting| ((setting.get)(&Config::default()), Some(why.clone())))
+            .map(|&i| ((settings[i].get)(&Config::default()), Some(why.clone())))
             .collect()
     };
     let table: toml::Table = match text.parse() {
@@ -346,11 +411,17 @@ fn judge(settings: &[Setting], text: &str) -> Vec<(Value, Option<String>)> {
         }
     };
     match Config::parse(text, &paths::config_file()) {
-        Ok(config) => settings
+        Ok(config) => selected
             .iter()
-            .map(|setting| {
-                let value = (setting.get)(&config);
-                let problem = not_a_choice(setting, &table, &value);
+            .map(|&i| {
+                let setting = &settings[i];
+                let mut value = (setting.get)(&config);
+                let problem = not_a_choice(setting, &table, &value, profiles);
+                // A profile that isn't one is Automatic, as `space browser`
+                // takes it.
+                if problem.is_some() && matches!(setting.kind, Kind::BrowserProfile) {
+                    value = setting.default.value();
+                }
                 (value, problem)
             })
             .collect(),
@@ -375,16 +446,107 @@ fn judge(settings: &[Setting], text: &str) -> Vec<(Value, Option<String>)> {
     }
 }
 
+fn judge_with(
+    settings: &[Setting],
+    text: &str,
+    profiles: &ProfileCache,
+) -> Vec<(Value, Option<String>)> {
+    let all: Vec<usize> = (0..settings.len()).collect();
+    judge_selected(settings, &all, text, profiles)
+}
+
 /// Why a choice's value in the file isn't the one in use, when Spaces reads it
-/// as another instead of refusing the file (`tabs.style`).
-fn not_a_choice(setting: &Setting, table: &toml::Table, used: &Value) -> Option<String> {
-    let Kind::Choice(_) = setting.kind else {
+/// as another instead of refusing the file (`tabs.style`, `browser.profile`).
+fn not_a_choice(
+    setting: &Setting,
+    table: &toml::Table,
+    used: &Value,
+    profiles: &ProfileCache,
+) -> Option<String> {
+    if !matches!(setting.kind, Kind::Choice(_) | Kind::BrowserProfile) {
+        return None;
+    }
+    let section = table.get(setting.section())?;
+    let Some(section) = section.as_table() else {
+        if matches!(setting.kind, Kind::BrowserProfile) {
+            return Some(format!(
+                "{} in config.toml can't be read because [{}] isn't a table, so Spaces opens links the automatic way",
+                setting.key,
+                setting.section()
+            ));
+        }
         return None;
     };
-    let found = table.get(setting.section())?.get(setting.name())?;
+    let found = section.get(setting.name())?;
+    if matches!(setting.kind, Kind::BrowserProfile) {
+        let word = found.as_str().map(str::trim);
+        if word.is_some_and(|w| w.is_empty() || w.eq_ignore_ascii_case(AUTO)) {
+            return None;
+        }
+        let Some(word) = word else {
+            return Some(format!(
+                "{} in config.toml isn't one of the browser's profiles, so Spaces opens links the automatic way; changing it replaces it",
+                setting.key
+            ));
+        };
+        let stored_browser = section
+            .get("profile_browser")
+            .and_then(toml::Value::as_str)
+            .map(str::trim)
+            .filter(|b| !b.is_empty());
+        return match profiles.get() {
+            DefaultProfiles::Unsupported => Some(format!(
+                "{} in config.toml is ignored because Omarchy's default browser doesn't have profiles Spaces can read (Chrome, Chromium, Brave or Edge), so Spaces opens links the automatic way",
+                setting.key
+            )),
+            DefaultProfiles::Unreadable { browser } => {
+                if let Some(stored) = stored_browser
+                    && stored != browser
+                {
+                    return Some(format!(
+                        "{} in config.toml is for {stored}, not {browser}, so Spaces opens links the automatic way; changing it replaces it",
+                        setting.key
+                    ));
+                }
+                Some(format!(
+                    "{} in config.toml couldn't be checked because {browser}'s Local State couldn't be read, so Spaces opens links the automatic way",
+                    setting.key
+                ))
+            }
+            DefaultProfiles::Available { browser, profiles } => {
+                if let Some(stored) = stored_browser
+                    && stored != browser
+                {
+                    return Some(format!(
+                        "{} in config.toml is for {stored}, not {browser}, so Spaces opens links the automatic way; changing it replaces it",
+                        setting.key
+                    ));
+                }
+                if profiles.iter().any(|p| p.folder == word) {
+                    return None;
+                }
+                let named: Vec<&str> = profiles
+                    .iter()
+                    .filter(|p| p.name.eq_ignore_ascii_case(word))
+                    .map(|p| p.folder.as_str())
+                    .collect();
+                if !named.is_empty() {
+                    return Some(format!(
+                        "{} in config.toml must be the profile's folder ({}), not its name '{word}', so Spaces opens links the automatic way; changing it replaces it",
+                        setting.key,
+                        named.join(", ")
+                    ));
+                }
+                Some(format!(
+                    "{} in config.toml isn't one of {browser}'s profiles, so Spaces opens links the automatic way; changing it replaces it",
+                    setting.key
+                ))
+            }
+        };
+    }
     if found
         .as_str()
-        .is_some_and(|word| parse(setting, word).is_ok())
+        .is_some_and(|word| parse_with(setting, word, profiles).is_ok())
     {
         return None;
     }
@@ -405,23 +567,28 @@ fn read_text() -> Result<String> {
 }
 
 /// `space config get [key]`: what Spaces uses now, the config's or the
-/// default, as `Config::load` judges the file (see `judge`), warning of a
-/// problem. With no key, every setting: `key = value` lines, or a JSON object.
+/// default, as `Config::load` judges the file (see `judge_selected`), warning
+/// of a problem. With no key, every setting: `key = value` lines, or a JSON
+/// object.
 pub fn get(key: Option<&str>, as_json: bool) -> Result<String> {
-    let text = read_text()?;
-    let judged = judge(SETTINGS, &text);
-    let chosen: Vec<(&Setting, &Value)> = match key {
+    let selected: Vec<usize> = match key {
         Some(key) => {
             let setting = find(key)?;
-            let at = SETTINGS.iter().position(|s| s.key == setting.key).unwrap();
-            vec![(setting, &judged[at].0)]
+            vec![SETTINGS.iter().position(|s| s.key == setting.key).unwrap()]
         }
-        None => SETTINGS.iter().zip(judged.iter().map(|(v, _)| v)).collect(),
+        None => (0..SETTINGS.len()).collect(),
     };
+    let text = read_text()?;
+    let profiles = ProfileCache::live();
+    let judged = judge_selected(SETTINGS, &selected, &text, &profiles);
+    let chosen: Vec<(&Setting, &Value)> = selected
+        .iter()
+        .zip(&judged)
+        .map(|(&at, (value, _))| (&SETTINGS[at], value))
+        .collect();
     let mut told: Vec<&str> = Vec::new();
-    for (setting, _) in &chosen {
-        let at = SETTINGS.iter().position(|s| s.key == setting.key).unwrap();
-        if let Some(problem) = &judged[at].1
+    for (_, problem) in &judged {
+        if let Some(problem) = problem
             && !told.contains(&problem.as_str())
         {
             eprintln!("space: warning: {problem}");
@@ -451,24 +618,29 @@ pub fn get(key: Option<&str>, as_json: bool) -> Result<String> {
 /// so a mistake never gets in.
 pub fn set(key: &str, raw: &str) -> Result<()> {
     let setting = find(key)?;
-    let value = parse(setting, raw)?;
-    edit(setting, Some(&value))
+    let profiles = ProfileCache::live();
+    let (value, browser) = parse_with(setting, raw, &profiles)?;
+    edit(setting, Some(&value), browser.as_deref())
 }
 
 /// `space config unset <key>`: takes the setting out of the file, so it is
 /// the default again.
 pub fn unset(key: &str) -> Result<()> {
-    edit(find(key)?, None)
+    edit(find(key)?, None, None)
 }
 
-fn edit(setting: &Setting, value: Option<&Value>) -> Result<()> {
+fn edit(setting: &Setting, value: Option<&Value>, browser: Option<&str>) -> Result<()> {
     let path = paths::config_file();
     // Two `space config` at once, as the panel's and a script's, don't undo
     // each other's change: the read and the write are one step.
     let lock = state::lock(&paths::state_dir(), ".config.lock")?;
     let text = read_text()?;
-    let edited = with_value(&text, setting.section(), setting.name(), value)
-        .with_context(|| format!("can't read {}", paths::tilde(&path)))?;
+    let edited = if matches!(setting.kind, Kind::BrowserProfile) {
+        with_browser_profile(&text, value, browser)
+    } else {
+        with_value(&text, setting.section(), setting.name(), value)
+    }
+    .with_context(|| format!("can't read {}", paths::tilde(&path)))?;
     if edited == text {
         return Ok(());
     }
@@ -492,6 +664,19 @@ fn edit(setting: &Setting, value: Option<&Value>) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Updates `[browser] profile` together with `[browser] profile_browser` so
+/// setting a profile records which browser it belongs to, and setting `auto`
+/// or unsetting clears any stale `profile_browser`.
+fn with_browser_profile(
+    text: &str,
+    value: Option<&Value>,
+    browser: Option<&str>,
+) -> Result<String> {
+    let text = with_value(text, "browser", "profile", value)?;
+    let browser_val = browser.map(|b| Value::Choice(b.to_string()));
+    with_value(&text, "browser", "profile_browser", browser_val.as_ref())
 }
 
 fn toml(value: &Value) -> Toml {
@@ -597,7 +782,10 @@ pub fn schema_json() -> Result<String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e).with_context(|| format!("can't read {}", paths::tilde(&path))),
     };
-    Ok(serde_json::to_string(&schema(SETTINGS, &text))?)
+    let profiles = ProfileCache::live();
+    Ok(serde_json::to_string(&schema_with(
+        SETTINGS, &text, &profiles,
+    ))?)
 }
 
 /// What the config text says of a setting, or the default when it says
@@ -620,8 +808,8 @@ fn read_value(setting: &Setting, table: &toml::Table) -> Result<Value> {
     Ok((setting.get)(&config))
 }
 
-fn schema(settings: &[Setting], text: &str) -> Json {
-    let judged = judge(settings, text);
+fn schema_with(settings: &[Setting], text: &str, profiles: &ProfileCache) -> Json {
+    let judged = judge_with(settings, text, profiles);
     let sections: Vec<Json> = SECTIONS
         .iter()
         .map(|(id, title)| json!({ "id": id, "title": title }))
@@ -648,9 +836,14 @@ fn schema(settings: &[Setting], text: &str) -> Json {
             if let Some(problem) = problem {
                 entry["problem"] = json!(problem);
             }
+            if matches!(setting.kind, Kind::BrowserProfile)
+                && let Some(browser) = profiles.get().browser()
+            {
+                entry["browser"] = json!(browser);
+            }
             if !matches!(setting.kind, Kind::Bool) {
                 let options: Vec<Json> = setting
-                    .options()
+                    .options_with(profiles)
                     .into_iter()
                     .filter(|opt| opt.available)
                     .map(|opt| {
@@ -986,9 +1179,33 @@ mod tests {
         assert!(with_value("[restore\n", "restore", "auto", None).is_err());
     }
 
+    fn fake_profiles() -> DefaultProfiles {
+        use crate::browser::profiles::Profile;
+        DefaultProfiles::Available {
+            browser: "google-chrome".into(),
+            profiles: vec![
+                Profile {
+                    folder: "Default".into(),
+                    name: "Alex".into(),
+                    account: String::new(),
+                },
+                Profile {
+                    folder: "Profile 3".into(),
+                    name: "Work".into(),
+                    account: String::new(),
+                },
+            ],
+        }
+    }
+
+    fn no_browser() -> DefaultProfiles {
+        DefaultProfiles::Unsupported
+    }
+
     #[test]
     fn the_schema_says_everything_the_panel_draws() {
-        let schema = schema(SAMPLE, "");
+        let profiles = ProfileCache::new(&no_browser);
+        let schema = schema_with(SAMPLE, "", &profiles);
         assert_eq!(schema["version"], 1);
         let settings = schema["settings"].as_array().unwrap();
         assert_eq!(settings.len(), 4);
@@ -1030,6 +1247,7 @@ mod tests {
 
     #[test]
     fn every_setting_round_trips_through_the_file_and_config() {
+        let profiles = ProfileCache::new(&no_browser);
         for setting in SETTINGS {
             let default = setting.default.value();
             let other = match setting.kind {
@@ -1041,9 +1259,12 @@ mod tests {
                         .find(|value| Value::Choice(value.clone()) != default)
                         .expect("a choice has two options"),
                 ),
+                // Any word is the file's to hold; whether it's a profile is
+                // for the judging.
+                Kind::BrowserProfile => Value::Choice("Profile 3".into()),
                 Kind::Multi { .. } => {
                     let first = setting
-                        .options()
+                        .options_with(&profiles)
                         .into_iter()
                         .find(|opt| Value::List(vec![opt.value.clone()]) != default);
                     Value::List(vec![first.expect("an option to differ").value])
@@ -1064,9 +1285,11 @@ mod tests {
 
     #[test]
     fn a_bad_value_means_the_defaults_everywhere() {
-        let bad = schema(
+        let profiles = ProfileCache::new(&fake_profiles);
+        let bad = schema_with(
             SETTINGS,
             "[sounds]\nenabled = \"yes\"\n[restore]\nauto = false\n",
+            &profiles,
         );
         let settings = bad["settings"].as_array().unwrap();
         assert_eq!(settings.len(), SETTINGS.len());
@@ -1101,7 +1324,7 @@ mod tests {
         );
 
         // A file that isn't TOML says so on every setting.
-        let broken = schema_of_broken();
+        let broken = schema_of_broken(&profiles);
         assert!(
             broken
                 .iter()
@@ -1109,7 +1332,7 @@ mod tests {
         );
 
         // A good file has no problem, and its values.
-        let good = schema(SETTINGS, "[restore]\nauto = false\n");
+        let good = schema_with(SETTINGS, "[restore]\nauto = false\n", &profiles);
         let good = good["settings"].as_array().unwrap();
         assert!(good.iter().all(|s| s.get("problem").is_none()));
         let auto = good.iter().find(|s| s["key"] == "restore.auto").unwrap();
@@ -1118,8 +1341,13 @@ mod tests {
 
     #[test]
     fn a_tab_style_that_is_neither_is_a_browsers_with_a_problem_of_its_own() {
+        let profiles = ProfileCache::new(&fake_profiles);
         for text in ["[tabs]\nstyle = \"chrome\"\n", "[tabs]\nstyle = 3\n"] {
-            let judged = judge(SETTINGS, &format!("[restore]\nauto = false\n{text}"));
+            let judged = judge_with(
+                SETTINGS,
+                &format!("[restore]\nauto = false\n{text}"),
+                &profiles,
+            );
             for (setting, (value, problem)) in SETTINGS.iter().zip(&judged) {
                 match setting.key {
                     "tabs.style" => {
@@ -1138,8 +1366,188 @@ mod tests {
         }
     }
 
-    fn schema_of_broken() -> Vec<Json> {
-        schema(SETTINGS, "[restore\nauto = 1\n")["settings"]
+    #[test]
+    fn a_profile_is_picked_by_value_or_name_and_auto_is_the_default() {
+        let setting = find("browser.profile").unwrap();
+        let profiles = ProfileCache::new(&fake_profiles);
+        let take = |word: &str| parse_with(setting, word, &profiles).map(|(v, b)| (show(&v), b));
+        assert_eq!(take("auto").unwrap(), ("auto".into(), None));
+        assert_eq!(take("AUTO").unwrap(), ("auto".into(), None));
+        assert_eq!(
+            take("Profile 3").unwrap(),
+            ("Profile 3".into(), Some("google-chrome".into()))
+        );
+        assert_eq!(
+            take("work").unwrap(),
+            ("Profile 3".into(), Some("google-chrome".into()))
+        );
+        let e = take("nobody").unwrap_err().to_string();
+        assert!(
+            e.contains("browser.profile") && e.contains("no profile"),
+            "{e}"
+        );
+        let schema = schema_with(std::slice::from_ref(setting), "", &profiles);
+        let entry = &schema["settings"][0];
+        assert_eq!(entry["type"], "choice");
+        assert_eq!(entry["value"], "auto");
+        assert_eq!(entry["options"].as_array().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_profile_that_is_not_there_is_a_problem_of_that_setting_alone() {
+        let profiles = ProfileCache::new(&fake_profiles);
+        let all = [
+            find("browser.profile").unwrap(),
+            find("restore.auto").unwrap(),
+        ];
+        let settings_vec: Vec<usize> = all
+            .iter()
+            .map(|s| SETTINGS.iter().position(|x| x.key == s.key).unwrap())
+            .collect();
+        for text in [
+            "[browser]\nprofile = \"Profile 99\"\n[restore]\nauto = false\n",
+            "[browser]\nprofile = 5\n[restore]\nauto = false\n",
+            "[browser]\nprofile = \"Work\"\n[restore]\nauto = false\n",
+            "[browser]\nprofile = \"Profile 3\"\nprofile_browser = \"brave-browser\"\n[restore]\nauto = false\n",
+        ] {
+            let judged = judge_selected(SETTINGS, &settings_vec, text, &profiles);
+            let (value, problem) = &judged[0];
+            assert_eq!(*value, Value::Choice(AUTO.into()), "{text}");
+            let problem = problem.as_deref().unwrap();
+            assert!(problem.contains("browser.profile"), "{problem}");
+            // The rest of the file counts.
+            assert_eq!(judged[1], (Value::Bool(false), None), "{text}");
+        }
+        // Hand-written name specifically explains it must be the folder, not deleted.
+        let (_, name_problem) = &judge_selected(
+            SETTINGS,
+            &settings_vec,
+            "[browser]\nprofile = \"Work\"\n",
+            &profiles,
+        )[0];
+        let name_problem = name_problem.as_deref().unwrap();
+        assert!(
+            name_problem.contains("folder (Profile 3)") && name_problem.contains("Work"),
+            "{name_problem}"
+        );
+
+        for (text, shown) in [
+            ("[browser]\nprofile = \"Profile 3\"\n", "Profile 3"),
+            (
+                "[browser]\nprofile = \"Profile 3\"\nprofile_browser = \"google-chrome\"\n",
+                "Profile 3",
+            ),
+            ("[browser]\nprofile = \"auto\"\n", "auto"),
+            ("[browser]\nprofile = \"\"\n", "auto"),
+            ("", "auto"),
+        ] {
+            let (value, problem) = &judge_selected(SETTINGS, &settings_vec, text, &profiles)[0];
+            assert_eq!((show(value), problem.as_deref()), (shown.into(), None));
+        }
+        // Non-Chromium default browser with a folder configured: ticks Automatic
+        // and reports it as ignored on browser.profile only.
+        let none = ProfileCache::new(&no_browser);
+        let judged_none = judge_selected(
+            SETTINGS,
+            &settings_vec,
+            "[browser]\nprofile = \"Profile 3\"\n[restore]\nauto = false\n",
+            &none,
+        );
+        let (value, problem) = &judged_none[0];
+        assert_eq!(show(value), "auto");
+        let problem = problem.as_deref().unwrap();
+        assert!(
+            problem.contains("browser.profile") && problem.contains("ignored"),
+            "{problem}"
+        );
+        assert_eq!(judged_none[1], (Value::Bool(false), None));
+
+        // Non-table `browser = "x"` doesn't fail the rest of the config and
+        // marks a problem on browser.profile only.
+        let judged_non_table = judge_selected(
+            SETTINGS,
+            &settings_vec,
+            "browser = \"x\"\n[restore]\nauto = false\n",
+            &profiles,
+        );
+        assert_eq!(show(&judged_non_table[0].0), "auto");
+        assert!(
+            judged_non_table[0]
+                .1
+                .as_deref()
+                .unwrap()
+                .contains("browser.profile")
+        );
+        assert_eq!(judged_non_table[1], (Value::Bool(false), None));
+
+        // Unreadable Local State reports a problem and falls back to auto.
+        let unreadable = ProfileCache::new(&|| DefaultProfiles::Unreadable {
+            browser: "google-chrome".into(),
+        });
+        let (value, problem) = &judge_selected(
+            SETTINGS,
+            &settings_vec,
+            "[browser]\nprofile = \"Profile 3\"\n",
+            &unreadable,
+        )[0];
+        assert_eq!(show(value), "auto");
+        assert!(
+            problem.as_deref().unwrap().contains("Local State"),
+            "{problem:?}"
+        );
+    }
+
+    #[test]
+    fn unrelated_get_never_queries_browser_and_schema_queries_at_most_once() {
+        let calls = std::cell::Cell::new(0);
+        let load = || {
+            calls.set(calls.get() + 1);
+            fake_profiles()
+        };
+        let restore_idx = SETTINGS
+            .iter()
+            .position(|s| s.key == "restore.auto")
+            .unwrap();
+        let cache = ProfileCache::new(&load);
+        let judged = judge_selected(
+            SETTINGS,
+            &[restore_idx],
+            "[browser]\nprofile = \"Profile 3\"\n[restore]\nauto = false\n",
+            &cache,
+        );
+        assert_eq!(judged[0], (Value::Bool(false), None));
+        assert_eq!(
+            calls.get(),
+            0,
+            "unrelated key must not spawn default-browser or read Local State"
+        );
+
+        let cache = ProfileCache::new(&load);
+        let _ = schema_with(SETTINGS, "[browser]\nprofile = \"Profile 3\"\n", &cache);
+        assert_eq!(calls.get(), 1, "schema queries the browser at most once");
+    }
+
+    #[test]
+    fn browser_profile_edit_writes_and_clears_profile_browser() {
+        let set_p = with_browser_profile(
+            "",
+            Some(&Value::Choice("Profile 3".into())),
+            Some("google-chrome"),
+        )
+        .unwrap();
+        assert_eq!(
+            set_p,
+            "[browser]\nprofile = \"Profile 3\"\nprofile_browser = \"google-chrome\"\n"
+        );
+        let set_auto =
+            with_browser_profile(&set_p, Some(&Value::Choice(AUTO.into())), None).unwrap();
+        assert_eq!(set_auto, "[browser]\nprofile = \"auto\"\n");
+        let unset_all = with_browser_profile(&set_p, None, None).unwrap();
+        assert_eq!(unset_all, "");
+    }
+
+    fn schema_of_broken(profiles: &ProfileCache) -> Vec<Json> {
+        schema_with(SETTINGS, "[restore\nauto = 1\n", profiles)["settings"]
             .as_array()
             .unwrap()
             .clone()

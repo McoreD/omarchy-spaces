@@ -35,12 +35,17 @@ With the sidebar expanded, the gear beside its toggle opens the Settings screen,
 - **Restore**: whether your spaces, the agents' conversations and the browser's windows come back after a restart (see [Restoring your spaces](restore.md)).
 - **Sounds**: whether to play a sound when an agent needs you or finishes unseen.
 - **Tabs**: Like a browser, or Like Omarchy: whether the numbers close up as tabs end, or stay, with 1–5 always on the bar, and whether an empty space ends when you leave it or is kept until you close it (see [Spaces and tabs](spaces-and-tabs.md#tabs)).
+- **Browser**: Open links in: Automatic, or one of the profiles of your default browser (a Chromium-family one), as a list of radio rows. The profiles are read from the browser each time the screen opens, so one you add or rename is there. See [Browser](browser.md#choosing-a-profile).
 
 A switch is a tick box and a choice, where a setting has one, is a list of radio rows. Each change is saved to `~/.config/omarchy-spaces/config.toml` as you make it (`space config set`), leaving the rest of the file as it is, and the screen shows what the file says each time it opens. If a change can't be saved, the reason shows under that setting. If the file has a value that isn't valid for a setting, that setting shows its default with a note, and changing it replaces the bad value; the other settings are read as usual. Up and Down move through the rows (the section titles are skipped) and, in the grid, by a row of icons, with Left and Right moving along it; Space or Enter changes the one under the cursor, a click does too, and Escape or a click outside closes the screen. The list scrolls when it is longer than the screen. `omarchy-shell shell call com.t4t5.spaces settings ''` opens it, or closes it if it's open.
 
 The screen is drawn from `space config schema --json`, so a setting that command lists is on it with nothing else to add. `sounds.done` and `sounds.waiting`, which are paths, are for the config file only.
 
 See [Configuration](configuration.md) for what each setting does, and [`space config`](cli.md#settings) to change them from a script.
+
+## Browser profile
+
+Right-click a space and choose **Browser profile…** to have its links open in one profile of your browser, whatever profile its windows are in. The menu gives way to a list: **Use default** (with what the default is, from Settings, on its right), then the profiles, the space's own ticked. Up and Down, Tab, `j` and `k` move through it as through the menu, Enter picks, and Escape closes. The same is `space browser --profile <folder|name|default> --space <space>`; `home` has no menu, so set its profile with that. See [Browser](browser.md#choosing-a-profile).
 
 ## Icons
 

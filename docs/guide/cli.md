@@ -77,17 +77,17 @@ space config schema --json                     # every setting, with its options
 space config agents                            # Omarchy's agents, as JSON, with whether each is installed
 ```
 
-A setting is its key in `config.toml`, `section.name`: `new_space.open`, `restore.auto`, `restore.agents`, `restore.browsers` and `sounds.enabled`. `sounds.done` and `sounds.waiting` are paths, so they are for the config file only. There are three kinds:
+A setting is its key in `config.toml`, `section.name`: `new_space.open`, `restore.auto`, `restore.agents`, `restore.browsers`, `sounds.enabled`, `tabs.style` and `browser.profile`. `sounds.done` and `sounds.waiting` are paths, so they are for the config file only. There are three kinds:
 
 - a switch (`restore.auto`): `true`, `false`, `on` or `off`.
-- a choice: one of its options, which `schema` lists.
+- a choice: one of its options, which `schema` lists. For `browser.profile` they are `auto` and the profiles of Omarchy's default browser, which change with it: `set` takes a profile's folder (`Profile 3`) or its name (any case), and keeps the folder. A name that two profiles have is an error that lists their folders.
 - a list (`new_space.open`): any of its options, comma-separated, in the order you give, or `none` for the empty list. For `new_space.open` they are `terminal`, `files` and an Omarchy agent's id.
 
 `get` says what Spaces is using: the config's value, else the default. A config that Spaces can't load as a whole, because one value in it isn't valid or it isn't TOML, is not used at all, so every setting is its default (and `get` warns of it) until that is fixed. A `tabs.style` that is neither style doesn't spoil the file: it is read as `browser`, with a warning, and the rest counts.
 
 `set` and `unset` change only that key: the rest of `config.toml`, comments included, stays as it is, a symlinked file is written through, and its mode is kept. A key that isn't a setting, or a value it can't have, is an error and leaves the file as it was. `set` makes `config.toml` if there isn't one; `unset` of a key that isn't in the file does nothing, and a table that it leaves empty goes too (a comment above it stays), unless it has a comment on its own line.
 
-`schema --json` prints `{ "version": 1, "sections": [...], "settings": [...] }`, each setting being `key`, `section`, `section_title`, `label`, `help`, `type` (`bool`, `choice` or `multi`), `default` and `value` (the current one), and for a choice or a list `options` (each `value`, `label` and an `icon` where it has one: a name in the icon theme) an option's `group` where it has one, and for a list `none` (whether the empty list is one of its values) and `groups` (each group's `name` and whether the panel draws it as a `grid`). `value` is what Spaces is using. When the config can't be loaded as a whole, every setting has the default as its `value` and a `problem` saying that Spaces is using the defaults until the file is fixed, and naming the setting at fault; a `tabs.style` that is neither style has `browser` and a `problem` of its own. `set` replaces a bad value. Only the options that can be used are listed: an agent that isn't installed isn't. It is what the [Settings screen](sidebar.md#settings) is drawn from, and it runs `set` for each change.
+`schema --json` prints `{ "version": 1, "sections": [...], "settings": [...] }`, each setting being `key`, `section`, `section_title`, `label`, `help`, `type` (`bool`, `choice` or `multi`), `default` and `value` (the current one), and for a choice or a list `options` (each `value`, `label` and an `icon` where it has one: a name in the icon theme) an option's `group` where it has one, and for a list `none` (whether the empty list is one of its values) and `groups` (each group's `name` and whether the panel draws it as a `grid`). `value` is what Spaces is using. When the config can't be loaded as a whole, every setting has the default as its `value` and a `problem` saying that Spaces is using the defaults until the file is fixed, and naming the setting at fault; a `tabs.style` that is neither style has `browser` and a `problem` of its own, and so has a `browser.profile` that isn't a profile of the browser (it has `auto`). `set` replaces a bad value. Only the options that can be used are listed: an agent that isn't installed isn't. It is what the [Settings screen](sidebar.md#settings) is drawn from, and it runs `set` for each change.
 
 ## Status
 
@@ -104,6 +104,7 @@ By default, `space status` acts on the window it is run from (or the space, when
 
 ```sh
 space browser [<url>]        # a browser window in the space's browser and profile (see browser.md)
+space browser --profile <folder|name|default> [--space <space>]  # which profile a space's links open in (see browser.md)
 space browser --hook          # open links from other apps in the space you are in; --unhook puts Omarchy's entry back
 space ls [--json]            # list spaces with window counts; --json, for scripts, with all there is
 space events                 # a line of JSON each time something changes, for scripts
@@ -132,6 +133,7 @@ A terminal that Spaces opens has `SPACE_ID` set to its space, for when there's n
 `space ls --json` prints `{ version, spaces }`:
 
 - A space has its `tabs`, each with its `id`, for commands, and its `slot`, the number it shows on its `monitor` (`null` for none). It has its `meta` too.
+- `browser_profile` is the folder of the browser profile its links open in, if you chose one for it (`space browser --profile`), else `null`.
 - A terminal's `tab` is its tab's id.
 - `clients` is every window a space has, `home`'s too, by tab and then address, each with its `address`, its `tab` (the id, `null` on a workspace without a number), its `class` (the app) and its `title`, as it is now. Windows on special workspaces aren't listed.
 - `status` is `working`, `waiting` or `null`. Only `space watch`, which follows agents, can tell that one is done, so `space events` says so but `space ls` can't.

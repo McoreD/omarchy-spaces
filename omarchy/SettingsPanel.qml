@@ -531,7 +531,7 @@ PanelWindow {
                 color: item.hot ? Style.hoverStateColor(root.foreground, root.accent) : root.foreground
                 font.family: Style.font.family
                 font.pixelSize: Style.font.body
-                elide: Text.ElideRight
+                elide: item.isOption && item.modelData.type === "choice" ? Text.ElideMiddle : Text.ElideRight
               }
 
               // A switch's help, and why a write of it failed.

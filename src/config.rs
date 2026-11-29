@@ -29,8 +29,49 @@ pub struct Config {
     pub new_space: NewSpace,
     /// How a space's tabs are numbered and shown (`monitors.rs`).
     pub tabs: Tabs,
+    /// Which browser profile links open in (`commands/browser.rs`). A
+    /// non-table value (`browser = "x"`) warns as unknown rather than stopping
+    /// the rest of the config from loading.
+    #[serde(deserialize_with = "browser_or_default")]
+    pub browser: BrowserConfig,
     #[serde(flatten)]
     unknown: Unknown,
+}
+
+/// What the `[browser] profile` setting says for Automatic.
+pub const AUTO: &str = "auto";
+
+/// `[browser]`: where `space browser` opens a page.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct BrowserConfig {
+    /// The folder of the profile (`Default`, `Profile 3`) links open in, or
+    /// `auto` (or nothing) for the profile the space's windows are in. Not
+    /// checked here: a profile that no longer exists is for `space browser`
+    /// to notice, as it opens a page, and for the settings to report, so a
+    /// profile that went never makes the file unreadable.
+    #[serde(deserialize_with = "style_or_nothing")]
+    pub profile: String,
+    /// The browser (`google-chrome`, `brave-browser`, …) that `profile`
+    /// belongs to, or empty when an older or hand-written config omitted it.
+    #[serde(deserialize_with = "style_or_nothing")]
+    pub profile_browser: String,
+    /// Set when `browser` in `config.toml` wasn't a table (e.g. `browser = "x"`),
+    /// so `Config::unknown()` warns about it while the rest of the file loads.
+    #[serde(skip)]
+    not_a_table: bool,
+    #[serde(flatten)]
+    unknown: Unknown,
+}
+
+fn browser_or_default<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BrowserConfig, D::Error> {
+    match toml::Value::deserialize(d)? {
+        table @ toml::Value::Table(_) => Ok(table.try_into().unwrap_or_default()),
+        _ => Ok(BrowserConfig {
+            not_a_table: true,
+            ..BrowserConfig::default()
+        }),
+    }
 }
 
 /// How the tabs of a space are numbered and shown.
@@ -72,7 +113,8 @@ pub struct Tabs {
     unknown: Unknown,
 }
 
-/// The style as written, or nothing (read as `browser`) when it isn't a string.
+/// A string as written, or nothing when it isn't one (`tabs.style`, which is
+/// then read as `browser`; `browser.profile`, as Automatic).
 fn style_or_nothing<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     Ok(match toml::Value::deserialize(d)? {
         toml::Value::String(word) => word,
@@ -201,18 +243,38 @@ impl Config {
         TabStyle::of(&self.tabs.style).unwrap_or_default()
     }
 
+    /// The profile links open in, if one is chosen.
+    pub fn browser_profile(&self) -> Option<&str> {
+        let profile = self.browser.profile.trim();
+        (!profile.is_empty() && !profile.eq_ignore_ascii_case(AUTO)).then_some(profile)
+    }
+
+    /// The browser (`google-chrome`, `brave-browser`, …) that
+    /// [`Self::browser_profile`] belongs to, if recorded. `None` when no
+    /// profile is chosen or when an older/hand-written config omitted it.
+    pub fn browser_profile_browser(&self) -> Option<&str> {
+        self.browser_profile()?;
+        let browser = self.browser.profile_browser.trim();
+        (!browser.is_empty()).then_some(browser)
+    }
+
     /// The settings that aren't ours, as `sounds.bell`.
     fn unknown(&self) -> Vec<String> {
-        [
+        let mut out: Vec<String> = [
             ("", &self.unknown),
             ("restore.", &self.restore.unknown),
             ("sounds.", &self.sounds.unknown),
             ("new_space.", &self.new_space.unknown),
             ("tabs.", &self.tabs.unknown),
+            ("browser.", &self.browser.unknown),
         ]
         .into_iter()
         .flat_map(|(table, unknown)| unknown.keys().map(move |key| format!("{table}{key}")))
-        .collect()
+        .collect();
+        if self.browser.not_a_table {
+            out.push("browser".to_string());
+        }
+        out
     }
 }
 
@@ -452,6 +514,47 @@ mod tests {
         fs::remove_file(&saved).unwrap();
         fs::write(&config, "[tabs\n").unwrap();
         assert_eq!(style(&mut None), TabStyle::Browser);
+    }
+
+    #[test]
+    fn a_browser_profile_is_any_string_and_never_stops_the_file_loading() {
+        let profile = |text: &str| read(text).unwrap().browser_profile().map(str::to_string);
+        assert_eq!(profile(""), None);
+        assert_eq!(profile("[browser]\nprofile = \"auto\"\n"), None);
+        assert_eq!(profile("[browser]\nprofile = \"AUTO\"\n"), None);
+        assert_eq!(profile("[browser]\nprofile = \"\"\n"), None);
+        assert_eq!(
+            profile("[browser]\nprofile = \"Profile 3\"\n"),
+            Some("Profile 3".into())
+        );
+        // Not a profile, or not even a string: Automatic, the rest counts.
+        assert_eq!(profile("[browser]\nprofile = 7\n"), None);
+        let config =
+            read("[browser]\nprofile = \"Profile 99\"\n[restore]\nauto = false\n").unwrap();
+        assert!(!config.restore.auto);
+        let config = read("[browser]\nprofil = \"x\"\n").unwrap();
+        assert_eq!(config.unknown(), ["browser.profil"]);
+        // Bare profile has no browser; with profile_browser, both are read.
+        let bare = read("[browser]\nprofile = \"Profile 3\"\n").unwrap();
+        assert_eq!(bare.browser_profile(), Some("Profile 3"));
+        assert_eq!(bare.browser_profile_browser(), None);
+        let bound =
+            read("[browser]\nprofile = \"Profile 3\"\nprofile_browser = \"google-chrome\"\n")
+                .unwrap();
+        assert_eq!(bound.browser_profile(), Some("Profile 3"));
+        assert_eq!(bound.browser_profile_browser(), Some("google-chrome"));
+        assert!(bound.unknown().is_empty());
+        // Automatic ignores any leftover profile_browser; non-string doesn't break loading.
+        let auto =
+            read("[browser]\nprofile = \"auto\"\nprofile_browser = \"google-chrome\"\n").unwrap();
+        assert_eq!(auto.browser_profile_browser(), None);
+        let bad = read("[browser]\nprofile = \"Profile 3\"\nprofile_browser = 7\n").unwrap();
+        assert_eq!(bad.browser_profile_browser(), None);
+        // A non-table `browser = "x"` warns as unknown and doesn't fail the load.
+        let non_table = read("browser = \"x\"\n[restore]\nauto = false\n").unwrap();
+        assert!(!non_table.restore.auto);
+        assert_eq!(non_table.browser_profile(), None);
+        assert_eq!(non_table.unknown(), ["browser"]);
     }
 
     #[test]

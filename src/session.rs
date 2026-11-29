@@ -65,6 +65,13 @@ pub struct Space {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    /// The folder of the browser profile its links open in, if you chose one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser_profile: Option<String>,
+    /// The browser (`google-chrome`, `brave-browser`, …) that `browser_profile`
+    /// belongs to, if recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser_profile_browser: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub meta: BTreeMap<String, serde_json::Value>,
     /// Whether it's the space you were in.
@@ -217,6 +224,10 @@ fn merge(left: Session, mut saved: Session) -> Session {
         }
         for (tab, name) in left.tabs {
             home.tabs.entry(tab).or_insert(name);
+        }
+        if home.browser_profile.is_none() {
+            home.browser_profile = left.browser_profile;
+            home.browser_profile_browser = left.browser_profile_browser;
         }
     }
     saved.spaces.splice(0..0, spaces);
@@ -865,5 +876,31 @@ mod tests {
             "its window moved along"
         );
         assert_eq!(all.spaces[0].layouts[&2].tiles, Some(Tree::Tile(vec![0])));
+
+        // `home` keeps its browser_profile across a merge: `saved` wins when
+        // it has one, else `left`'s is kept.
+        let mut left = home("/x");
+        left.spaces[0].browser_profile = Some("Profile 3".into());
+        left.spaces[0].browser_profile_browser = Some("google-chrome".into());
+        let saved = home("/y");
+        let merged = merge(left.clone(), saved);
+        assert_eq!(
+            merged.spaces[0].browser_profile.as_deref(),
+            Some("Profile 3")
+        );
+        assert_eq!(
+            merged.spaces[0].browser_profile_browser.as_deref(),
+            Some("google-chrome")
+        );
+
+        let mut saved_with = home("/y");
+        saved_with.spaces[0].browser_profile = Some("Default".into());
+        saved_with.spaces[0].browser_profile_browser = Some("brave-browser".into());
+        let merged = merge(left, saved_with);
+        assert_eq!(merged.spaces[0].browser_profile.as_deref(), Some("Default"));
+        assert_eq!(
+            merged.spaces[0].browser_profile_browser.as_deref(),
+            Some("brave-browser")
+        );
     }
 }

@@ -9,7 +9,8 @@ import qs.Ui
 import "Spaces.mjs" as Spaces
 
 // A space's menu, floating where you right-clicked it in the sidebar: rename
-// it, change its icon, or close it (Spaces.rowActions); or a tab's, where you
+// it, change its icon or browser profile (which the menu gives way to a list
+// of), or close it (Spaces.rowActions); or a tab's, where you
 // right-clicked it on the bar: name it, move it to another space, which
 // MovePicker.qml picks in the menu's place, or close it, which asks first when
 // it has windows (Spaces.tabActions). The sidebar is
@@ -44,6 +45,10 @@ PanelWindow {
   // closes nothing.
   readonly property bool confirming: !!controller && controller.confirmingClose
   onConfirmingChanged: if (confirming) confirm.selectedIndex = 0
+
+  // The menu's list changes to the profiles, and back: the cursor starts again.
+  readonly property bool profiles: !!controller && controller.profileMenu
+  onProfilesChanged: root.current = -1
 
   onVisibleChanged: {
     root.current = -1
@@ -171,7 +176,7 @@ PanelWindow {
               color: item.hot ? Style.hoverStateColor(root.foreground, root.accent) : root.foreground
               font.family: Style.font.family
               font.pixelSize: Style.font.body
-              elide: Text.ElideRight
+              elide: root.profiles ? Text.ElideMiddle : Text.ElideRight
             }
 
             Text {
@@ -179,12 +184,15 @@ PanelWindow {
               anchors.right: parent.right
               anchors.rightMargin: Style.spacing.controlPaddingX
               anchors.verticalCenter: parent.verticalCenter
+              width: Math.min(implicitWidth, Math.round(parent.width * 0.45))
+              horizontalAlignment: Text.AlignRight
               textFormat: Text.PlainText
               text: item.modelData.hint
               color: root.foreground
               opacity: 0.5
               font.family: Style.font.family
               font.pixelSize: Style.font.bodySmall
+              elide: root.profiles ? Text.ElideMiddle : Text.ElideRight
             }
 
             MouseArea {

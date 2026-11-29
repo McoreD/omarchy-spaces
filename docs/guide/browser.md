@@ -16,6 +16,21 @@ Bind it to a key in `~/.config/hypr/bindings.lua`, here in place of Omarchy's ow
 o.rebind("SUPER + SHIFT + B", "Browser in this space", "space browser")
 ```
 
+## Choosing a profile
+
+By default a space keeps to the profile its windows are in. To choose one instead, for every space or for one:
+
+- **For all spaces**: the Settings screen, under Browser, "Open links in", or `space config set browser.profile Work`. `auto` (the default) is the automatic way above.
+- **For one space**: right-click it in the sidebar and choose Browser profile…, or `space browser --profile Work --space <space>`. It is kept with the space, so it comes back with it after a restart (and a space kept empty keeps it), and `space ls --json` shows it as `browser_profile`. `--space` defaults to the space you are in; `home` can have one too. `space browser --profile default` takes it off, so the one for all counts. (`Default` with a capital is the profile of that folder; only the lower-case word `default` is this.)
+
+The space's profile comes first, then the one for all, then Automatic. A chosen profile beats the profile the space's windows are in: a link opens as a tab only in a window of the space that is positively of that profile (told as [below](#links-from-other-apps) by its title), else in a new window of the space with `--profile-directory=<folder>`. It is for Chrome, Chromium, Brave and Edge, when one is Omarchy's default browser; with another, the setting is ignored.
+
+A profile is kept by its folder (`Default`, `Profile 3`) together with the browser it belongs to, and its name and account are read from the browser's `Local State` each time, so renaming a profile in the browser shows at once. If you switch Omarchy's default browser to another Chromium browser, a profile chosen for the previous browser is ignored rather than opening the wrong account: a per-space override for another browser falls through to a valid `[browser] profile` for the current default browser, and otherwise to Automatic. Where two profiles have a name, the Settings screen and the menu add the account in brackets (the folder if it has none). On the command line a name works as long as one profile has it; two is an error that lists their folders to choose from.
+
+If a chosen profile no longer exists (you deleted it in the browser), or a Chromium default browser's `Local State` can't be read, a notification says so, once, and the link opens the automatic way without recreating the deleted folder: it is never dropped. The choice stays until you change it, and takes effect again if the folder comes back.
+
+`space browser --profile` is an option of its own: it sets a profile rather than opening a page, and can't be given a link. The desktop entry's `space browser -- %u` is unaffected, as everything after `--` is a link.
+
 ## Links from other apps
 
 A link you click in another app, a chat say, goes to Omarchy's browser, which adds a tab to the window you used last. That may be in another space, and Hyprland takes you there. To have links open in the space you are in:

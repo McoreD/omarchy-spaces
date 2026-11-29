@@ -45,14 +45,29 @@ Item {
   // while you are in its space.
   property string menuFor: ""
   readonly property var menuRow: menuFor ? rows.find(function(row) { return row.id === menuFor }) || null : null
+  // The space ended while its menu or profile submenu was open.
+  onMenuRowChanged: if (!root.menuRow && root.menuFor) root.closeMenu()
   property string menuTabFor: ""
   readonly property var menuTabAt: root.menuTabFor ? Spaces.findTab(root.now, root.menuTabFor) : null
   readonly property var menuTab: root.menuTabAt ? root.menuTabAt.tab : null
   // Gone to another space, or the tab ended: the menu doesn't come back.
   onMenuTabChanged: if (!root.menuTab && root.menuTabFor) root.closeMenu()
+  // Whether a space's menu has given way to its browser profiles, and what
+  // `space config schema` said of them (Spaces.browserProfileChoices): null
+  // while it is read.
+  property bool profileMenu: false
+  property var profileChoices: null
+  property bool profilesEnded: true
+  property bool profilesStreamDone: true
+  property int profilesExitCode: 0
+  property string profilesStdout: ""
   readonly property var menuActions: root.menuTabFor
     ? Spaces.tabActions(root.menuTab, root.menuTabAt ? root.menuTabAt.monitor : root.here, root.moveTargets.length > 0)
-    : Spaces.rowActions(root.menuRow)
+    : !root.menuRow
+      ? []
+      : root.profileMenu
+        ? Spaces.profileActions(root.profileChoices, root.menuRow.browserProfile, root.menuRow.browserProfileBrowser)
+        : Spaces.rowActions(root.menuRow)
   // Whether the tab's menu has given way to asking whether to close it, and
   // what it asks.
   property bool confirmingClose: false
@@ -296,6 +311,8 @@ Item {
   }
 
   function closeMenu() {
+    root.profileMenu = false
+    root.profileChoices = null
     root.menuFor = ""
     root.menuTabFor = ""
     root.confirmingClose = false
@@ -311,7 +328,66 @@ Item {
     if (id === "close-tab" && root.closeWarning !== "") root.confirmingClose = true
     else if (id === "close-tab") root.closeTab()
     else if (id === "move-tab") root.movingTab = true
+    else if (id === "browser-profile") root.openProfileMenu()
+    else if (id.indexOf("profile:") === 0) root.pickProfile(id.substring(8))
     else root.act(id, root.menuTabFor ? root.menuTab : root.menuRow)
+  }
+
+  // The menu of a space gives way to the profiles of the browser, which
+  // `space config schema` lists.
+  function openProfileMenu() {
+    root.profileChoices = null
+    root.profileMenu = true
+    if (profilesProc.running) return
+    root.profilesEnded = false
+    root.profilesStreamDone = false
+    root.profilesExitCode = -1
+    root.profilesStdout = ""
+    profilesProc.running = true
+  }
+
+  function finishProfiles() {
+    if (!root.profileMenu || !root.profilesEnded) return
+    if (root.profilesExitCode !== 0) {
+      root.profileChoices = Spaces.profileChoicesError(root.profilesExitCode === -1 ? "Couldn't run space" : "Couldn't read profiles")
+      return
+    }
+    if (!root.profilesStreamDone) return
+    root.profileChoices = Spaces.browserProfileChoices(Spaces.parseSchema(root.profilesStdout))
+  }
+
+  // Has the space's links open in a profile, by its folder, or ("") in the
+  // default one.
+  function pickProfile(folder) {
+    var id = root.menuFor
+    root.closeMenu()
+    if (id) root.run(Spaces.profileCommand(id, folder))
+  }
+
+  Process {
+    id: profilesProc
+    command: ["space", "config", "schema", "--json"]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        root.profilesStdout = text
+        root.profilesStreamDone = true
+        root.finishProfiles()
+      }
+    }
+    // If `space` can't start, there is no `exited`: fall back once running
+    // stops so the menu is never stuck on "Loading…".
+    onRunningChanged: if (!profilesProc.running) Qt.callLater(function() {
+      if (root.profilesEnded) return
+      root.profilesEnded = true
+      root.profilesStreamDone = true
+      root.profilesExitCode = -1
+      root.finishProfiles()
+    })
+    onExited: function(code) {
+      root.profilesEnded = true
+      root.profilesExitCode = code
+      root.finishProfiles()
+    }
   }
 
   // Picks a space to send the tab you are on to, from the keyboard; again,

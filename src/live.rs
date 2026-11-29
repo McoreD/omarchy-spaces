@@ -539,6 +539,12 @@ pub struct Row {
     pub named: bool,
     /// The glyph or emoji you picked for its badge, if any.
     pub icon: Option<String>,
+    /// The folder of the browser profile its links open in, if you chose one
+    /// for it.
+    pub browser_profile: Option<String>,
+    /// The browser (`google-chrome`, `brave-browser`, …) that `browser_profile`
+    /// belongs to, if recorded.
+    pub browser_profile_browser: Option<String>,
     /// Opaque external metadata attached to the space.
     pub meta: BTreeMap<String, serde_json::Value>,
     /// The checkout (or folder) its terminal is in. `None` for `home`, and
@@ -709,6 +715,8 @@ pub(crate) fn rows(store: &mut Store, live: Option<&Live>, last: &Last) -> Vec<R
             label,
             named,
             icon,
+            browser_profile: None,
+            browser_profile_browser: None,
             meta,
             folder,
             active: live.is_some_and(|l| l.active.as_deref() == Some(id)),
@@ -751,6 +759,8 @@ pub(crate) fn rows(store: &mut Store, live: Option<&Live>, last: &Last) -> Vec<R
         None,
         home_tabs,
     )];
+    out[0].browser_profile = home_entry.and_then(|e| e.browser_profile.clone());
+    out[0].browser_profile_browser = home_entry.and_then(|e| e.browser_profile_browser.clone());
     for id in ids {
         let terminals = live
             .and_then(|l| l.terminals.get(&id))
@@ -769,6 +779,8 @@ pub(crate) fn rows(store: &mut Store, live: Option<&Live>, last: &Last) -> Vec<R
         let tabs = entry.tabs.clone();
         let mut row = row(&id, label, named, icon, meta, folder, tabs);
         row.kept = kept;
+        row.browser_profile = entry.browser_profile.clone();
+        row.browser_profile_browser = entry.browser_profile_browser.clone();
         out.push(row);
     }
     out
@@ -1072,6 +1084,8 @@ mod tests {
             label: label.into(),
             named: false,
             icon: None,
+            browser_profile: None,
+            browser_profile_browser: None,
             meta: BTreeMap::new(),
             folder: None,
             active: false,

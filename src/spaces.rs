@@ -43,6 +43,15 @@ pub struct Entry {
     /// path, in place of the letters of its name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    /// The folder of the browser profile its links open in (`Default`,
+    /// `Profile 3`), in place of the one for all spaces (`[browser] profile`).
+    /// Not checked until a link opens: the profile may be gone by then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser_profile: Option<String>,
+    /// The browser (`google-chrome`, `brave-browser`, …) that `browser_profile`
+    /// belongs to. Omitted in older files that recorded only the folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser_profile_browser: Option<String>,
     /// Opaque metadata owned by external scripts, plugins, or agents. Persisted
     /// across restarts and left untouched by Spaces.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -521,6 +530,56 @@ mod tests {
             store.get("s2").is_none(),
             "closing, and Hyprland has dropped it"
         );
+    }
+
+    #[test]
+    fn a_browser_profile_is_an_additive_field_that_kept_spaces_keep() {
+        let dir = tempfile::tempdir().unwrap();
+        // A file from before it: no version change, and no field.
+        std::fs::write(
+            dir.path().join("spaces.json"),
+            r#"{"version":1,"next":3,"spaces":{"s1":{"name":"a"},"s2":{"kept":true}}}"#,
+        )
+        .unwrap();
+        let mut store = Store::lock(dir.path()).unwrap();
+        assert_eq!(store.get("s1").unwrap().browser_profile, None);
+        assert_eq!(store.get("s1").unwrap().browser_profile_browser, None);
+        store.entry("s1").browser_profile = Some("Profile 3".into());
+        store.entry("s1").browser_profile_browser = Some("google-chrome".into());
+        store.entry("s2").browser_profile = Some("Default".into());
+        store.entry("s2").browser_profile_browser = Some("google-chrome".into());
+        store.save().unwrap();
+        drop(store);
+        let text = std::fs::read_to_string(dir.path().join("spaces.json")).unwrap();
+        assert!(text.contains("\"version\": 1"), "{text}");
+        assert!(!text.contains("null"), "{text}");
+        // Hyprland has neither now: the kept space and its profile stay.
+        let mut store = Store::lock(dir.path()).unwrap();
+        store.prune(&BTreeSet::new(), false, false, 5);
+        assert!(store.get("s1").is_none());
+        assert_eq!(
+            store.get("s2").unwrap().browser_profile.as_deref(),
+            Some("Default")
+        );
+        assert_eq!(
+            store.get("s2").unwrap().browser_profile_browser.as_deref(),
+            Some("google-chrome")
+        );
+        // An older `space` that doesn't know the field reads the rest.
+        let old: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(old["spaces"]["s1"]["name"], "a");
+        // An older file with only a bare browser_profile (no browser) still reads.
+        std::fs::write(
+            dir.path().join("spaces.json"),
+            r#"{"version":1,"next":3,"spaces":{"s1":{"browser_profile":"Profile 3"}}}"#,
+        )
+        .unwrap();
+        let store = Store::load(dir.path()).unwrap();
+        assert_eq!(
+            store.get("s1").unwrap().browser_profile.as_deref(),
+            Some("Profile 3")
+        );
+        assert_eq!(store.get("s1").unwrap().browser_profile_browser, None);
     }
 
     #[test]

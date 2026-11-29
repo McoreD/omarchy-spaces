@@ -10,6 +10,7 @@
 mod chromium;
 pub(crate) mod desktop;
 mod firefox;
+pub mod profiles;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -219,6 +220,33 @@ pub fn keep(browsers: &[Browser], dir: &Path) {
 /// Whether a browser adapter handles the browser of this desktop entry name.
 pub fn known(name: &str) -> bool {
     ADAPTERS.iter().any(|adapter| (adapter.owns)(name))
+}
+
+/// The profiles of a Chromium-family browser, from its `Local State`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BrowserProfiles {
+    /// Not a Chromium-family browser whose profiles Spaces reads.
+    Unsupported,
+    /// A Chromium-family browser, with the profiles its `Local State` lists.
+    Available(Vec<profiles::Profile>),
+    /// A Chromium-family browser whose `Local State` couldn't be read or parsed.
+    Unreadable,
+}
+
+/// The profiles of the Chromium-family browser of this desktop entry name
+/// (`google-chrome`), as its `Local State` lists them now.
+pub fn profiles_of(name: &str) -> BrowserProfiles {
+    let Some(dir) = chromium::data_dir(name) else {
+        return BrowserProfiles::Unsupported;
+    };
+    let file = dir.join("Local State");
+    match std::fs::read_to_string(file)
+        .ok()
+        .and_then(|text| profiles::parse(&text))
+    {
+        Some(profiles) => BrowserProfiles::Available(profiles),
+        None => BrowserProfiles::Unreadable,
+    }
 }
 
 /// What a browser process has windows of, as its session files note them:

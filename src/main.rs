@@ -132,6 +132,21 @@ enum Cmd {
         /// Put back the `omarchy-browser.desktop` that `--hook` replaced.
         #[arg(long, conflicts_with = "url")]
         unhook: bool,
+        /// Instead of opening a page, have links of the space open in this
+        /// browser profile, by its folder (`Profile 3`) or name, whichever
+        /// profile its windows are in; `default` has them follow `[browser]
+        /// profile` again. For a Chromium-family default browser.
+        #[arg(
+            long,
+            value_name = "PROFILE",
+            allow_hyphen_values = true,
+            conflicts_with_all = ["url", "hook", "unhook"]
+        )]
+        profile: Option<String>,
+        /// With --profile: the space to set it for (defaults to the caller's
+        /// or active space).
+        #[arg(long, value_name = "SPACE", requires = "profile")]
+        space: Option<String>,
     },
     /// Stream space, tab, focus, and agent-status changes as NDJSON lines.
     /// Strictly read-only, safe for scripts, hooks, and agents.
@@ -528,6 +543,11 @@ fn main() -> ExitCode {
         Cmd::Close { space } => commands::close(space),
         Cmd::Restore { file, auto } => commands::restore(file, auto),
         Cmd::Terminal { space, command } => commands::open_terminal(space, command),
+        Cmd::Browser {
+            profile: Some(profile),
+            space,
+            ..
+        } => commands::set_browser_profile(profile, space),
         Cmd::Browser { hook: true, .. } => commands::hook_browser(),
         Cmd::Browser { unhook: true, .. } => commands::unhook_browser(),
         Cmd::Browser { url, .. } => commands::open_browser(url),

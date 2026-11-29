@@ -16,6 +16,9 @@ open = ["terminal"]  # what a new space opens, side by side on its first tab
 [tabs]
 style = "browser"  # "omarchy": tabs keep their numbers, 1-5 always shown, as Omarchy's workspaces do
 
+[browser]
+profile = "auto"  # the browser profile links open in: a folder such as "Profile 3", or "auto" for the one a space's windows are in
+
 [sounds]
 enabled = false   # play a sound when an agent starts waiting for you, or finishes while you aren't looking
 # done = "~/ding.oga"      # your own sounds, in place of the ones it comes with;
@@ -42,6 +45,12 @@ The setting is for a space you open yourself: the `+`, a key bound to `spaces.ne
 ## Tabs
 
 `[tabs] style` is `browser` (the default) or `omarchy`. A browser's tabs are numbered 1, 2, 3, … again as one ends, and a number past the last goes to a new tab after it. Omarchy's keep their numbers, always show 1–5 on the bar (an empty one faded) and go to exactly the number you ask for. [Spaces and tabs](spaces-and-tabs.md#tabs) has the details. A value that is neither gets a warning, and is read as `browser`. Pick it from the Settings screen, or with `space config set tabs.style omarchy`; the change counts at once, in the bar, the keys and the commands.
+
+## Browser profile
+
+`[browser] profile` is the profile `space browser` opens links in, for every space that hasn't one of its own. It is the profile's *folder* in the browser's data (`Default`, `Profile 3`), not its name, so renaming a profile in the browser changes nothing here. `auto`, or nothing, is the default: the profile the space's windows are in. Pick it on the Settings screen, under Browser, "Open links in", or with `space config set browser.profile Work`. [Browser](browser.md#choosing-a-profile) has what it does.
+
+A profile that isn't there (it was deleted in the browser) never stops the file loading: that setting alone has a `problem`, and links open the automatic way.
 
 ## Terminal
 

@@ -68,6 +68,8 @@ export function parseState(text) {
         label: typeof row.label === "string" && row.label ? row.label : row.id,
         named: row.named === true,
         icon: typeof row.icon === "string" ? row.icon : "",
+        browserProfile: typeof row.browser_profile === "string" ? row.browser_profile : "",
+        browserProfileBrowser: typeof row.browser_profile_browser === "string" ? row.browser_profile_browser : "",
         folder: typeof row.folder === "string" ? row.folder : "",
         meta: plainObject(row.meta),
         active: row.active === true,
@@ -281,6 +283,7 @@ export function rowActions(row) {
   if (row.icon) {
     actions.push({ id: "clear-icon", icon: "\u{f00e2}", label: "Remove icon", enabled: true, hint: "", separatorBefore: false })
   }
+  actions.push({ id: "browser-profile", icon: "\u{f059f}", label: "Browser profile…", enabled: true, hint: "", separatorBefore: false })
   actions.push({
     id: "close",
     icon: "\u{f0156}",
@@ -290,6 +293,62 @@ export function rowActions(row) {
     separatorBefore: true,
   })
   return actions
+}
+
+// What the "Browser profile" menu of a space offers, from `space config
+// schema --json`'s list of settings (`parseSchema`): the profiles of the
+// browser, as the `browser.profile` setting lists them after Automatic, and
+// what the profile for all spaces is called. Always something, so the menu
+// has no wait that never ends: with no profiles to find, none are offered.
+export function browserProfileChoices(settings) {
+  const setting = settings.find(function(s) { return s.key === "browser.profile" })
+  if (!setting) return { options: [], defaultLabel: "Automatic", browser: "" }
+  const options = setting.options.filter(function(option) { return option.value !== "auto" })
+  const chosen = options.find(function(option) { return option.value === setting.value })
+  return {
+    options: options.map(function(o) { return { value: o.value, label: o.label } }),
+    defaultLabel: chosen ? chosen.label : "Automatic",
+    browser: typeof setting.browser === "string" ? setting.browser : "",
+  }
+}
+
+// Error state for the "Browser profile" menu when `space config schema` failed
+// or couldn't run, so it shows a failure instead of flashing "No profiles".
+export function profileChoicesError(message) {
+  return { options: [], defaultLabel: "Automatic", browser: "", error: String(message || "Couldn't read profiles") }
+}
+
+// The "Browser profile" menu of a space whose profile is `current` ("" for
+// none), belonging to `currentBrowser` ("" when unrecorded): use the default
+// one, or a profile, the current one ticked. When `currentBrowser` is recorded
+// and doesn't match the current default browser (`choices.browser`), nothing
+// is ticked and "Use default" is offered so another browser's profile is never
+// ticked as active. Its ids are "profile:" and the folder. `choices` is
+// `browserProfileChoices`' result, or null while it is being read.
+export function profileActions(choices, current, currentBrowser) {
+  const tick = (on) => (on ? "\u{f012c}" : "")
+  if (!choices) return [{ id: "loading", icon: "", label: "Loading…", enabled: false, hint: "", separatorBefore: false }]
+  const recordedBrowser = typeof currentBrowser === "string" ? currentBrowser : ""
+  const activeBrowser = typeof choices.browser === "string" ? choices.browser : ""
+  const wrongBrowser = !!current && !!recordedBrowser && recordedBrowser !== activeBrowser
+  const actions = [
+    { id: "profile:", icon: tick(!current), label: "Use default", enabled: true, hint: choices.defaultLabel, separatorBefore: false },
+  ]
+  choices.options.forEach(function(option, i) {
+    actions.push({ id: "profile:" + option.value, icon: tick(!wrongBrowser && option.value === current), label: option.label, enabled: true, hint: "", separatorBefore: i === 0 })
+  })
+  if (choices.error) {
+    actions.push({ id: "error", icon: "", label: String(choices.error), enabled: false, hint: "", separatorBefore: true })
+  } else if (choices.options.length === 0) {
+    actions.push({ id: "none", icon: "", label: "No profiles to choose from", enabled: false, hint: "", separatorBefore: true })
+  }
+  return actions
+}
+
+// The command that has a space's links open in the profile with this folder,
+// or ("") in the default one again.
+export function profileCommand(space, folder) {
+  return ["space", "browser", "--profile", folder === "" ? "default" : folder, "--space", space]
 }
 
 // A tab's right-click menu on the bar, of its monitor (`model`): name it, as
@@ -1103,6 +1162,7 @@ export function parseSchema(text) {
       options: options,
       groups: groups,
       problem: String(entry.problem || ""),
+      browser: typeof entry.browser === "string" ? entry.browser : "",
       initial: entry.default,
       value: sanitize(type, entry.value),
     })

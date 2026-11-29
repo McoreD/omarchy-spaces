@@ -33,6 +33,12 @@ pub(crate) struct Space {
     pub named: bool,
     /// The glyph or emoji you picked for its badge, if any.
     pub icon: Option<String>,
+    /// The folder of the browser profile its links open in, if you chose one
+    /// for it (`space browser --profile`); `null` for the default.
+    pub browser_profile: Option<String>,
+    /// The browser (`google-chrome`, `brave-browser`, …) that `browser_profile`
+    /// belongs to, if recorded; `null` for none or legacy bare entries.
+    pub browser_profile_browser: Option<String>,
     /// Opaque external metadata attached to the space.
     pub meta: BTreeMap<String, serde_json::Value>,
     /// The checkout (or folder) its terminal is in. `null` for `home`, and
@@ -125,6 +131,8 @@ fn space(row: &Row, hyprland: Option<(&Snapshot, &Live)>) -> Space {
         label: row.label.clone(),
         named: row.named,
         icon: row.icon.clone(),
+        browser_profile: row.browser_profile.clone(),
+        browser_profile_browser: row.browser_profile_browser.clone(),
         meta: row.meta.clone(),
         folder: row.folder.clone(),
         active: row.active,
