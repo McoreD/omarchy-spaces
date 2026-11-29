@@ -4852,7 +4852,7 @@ fn a_bad_value_means_the_defaults_for_every_setting_and_is_fixable() {
     env.write_config("[sounds]\nenabled = \"yes\"\n[restore]\nauto = false\n");
     let schema: Value = serde_json::from_str(&env.ok(&["config", "schema", "--json"])).unwrap();
     let settings = schema["settings"].as_array().unwrap();
-    assert_eq!(settings.len(), 7);
+    assert_eq!(settings.len(), 8);
     // Spaces can't load the file, so it uses the defaults: so does the panel.
     for setting in settings {
         assert_eq!(setting["value"], setting["default"], "{setting}");
@@ -4911,11 +4911,12 @@ fn config_get_with_no_key_lists_every_setting() {
     assert!(lines.contains("new_space.open = terminal\n"), "{lines}");
     assert!(lines.contains("tabs.style = browser"), "{lines}");
     assert!(lines.contains("browser.profile = auto"), "{lines}");
-    assert_eq!(lines.lines().count(), 7, "{lines}");
+    assert_eq!(lines.lines().count(), 8, "{lines}");
     let all: Value = serde_json::from_str(&env.ok(&["config", "get", "--json"])).unwrap();
     assert_eq!(all["restore.browsers"], false);
     assert_eq!(all["new_space.open"], json!(["terminal"]));
-    assert_eq!(all.as_object().unwrap().len(), 7);
+    assert_eq!(all.as_object().unwrap().len(), 8);
+    assert_eq!(all["search.windows"], false);
 }
 
 #[test]
@@ -4967,6 +4968,7 @@ fn config_schema_lists_every_setting_with_its_value() {
             "restore.browsers",
             "sounds.enabled",
             "tabs.style",
+            "search.windows",
             "browser.profile"
         ]
     );

@@ -16,6 +16,9 @@ open = ["terminal"]  # what a new space opens, side by side on its first tab
 [tabs]
 style = "browser"  # "omarchy": tabs keep their numbers, 1-5 always shown, as Omarchy's workspaces do
 
+[search]
+windows = false   # the sidebar's space search lists windows too, by title or app, under their space
+
 [browser]
 profile = "auto"  # the browser profile links open in: a folder such as "Profile 3", or "auto" for the one a space's windows are in
 
@@ -45,6 +48,10 @@ The setting is for a space you open yourself: the `+`, a key bound to `spaces.ne
 ## Tabs
 
 `[tabs] style` is `browser` (the default) or `omarchy`. A browser's tabs are numbered 1, 2, 3, … again as one ends, and a number past the last goes to a new tab after it. Omarchy's keep their numbers, always show 1–5 on the bar (an empty one faded) and go to exactly the number you ask for. [Spaces and tabs](spaces-and-tabs.md#tabs) has the details. A value that is neither gets a warning, and is read as `browser`. Pick it from the Settings screen, or with `space config set tabs.style omarchy`; the change counts at once, in the bar, the keys and the commands.
+
+## Search
+
+`[search] windows` is off by default: finding a space (`spaces.find_space()`) searches the spaces' names alone. On, it lists the windows whose title or app matches too, each under its space. A space whose name matches comes before a space that is listed only for its windows, so a window never outranks the space you meant. Enter on a window focuses it, as finding a window does, and Enter on a space goes to the space. Finding a window (`spaces.find_window()`) lists windows either way. Pick it on the Settings screen, under General, "Space search finds windows too", or with `space config set search.windows true`; the next search uses it. [Sidebar](sidebar.md#searching) has what the list looks like.
 
 ## Browser profile
 

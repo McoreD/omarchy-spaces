@@ -235,22 +235,58 @@ export function windowRows(rows, query) {
     })
   })
   found.sort((a, b) => b.matched - a.matched || a.index - b.index || a.at - b.at)
-  return found.map((entry) => ({
-    id: "window:" + entry.client.address,
+  return found.map((entry) => windowItem(entry.row, entry.client))
+}
+
+// One window as an item of the sidebar's list (see `windowRows`).
+function windowItem(row, client) {
+  return {
+    id: "window:" + client.address,
     window: true,
-    space: entry.row.id,
-    spaceLabel: entry.row.label,
-    address: entry.client.address,
-    tab: entry.client.tab,
-    slot: entry.client.slot,
-    title: entry.client.title,
-    app: entry.client.class,
-    label: entry.client.title || entry.client.class,
+    space: row.id,
+    spaceLabel: row.label,
+    address: client.address,
+    tab: client.tab,
+    slot: client.slot,
+    title: client.title,
+    app: client.class,
+    label: client.title || client.class,
     icon: "",
     active: false,
     leftAt: 0,
     status: "",
-  }))
+  }
+}
+
+// What the sidebar lists in a space search when `search.windows` is on: the
+// spaces that match `query`, each followed by its windows that match (title or
+// app, scored as a name is, best first). A space whose own name matches comes
+// before every space that matches only through a window, so a window can't
+// outrank the space you meant; each group is in order of its best score, then
+// of the spaces. A space whose name doesn't match is listed for its windows
+// alone. Windows are items as in `windowRows`. With no query, the rows as
+// `filterRows` has them, and no windows.
+export function searchRows(rows, query) {
+  const q = String(query || "").trim()
+  if (!q) return rows.slice()
+  const named = []
+  const viaWindow = []
+  rows.forEach((row, index) => {
+    const windows = (Array.isArray(row.clients) ? row.clients : [])
+      .map((client, at) => ({ client, at, score: Math.max(score(q, client.title), score(q, client.class)) }))
+      .filter((entry) => entry.score >= 0)
+      .sort((a, b) => b.score - a.score || a.at - b.at)
+    const byName = score(q, row.label)
+    if (byName >= 0) named.push({ row, index, best: byName, windows })
+    else if (windows.length > 0) viaWindow.push({ row, index, best: windows[0].score, windows })
+  })
+  const order = (a, b) => b.best - a.best || a.index - b.index
+  const out = []
+  for (const entry of named.sort(order).concat(viaWindow.sort(order))) {
+    out.push(entry.row)
+    for (const found of entry.windows) out.push(windowItem(entry.row, found.client))
+  }
+  return out
 }
 
 // Whether two lists of what the sidebar shows would look the same. A row's
@@ -1184,6 +1220,11 @@ export function schemaValues(settings) {
   const values = {}
   settings.forEach(function(setting) { values[setting.key] = setting.value })
   return values
+}
+
+// What `space config get` says of a switch: true only for "true".
+export function parseFlag(text) {
+  return String(text || "").trim() === "true"
 }
 
 // The panel's pages, in order: the title of each `page` the settings name,

@@ -91,7 +91,7 @@ Item {
   // screens keep the spaces.
   readonly property bool searchHere: !!root.sidebar.screen && !!root.screen
     && root.sidebar.screen.name === root.screen.name
-  readonly property var listRows: root.sidebar.windowSearch && !root.searchHere ? root.sidebar.rows : root.sidebar.shownRows
+  readonly property var listRows: root.sidebar.listsWindows && !root.searchHere ? root.sidebar.rows : root.sidebar.shownRows
   // How much its text shows: all of it while the sidebar is expanded on this
   // screen, none of it otherwise, fading quickly between, so the rail is
   // icons alone.
@@ -387,7 +387,7 @@ Item {
           id: rowItem
           required property var modelData
           required property int index
-          readonly property bool selected: (!root.sidebar.windowSearch || root.searchHere) && index === root.sidebar.selectedIndex
+          readonly property bool selected: (!root.sidebar.listsWindows || root.searchHere) && index === root.sidebar.selectedIndex
           // Its name is being typed.
           readonly property bool renaming: !!root.controller && root.controller.renaming !== "" && root.controller.renaming === modelData.id
           readonly property bool menuOpen: !!root.controller && root.controller.menuFor !== "" && root.controller.menuFor === modelData.id
@@ -606,7 +606,8 @@ Item {
           Item {
             visible: rowItem.isWindow
             anchors.fill: parent
-            anchors.leftMargin: root.textX
+            // Under its space, so set in, when the space is listed above it.
+            anchors.leftMargin: root.textX + (root.sidebar.combinedSearch ? Style.spacing.md : 0)
             anchors.rightMargin: Style.spacing.rowPaddingX
             opacity: root.textShown
 
@@ -746,7 +747,7 @@ Item {
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.Wrap
         textFormat: Text.PlainText
-        text: root.sidebar.error !== "" ? root.sidebar.error : (root.sidebar.windowSearch ? "No window matches “" : "No space matches “") + root.sidebar.filterText + "”"
+        text: root.sidebar.error !== "" ? root.sidebar.error : (root.sidebar.windowSearch ? "No window matches “" : root.sidebar.combinedSearch ? "No space or window matches “" : "No space matches “") + root.sidebar.filterText + "”"
         color: root.foreground
         opacity: 0.7
         font.family: root.fontFamily
@@ -842,7 +843,7 @@ Item {
           anchors.left: parent.left
           anchors.verticalCenter: parent.verticalCenter
           textFormat: Text.PlainText
-          text: root.sidebar.windowSearch ? "Search windows" : "Search"
+          text: root.sidebar.windowSearch ? "Search windows" : root.sidebar.combinedSearch ? "Search spaces and windows" : "Search"
           color: root.foreground
           opacity: 0.4
           font.family: root.fontFamily

@@ -194,6 +194,7 @@ pub const SECTIONS: &[Section] = &[
     ("restore", "Restore", "General"),
     ("sounds", "Sounds", "General"),
     ("tabs", "Tabs", "General"),
+    ("search", "Search", "General"),
     ("browser", "Browser", "Browser"),
 ];
 
@@ -265,6 +266,14 @@ pub static SETTINGS: &[Setting] = &[
         kind: Kind::Choice(TAB_STYLES),
         default: Initial::Choice("browser"),
         get: |config| Value::Choice(config.tabs.style.clone()),
+    },
+    Setting {
+        key: "search.windows",
+        label: "Space search finds windows too",
+        help: "Find space also lists windows by title or app, under their space. Find window always does.",
+        kind: Kind::Bool,
+        default: Initial::Bool(false),
+        get: |config| Value::Bool(config.search.windows),
     },
     Setting {
         key: "browser.profile",
@@ -1020,6 +1029,21 @@ mod tests {
                 pages.push(page);
             }
         }
+    }
+
+    #[test]
+    fn the_space_search_finds_windows_only_when_asked() {
+        let setting = find("search.windows").unwrap();
+        assert!(matches!(setting.kind, Kind::Bool));
+        assert_eq!(setting.default.value(), Value::Bool(false));
+        assert_eq!((setting.get)(&Config::default()), Value::Bool(false));
+        let section = SECTIONS.iter().find(|s| s.0 == "search").unwrap();
+        assert_eq!((section.1, section.2), ("Search", "General"));
+        let value = parse(setting, "on").unwrap();
+        assert_eq!(value, Value::Bool(true));
+        let text = with_value("", "search", "windows", Some(&value)).unwrap();
+        let config: Config = toml::from_str(&text).unwrap();
+        assert_eq!((setting.get)(&config), Value::Bool(true), "{text}");
     }
 
     #[test]

@@ -128,6 +128,11 @@ Item {
   // Quickshell says it stopped running but never that it exited.
   property bool schemaEnded: true
 
+  // Whether the space search lists windows too (`search.windows`): read as
+  // the shell starts, as each search starts, and as the Settings screen
+  // changes it, so a change applies at once.
+  property bool searchWindows: false
+
   readonly property string home: Quickshell.env("HOME") || ""
   // The colours spaces' badges take, from the theme's colors.toml.
   property var palette: Spaces.DEFAULT_PALETTE
@@ -225,6 +230,7 @@ Item {
     var setting = root.settingNamed(key)
     if (!setting) return
     var value = Spaces.toggled(setting, root.settingsValues[key], optionValue)
+    if (key === "search.windows") root.searchWindows = value === true
     var values = {}
     Object.keys(root.settingsValues).forEach(function(other) { values[other] = root.settingsValues[other] })
     values[key] = value
@@ -278,6 +284,7 @@ Item {
         root.settingsList = list
         if (!Spaces.sameItems(pages, root.settingsPages)) root.settingsPages = pages
         root.settingsValues = Spaces.schemaValues(list)
+        if (root.settingsValues["search.windows"] !== undefined) root.searchWindows = root.settingsValues["search.windows"] === true
         // The same rows stay as they are, so the view doesn't move.
         if (!Spaces.sameItems(items, root.settingsItems)) root.settingsItems = items
         if (page !== root.settingsPage) root.settingsPage = page
@@ -309,7 +316,27 @@ Item {
       console.warn("omarchy-spaces: space config set " + key + " failed: " + why)
       root.fail(key, why || "Couldn't save the setting")
     }
-    if (!root.writeNext()) root.readSettings()
+    if (!root.writeNext()) {
+      root.readSettings()
+      root.readSearchSetting()
+    }
+  }
+
+  // Reads `search.windows` from the config. A read that is already running
+  // is left to finish: the next search starts another.
+  function readSearchSetting() {
+    if (searchProc.running) return
+    searchProc.running = true
+  }
+
+  Component.onCompleted: root.readSearchSetting()
+
+  Process {
+    id: searchProc
+    command: ["space", "config", "get", "search.windows"]
+    stdout: StdioCollector {
+      onStreamFinished: root.searchWindows = Spaces.parseFlag(text)
+    }
   }
 
   Process {

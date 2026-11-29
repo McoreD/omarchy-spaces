@@ -29,6 +29,8 @@ pub struct Config {
     pub new_space: NewSpace,
     /// How a space's tabs are numbered and shown (`monitors.rs`).
     pub tabs: Tabs,
+    /// What the sidebar's search finds (the QML reads it).
+    pub search: Search,
     /// Which browser profile links open in (`commands/browser.rs`). A
     /// non-table value (`browser = "x"`) warns as unknown rather than stopping
     /// the rest of the config from loading.
@@ -192,6 +194,17 @@ pub struct Sounds {
     unknown: Unknown,
 }
 
+/// `[search]`: what the sidebar's space search finds.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Search {
+    /// Whether the space search lists windows too, under their space. Off, it
+    /// finds spaces by name alone; the window search always finds windows.
+    pub windows: bool,
+    #[serde(flatten)]
+    unknown: Unknown,
+}
+
 impl Config {
     /// Reads the config file, or the defaults when there is none.
     pub fn load() -> Result<Self> {
@@ -266,6 +279,7 @@ impl Config {
             ("sounds.", &self.sounds.unknown),
             ("new_space.", &self.new_space.unknown),
             ("tabs.", &self.tabs.unknown),
+            ("search.", &self.search.unknown),
             ("browser.", &self.browser.unknown),
         ]
         .into_iter()
@@ -400,6 +414,7 @@ mod tests {
         let restore = config.restore;
         assert!(restore.auto && restore.agents && restore.browsers);
         assert!(!config.sounds.enabled, "no new noises unless you ask");
+        assert!(!config.search.windows, "space search finds names only");
     }
 
     #[test]
