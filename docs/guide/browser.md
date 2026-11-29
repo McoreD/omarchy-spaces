@@ -47,7 +47,7 @@ Which space is yours is that of the app's window: the nearest ancestor of `space
 
 `home` is the same: its browser window gets the tab, else a new window opens in the default browser. Only a default browser Spaces doesn't know is left to Omarchy's launcher.
 
-Chromium, Chrome, Brave and Edge do this through their last active window. Firefox opens it with `--new-tab`, in its most recent window.
+Chromium, Chrome and Brave do this through their last active window. Edge links always get a new window, as Spaces doesn't read its titles yet. Firefox opens the tab with `--new-tab`, in its most recent window.
 
 A link is never dropped. If Spaces can't tell where you are, as without Hyprland, `omarchy-launch-browser` opens it in your real default browser. If that can't either (the default browser is `omarchy-browser.desktop`, or an entry that runs `space`, which would only send it back here), a notification says so: choose a real one with `omarchy default browser`.
 
