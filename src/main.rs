@@ -45,7 +45,12 @@ enum Cmd {
     /// Go to a space where you left it.
     Go {
         /// What it's called, or its id; 'home' for the plain workspaces.
-        space: String,
+        #[arg(required_unless_present = "nth")]
+        space: Option<String>,
+        /// The space N places down the sidebar instead, `home` being 0. Past
+        /// the last one, nothing happens.
+        #[arg(long, value_name = "N", conflicts_with = "space")]
+        nth: Option<usize>,
         /// Leave the pointer where it is, rather than move it to the window
         /// you land on, as Omarchy has Hyprland do: for a click on the sidebar.
         #[arg(long)]
@@ -409,7 +414,14 @@ fn main() -> ExitCode {
             command,
         }),
         Cmd::Current { json } => commands::current(json),
-        Cmd::Go { space, no_warp } => commands::go(space, no_warp),
+        Cmd::Go {
+            space,
+            nth,
+            no_warp,
+        } => match nth {
+            Some(n) => commands::go_nth(n, no_warp),
+            None => commands::go(space.unwrap_or_default(), no_warp),
+        },
         Cmd::Next => commands::step(true),
         Cmd::Prev => commands::step(false),
         Cmd::Ls { json } => commands::ls(json),

@@ -2072,6 +2072,37 @@ fn go_finds_spaces_by_id_or_by_what_they_are_called() {
 }
 
 #[test]
+fn go_nth_picks_spaces_in_sidebar_order() {
+    let env = Env::new();
+    env.add_terminal("s1:1", &env.dir("ren"));
+    env.add_terminal("s2:3", &env.dir("mail"));
+    env.set_active("1");
+
+    env.ok(&["go", "--nth", "2"]);
+    assert_eq!(env.active(), "s2:3");
+    env.ok(&["go", "--nth", "1"]);
+    assert_eq!(env.active(), "s1:1");
+    env.ok(&["go", "--nth", "0"]);
+    assert_eq!(env.active(), "1");
+
+    // Past the last space, nothing happens.
+    env.ok(&["go", "--nth", "9"]);
+    assert_eq!(env.active(), "1");
+
+    // `--no-warp` applies to `--nth` as well.
+    let _ = env.dispatched();
+    let _ = env.evaluated();
+    env.ok(&["go", "--nth", "1", "--no-warp"]);
+    assert_eq!(env.active(), "s1:1");
+    assert!(env.dispatched().is_empty());
+    assert_eq!(env.evaluated().len(), 1);
+
+    // `--nth` and a space name rule each other out, and one of them is required.
+    env.fails(&["go", "s1", "--nth", "1"]);
+    env.fails(&["go"]);
+}
+
+#[test]
 fn next_and_prev_move_down_and_up_the_spaces_wrapping_around() {
     let env = Env::new();
     env.add_terminal("s1:1", &env.dir("ren"));
