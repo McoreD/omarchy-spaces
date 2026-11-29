@@ -23,6 +23,9 @@ pub struct Config {
     pub restore: Restore,
     /// The sounds when an agent needs you (`sound.rs`).
     pub sounds: Sounds,
+    /// What the sidebar's space search finds (the QML reads it from `space
+    /// watch`).
+    pub search: Search,
     #[serde(flatten)]
     unknown: Unknown,
 }
@@ -67,6 +70,17 @@ pub struct Sounds {
     unknown: Unknown,
 }
 
+/// `[search]`: what the sidebar's space search finds.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Search {
+    /// Whether the space search lists windows too, under their space. Off, it
+    /// finds spaces by name alone; the window search always finds windows.
+    pub windows: bool,
+    #[serde(flatten)]
+    unknown: Unknown,
+}
+
 impl Config {
     /// Reads the config file, or the defaults when there is none.
     pub fn load() -> Result<Self> {
@@ -106,6 +120,7 @@ impl Config {
             ("", &self.unknown),
             ("restore.", &self.restore.unknown),
             ("sounds.", &self.sounds.unknown),
+            ("search.", &self.search.unknown),
         ]
         .into_iter()
         .flat_map(|(table, unknown)| unknown.keys().map(move |key| format!("{table}{key}")))
@@ -131,6 +146,17 @@ mod tests {
         let restore = config.restore;
         assert!(restore.auto && restore.agents && restore.browsers);
         assert!(!config.sounds.enabled, "no new noises unless you ask");
+        assert!(!config.search.windows, "space search finds names only");
+    }
+
+    #[test]
+    fn reads_search() {
+        assert!(read("[search]\nwindows = true\n").unwrap().search.windows);
+        assert!(!read("[search]\n").unwrap().search.windows);
+        let config = read("[search]\nwindows = true\nfuzzy = 1\n").unwrap();
+        assert!(config.search.windows);
+        assert_eq!(config.unknown(), ["search.fuzzy"]);
+        assert!(read("[search]\nwindows = \"yes\"\n").is_err());
     }
 
     #[test]

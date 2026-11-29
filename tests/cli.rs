@@ -2920,6 +2920,23 @@ fn places(state: &Value) -> (Vec<(String, String)>, Vec<String>) {
 }
 
 #[test]
+fn watch_says_whether_the_space_search_lists_windows_as_the_config_says() {
+    for (config, expected) in [
+        ("", false),
+        ("[search]\nwindows = false\n", false),
+        ("[search]\nwindows = true\n", true),
+    ] {
+        let env = Env::new();
+        env.write_config(config);
+        env.add_window("s1:1");
+        env.set_active("s1:1");
+        let state = Watch::start(&env).settled(Duration::from_millis(400));
+        assert_eq!(state["search_windows"], expected, "{config:?}");
+        assert_eq!(state["version"], 2, "a new field, no new version");
+    }
+}
+
+#[test]
 fn watch_shows_where_you_are_after_switching_quickly() {
     let env = Env::new();
     env.add_window("s1:1");

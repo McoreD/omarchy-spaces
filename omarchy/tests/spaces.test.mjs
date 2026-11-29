@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 
-import { cursorIndex, EMPTY, fileUrl, filterIcons, gridMove, isGlyph, isImageIcon, isVersionError, needsUpdate, parseEmojis, parseGlyphs, parseManifestVersion, badgeColor, parseBarEntry, pluginSettings, sidebarSlot, widgetWidths, tabsSlot, expandPath, customModuleUrl, headerOnBar, numeralFor, publicSpace, publicSpaceRow, publicTab, publicTerminal, closeTabWarning, fairCap, barLook, DEFAULT_PALETTE, monogram, themePalette, ease, filterRows, windowRows, sameRows, gapLeft, findTab, focusedMonitor, initialIndex, monitorNamed, nameInput, ordered, orderSettled, parseState, recessAlpha, renameCommand, rowActions, score, stepAction, statusColors, tabActions, windowMotion, startsDrag, dropIndex, dragShift, moveRow, tabDragOffset, tabDropIndex, reorderTabs, sameTabs, tabCells, tabGaps, tabShifts } from "../Spaces.mjs"
+import { cursorIndex, EMPTY, fileUrl, filterIcons, gridMove, isGlyph, isImageIcon, isVersionError, needsUpdate, parseEmojis, parseGlyphs, parseManifestVersion, badgeColor, parseBarEntry, pluginSettings, sidebarSlot, widgetWidths, tabsSlot, expandPath, customModuleUrl, headerOnBar, numeralFor, publicSpace, publicSpaceRow, publicTab, publicTerminal, closeTabWarning, fairCap, barLook, DEFAULT_PALETTE, monogram, themePalette, ease, filterRows, windowRows, searchRows, sameRows, gapLeft, findTab, focusedMonitor, initialIndex, monitorNamed, nameInput, ordered, orderSettled, parseState, recessAlpha, renameCommand, rowActions, score, stepAction, statusColors, tabActions, windowMotion, startsDrag, dropIndex, dragShift, moveRow, tabDragOffset, tabDropIndex, reorderTabs, sameTabs, tabCells, tabGaps, tabShifts } from "../Spaces.mjs"
 
 // A line of `space watch`, with a tab on each of two monitors.
 const line = (spaces, more) => JSON.stringify({ version: 2, space: "0.1.0", focused: "eDP-1", monitors: [
@@ -234,6 +234,62 @@ test("the list only changes when what it shows does", () => {
   const meta = (value) => rows.map((r) => ({ ...r, meta: { clients: value } }))
   assert.equal(sameRows(filterRows(meta(1), ""), filterRows(meta(1), "")), true)
   assert.equal(sameRows(filterRows(meta(1), ""), filterRows(meta(2), "")), false)
+})
+
+test("a combined search puts spaces whose name matches above those matched only by a window", () => {
+  const rows = withWindows()
+  // s3's name matches; s1 and s2 only have windows that do. The window of s1
+  // is an app match (a prefix), better than s2's title, but the name wins.
+  const shown = searchRows(rows, "antigravity")
+  assert.deepEqual(shown.map((item) => item.id), ["s3", "s1", "window:0x3", "s2", "window:0x4"])
+  assert.equal(shown[0].window, undefined, "a space is a row of its own")
+  assert.equal(shown[2].window, true)
+  assert.equal(shown[2].space, "s1")
+  // A weak name match (letters in order) still beats a perfect window match.
+  const weak = rowsOf([
+    { id: "a", label: "x", clients: [{ address: "0x1", class: "foot", title: "build" }] },
+    { id: "b", label: "bxuxild", clients: [] },
+  ])
+  assert.deepEqual(searchRows(weak, "build").map((item) => item.id), ["b", "a", "window:0x1"])
+  // A space whose name matches also lists its matching windows, best first.
+  const both = rowsOf([{ id: "s1", label: "build", clients: [
+    { address: "0x1", class: "foot", title: "my build" },
+    { address: "0x2", class: "foot", title: "build log" },
+    { address: "0x3", class: "foot", title: "zsh" },
+  ] }])
+  assert.deepEqual(searchRows(both, "build").map((item) => item.id), ["s1", "window:0x2", "window:0x1"])
+  // Windows carry the same fields as in a window search.
+  assert.deepEqual(searchRows(rows, "plan")[1], windowRows(rows, "plan")[0])
+  // Nothing matches, nothing is listed; no query is the plain rows.
+  assert.deepEqual(searchRows(rows, "zzzz"), [])
+  assert.deepEqual(searchRows(rows, "  ").map((r) => r.id), filterRows(rows, "").map((r) => r.id))
+  assert.ok(searchRows(rows, "").every((r) => r.window === undefined))
+  // The cursor starts on the best: the space you named.
+  assert.equal(cursorIndex(shown, "antigravity", ""), 0)
+})
+
+test("the config only changes what a space search lists", () => {
+  const rows = withWindows()
+  // Off, the sidebar lists filterRows: names only, no windows.
+  assert.deepEqual(filterRows(rows, "plan").map((r) => r.id), [])
+  assert.deepEqual(searchRows(rows, "plan").map((r) => r.id), ["s1", "window:0x3"])
+  // Windows are the same items as the window search's, so Enter focuses them.
+  assert.equal(searchRows(rows, "plan")[1].address, "0x3")
+  // Turning it on or off changes the list; a retitled window only matters on.
+  assert.equal(sameRows(filterRows(rows, "ren"), searchRows(rows, "ren")), true, "a name with no window match lists alike")
+  assert.equal(sameRows(filterRows(rows, "antigravity"), searchRows(rows, "antigravity")), false)
+  const retitled = rows.map((row) => ({ ...row, clients: row.clients.map((c) => ({ ...c, title: c.title + "!" })) }))
+  assert.equal(sameRows(searchRows(rows, "antigravity"), searchRows(retitled, "antigravity")), false)
+  assert.equal(sameRows(filterRows(rows, "antigravity"), filterRows(retitled, "antigravity")), true)
+})
+
+test("the state says whether a space search lists windows", () => {
+  const line = (extra) => JSON.stringify(Object.assign({ version: 2, space: "", focused: "", monitors: [], spaces: [] }, extra))
+  assert.equal(parseState(line({})).searchWindows, false)
+  assert.equal(parseState(line({ search_windows: false })).searchWindows, false)
+  assert.equal(parseState(line({ search_windows: true })).searchWindows, true)
+  assert.equal(parseState(line({ search_windows: "true" })).searchWindows, false)
+  assert.equal(EMPTY.searchWindows, false)
 })
 
 test("starts on the space left most recently", () => {

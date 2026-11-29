@@ -49,6 +49,11 @@ Item {
   // It outlasts the search by the slide that closes the sidebar, so the list
   // doesn't turn into the spaces' while it slides away (`settleMode`).
   readonly property bool windowSearch: root.searchMode === "windows"
+  // Whether a search of the spaces lists windows too, under their space
+  // (`[search] windows` in the config, Spaces.searchRows). A window search
+  // always lists them.
+  readonly property bool combinedSearch: !root.windowSearch && root.now.searchWindows === true
+  readonly property bool listsWindows: root.windowSearch || root.combinedSearch
   // The screen it expands on, or last expanded on.
   property var screen: null
   // Hyprland's window motion, read from `hyprctl animations -j`.
@@ -339,6 +344,7 @@ Item {
 
   function refreshShown() {
     var next = root.windowSearch ? Spaces.windowRows(root.rows, root.filterText)
+      : root.combinedSearch ? Spaces.searchRows(root.rows, root.filterText)
       : Spaces.filterRows(root.rows, root.filterText)
     if (!Spaces.sameRows(root.shownRows, next)) root.shownRows = next
   }
@@ -346,6 +352,7 @@ Item {
   onRowsChanged: root.refreshShown()
   onFilterTextChanged: root.refreshShown()
   onWindowSearchChanged: root.refreshShown()
+  onCombinedSearchChanged: root.refreshShown()
 
   function setFilter(next) {
     root.filterText = next
@@ -377,6 +384,14 @@ Item {
     // failure is a notification.
     if (row.window) Quickshell.execDetached(["space", "window", "focus", row.address])
     else Quickshell.execDetached(["space", "go", row.id])
+  }
+
+  // Goes to a space by its id, ending the search: a click on a space of
+  // another screen's rail, which isn't in the search's list.
+  function goTo(id) {
+    if (root.controller) root.controller.closeMenu()
+    root.endSearch()
+    Quickshell.execDetached(["space", "go", id])
   }
 
   // Moves the space at `from` in the list to `to`, where a drag dropped it.

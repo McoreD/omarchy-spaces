@@ -29,6 +29,9 @@ pub(crate) struct State<'a> {
     space: &'static str,
     /// The monitor you are on, by name.
     focused: Option<&'a str>,
+    /// `[search] windows` in the config: whether a search of the spaces lists
+    /// windows too. Additive, so the version stays.
+    search_windows: bool,
     monitors: Vec<Monitor<'a>>,
     /// In the sidebar's order.
     spaces: Vec<Space<'a>>,
@@ -114,12 +117,18 @@ struct Space<'a> {
     clients: Vec<Client<'a>>,
 }
 
-pub(crate) fn state<'a>(snapshot: &'a Snapshot, live: &Live, rows: &'a [Row]) -> State<'a> {
+pub(crate) fn state<'a>(
+    snapshot: &'a Snapshot,
+    live: &Live,
+    rows: &'a [Row],
+    search_windows: bool,
+) -> State<'a> {
     let focused = snapshot.screens.iter().find(|screen| screen.focused);
     State {
         version: VERSION,
         space: env!("CARGO_PKG_VERSION"),
         focused: focused.map(|screen| screen.name.as_str()),
+        search_windows,
         monitors: snapshot
             .screens
             .iter()
@@ -214,7 +223,8 @@ mod tests {
             shows: name::locate(-5, "chat"),
         });
         let live = Live::default();
-        let state = state(&snapshot, &live, &[]);
+        let state = state(&snapshot, &live, &[], false);
+        assert!(!state.search_windows);
         assert_eq!(state.focused, Some("eDP-1"));
         assert_eq!(state.monitors[0].space, HOME);
         assert_eq!(state.monitors[0].tab, None);
