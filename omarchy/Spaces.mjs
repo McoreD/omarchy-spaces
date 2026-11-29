@@ -945,7 +945,8 @@ export function moveRow(rows, from, to) {
 // the command knows needs nothing here. A setting is { key, section,
 // sectionTitle, label, help, type, options, value, problem }: `type` is "bool"
 // (value true or false) or "choice" (the value of one of `options`, each
-// { value, label }). `problem` is why the file isn't being used, if so: Spaces
+// { value, label }). `page` is the tab of the panel it is on (a page's
+// sections are together; without one, its section's title is). `problem` is why the file isn't being used, if so: Spaces
 // then goes by the defaults, which are the values shown.
 
 // The settings in `space config schema --json`, or [] if it printed something
@@ -976,6 +977,7 @@ export function parseSchema(text) {
       key: entry.key,
       section: section,
       sectionTitle: String(entry.section_title || section),
+      page: String(entry.page || entry.section_title || section),
       label: String(entry.label || entry.key),
       help: String(entry.help || ""),
       type: type,
@@ -1000,18 +1002,45 @@ export function schemaValues(settings) {
   return values
 }
 
+// The panel's pages, in order: the title of each `page` the settings name,
+// once. They are the tabs along the top of the panel.
+export function schemaPages(settings) {
+  const pages = []
+  settings.forEach(function(setting) { if (pages.indexOf(setting.page) < 0) pages.push(setting.page) })
+  return pages
+}
+
+// The page to show: `wanted` if there is such a page, else the first; "" for
+// none.
+export function currentPage(pages, wanted) {
+  return pages.indexOf(wanted) >= 0 ? wanted : (pages.length > 0 ? pages[0] : "")
+}
+
+// The page `by` (1 or -1) from `current`, going round; the first when
+// `current` isn't one.
+export function pageAfter(pages, current, by) {
+  const at = pages.indexOf(current)
+  if (at < 0) return pages.length > 0 ? pages[0] : ""
+  return pages[(((at + by) % pages.length) + pages.length) % pages.length]
+}
+
 // What the panel lists, top to bottom: a "section" title where a section
-// starts, then for each setting either one "option" row (a switch, which
+// starts (when `page` is given, only the settings of that page are listed,
+// and a page of one section has no title for it, the tab being its name), then for each setting either one "option" row (a switch, which
 // shows its label and help itself) or, for a choice, a "heading" with the
 // label and help and an "option" row for each option. Only options can have
 // the cursor.
-export function settingsItems(settings) {
+export function settingsItems(settings, page) {
   const items = []
   let section = null
-  settings.forEach(function(setting) {
+  const shown = page ? settings.filter(function(setting) { return setting.page === page }) : settings
+  const sections = []
+  shown.forEach(function(setting) { if (sections.indexOf(setting.section) < 0) sections.push(setting.section) })
+  const titled = !page || sections.length > 1
+  shown.forEach(function(setting) {
     if (setting.section !== section) {
       section = setting.section
-      items.push({ kind: "section", title: setting.sectionTitle })
+      if (titled) items.push({ kind: "section", title: setting.sectionTitle })
     }
     if (setting.type === "bool") {
       items.push({ kind: "option", key: setting.key, type: "bool", value: "", name: setting.label, help: setting.help, problem: setting.problem })
@@ -1095,4 +1124,10 @@ export function leadIn(items, index) {
 export function moveCursor(items, index, dir) {
   const next = nextFocus(items, index, dir === "up" ? -1 : 1)
   return next < 0 ? index : next
+}
+
+// Whether the cursor is on the first row it can be on, so Up goes to the row
+// of tabs.
+export function atTop(items, index) {
+  return index === firstFocus(items)
 }

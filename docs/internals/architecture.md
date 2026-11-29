@@ -55,7 +55,7 @@ A setting that is a list of several options can be added later as a third kind, 
 
 A new section also needs:
 
-- a line in `SECTIONS`, with its title;
+- a line in `SECTIONS` (`(id, title, page)`): its title, and the `page` it is on. The panel's tabs are the pages, in the order they first appear, and a page's sections are together (a test checks it). Name an existing page to put the section on it, or a new one for a new tab; a page of one section shows no title for that section, its tab being the name. The tabs are hidden when there is only one page. `schema --json` carries the `page` on each setting, additively (no `version` bump);
 - a field in `Config` of its own struct, with the settings' defaults, `#[serde(default)]`, and `#[serde(flatten)] unknown` like the others;
 - a line in `Config::unknown()`, so a typo in that section warns.
 

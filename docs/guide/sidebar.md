@@ -14,12 +14,16 @@ Click the logo above the rail, or press a key bound to `spaces.toggle_sidebar()`
 
 ## Settings
 
-With the sidebar expanded, the gear beside its toggle opens the Settings screen, beside the sidebar. It lists Spaces' settings by section, each with its name and a line of help:
+With the sidebar expanded, the gear beside its toggle opens the Settings screen, beside the sidebar. It has a row of tabs along the top, **Restore** and **Sounds**, and shows one page at a time, each setting with its name and a line of help. The card is as tall as its page needs, up to the height of the screen, and a page longer than that scrolls. It opens on the page you last had open while the shell runs.
+
+- **Switching pages**: click a tab, press Ctrl+Tab or Ctrl+Shift+Tab, or press Up from the first row to put the cursor on the tabs and use Left and Right. Down goes back to the rows.
+
+What is on each page:
 
 - **Restore**: whether your spaces, the agents' conversations and the browser's windows come back after a restart (see [Restoring your spaces](restore.md)).
 - **Sounds**: whether to play a sound when an agent needs you or finishes unseen.
 
-A switch is a tick box and a choice, where a setting has one, is a list of radio rows. Each change is saved to `~/.config/omarchy-spaces/config.toml` as you make it (`space config set`), leaving the rest of the file as it is, and the screen shows what the file says each time it opens. If a change can't be saved, the reason shows under that setting. If the file has a value that isn't valid, Spaces doesn't use the file at all, so every setting shows its default with a note saying so, and changing the setting at fault replaces the bad value. Up and Down move through the rows (the section titles are skipped); Space or Enter changes the one under the cursor, a click does too, and Escape or a click outside closes the screen. The list scrolls when it is longer than the screen. `omarchy-shell shell call com.t4t5.spaces settings ''` opens it, or closes it if it's open.
+A switch is a tick box and a choice, where a setting has one, is a list of radio rows. Each change is saved to `~/.config/omarchy-spaces/config.toml` as you make it (`space config set`), leaving the rest of the file as it is, and the screen shows what the file says each time it opens. If a change can't be saved, the reason shows under that setting. If the file has a value that isn't valid, Spaces doesn't use the file at all, so every setting shows its default with a note saying so, and changing the setting at fault replaces the bad value. Up and Down move through the rows (the section titles are skipped, and a page with only one section has none); Space or Enter changes the one under the cursor, a click does too, and Escape or a click outside closes the screen. The list scrolls when it is longer than the screen. `omarchy-shell shell call com.t4t5.spaces settings ''` opens it, or closes it if it's open.
 
 The screen is drawn from `space config schema --json`, so a setting that command lists is on it with nothing else to add. `sounds.done` and `sounds.waiting`, which are paths, are for the config file only.
 

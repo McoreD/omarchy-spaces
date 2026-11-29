@@ -19,6 +19,13 @@ import "Spaces.mjs" as Spaces
 // Ctrl+N and Ctrl+P) move through the rows that can be changed, Space or Enter
 // changes one, and Escape closes it. Like them it has a surface of its own
 // above the windows: a click outside the card closes it.
+//
+// The settings are on pages, a row of tabs along the top (Spaces.schemaPages,
+// from the schema's `page` of each section), and only the page shown is drawn;
+// the card is as tall as it needs, up to the screen, and a page longer than
+// that scrolls with the cursor. Ctrl+Tab and Ctrl+Shift+Tab switch page, as do
+// Left and Right with the cursor on the tabs, which Up from the first row
+// reaches.
 PanelWindow {
   id: root
 
@@ -30,6 +37,11 @@ PanelWindow {
   readonly property var errors: controller ? controller.settingsErrors : ({})
   // The item the cursor is on, in `items`.
   property int current: -1
+  // Whether the cursor is on the row of tabs, not in the page.
+  property bool onTabs: false
+  readonly property var pages: controller ? controller.settingsPages : []
+  readonly property string page: controller ? controller.settingsPage : ""
+  readonly property bool tabsShown: pages.length > 1
 
   readonly property color foreground: Commons.Color.popups.text
   readonly property color accent: Commons.Color.accent
@@ -51,30 +63,65 @@ PanelWindow {
   onVisibleChanged: {
     if (!visible) return
     root.current = Spaces.firstFocus(root.items)
+    root.onTabs = false
     Qt.callLater(function() { keys.forceActiveFocus() })
   }
 
+  // Another page starts at its first row, from the top.
+  onPageChanged: {
+    root.current = Spaces.firstFocus(root.items)
+    list.positionViewAtBeginning()
+  }
+
   // The cursor stays where it is when the rows are read again, if it still
-  // can; else it goes to the first row.
+  // can; else it goes to the first row. The list is laid out again first, so
+  // the cursor is brought into view after.
   onItemsChanged: {
+    Qt.callLater(root.reveal)
     if (root.current < 0 || root.current >= root.items.length || !Spaces.canFocus(root.items[root.current])) {
       root.current = Spaces.firstFocus(root.items)
     }
   }
 
-  onCurrentChanged: {
-    if (root.current < 0) return
-    // Going up, the section and the heading come into view with the row.
+  // Scrolls the list so the cursor shows. Only the keyboard (and a re-read
+  // of the rows) does this, never the mouse: hovering must not move the list
+  // under the pointer.
+  function reveal() {
+    if (root.current < 0 || root.onTabs) return
+    // The section and the heading come into view with the row.
     list.positionViewAtIndex(Spaces.leadIn(root.items, root.current), ListView.Contain)
     list.positionViewAtIndex(root.current, ListView.Contain)
   }
 
-  // Moves the cursor one step: "up" or "down".
+  // Shows the page `by` (1 or -1) from this one.
+  function turnPage(by) {
+    if (!root.tabsShown || !root.controller) return
+    root.controller.showSettingsPage(Spaces.pageAfter(root.pages, root.page, by))
+  }
+
+  // Moves the cursor one step: "up", "down", "left" or "right".
   function step(dir) {
+    if (root.onTabs) {
+      if (dir === "left") root.turnPage(-1)
+      else if (dir === "right") root.turnPage(1)
+      else if (dir === "down") {
+        root.onTabs = false
+        root.reveal()
+      }
+      return
+    }
+    if (dir === "left" || dir === "right") return
+    if (dir === "up" && root.tabsShown && Spaces.atTop(root.items, root.current)) {
+      root.onTabs = true
+      list.positionViewAtBeginning()
+      return
+    }
     root.current = Spaces.moveCursor(root.items, root.current, dir)
+    root.reveal()
   }
 
   function place(index) {
+    root.onTabs = false
     root.current = index
   }
 
@@ -99,12 +146,18 @@ PanelWindow {
       var ctrl = event.modifiers & Qt.ControlModifier
       if (event.key === Qt.Key_Escape) {
         root.controller.closeSettings()
+      } else if (ctrl && (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab)) {
+        root.turnPage(event.key === Qt.Key_Backtab || (event.modifiers & Qt.ShiftModifier) ? -1 : 1)
       } else if (event.key === Qt.Key_Up || event.key === Qt.Key_Backtab || (ctrl && event.key === Qt.Key_P)) {
         root.step("up")
       } else if (event.key === Qt.Key_Down || event.key === Qt.Key_Tab || (ctrl && event.key === Qt.Key_N)) {
         root.step("down")
+      } else if (event.key === Qt.Key_Left) {
+        root.step("left")
+      } else if (event.key === Qt.Key_Right) {
+        root.step("right")
       } else if (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-        if (!event.isAutoRepeat) root.change(root.current)
+        if (!event.isAutoRepeat && !root.onTabs) root.change(root.current)
       } else {
         return
       }
@@ -160,6 +213,66 @@ PanelWindow {
         opacity: 0.15
       }
 
+      // The pages, side by side. The cursor is on the one shown when it is on
+      // the tabs.
+      Row {
+        id: tabRow
+        visible: root.tabsShown
+        width: parent.width
+        height: visible ? root.rowHeight : 0
+
+        Repeater {
+          model: root.pages
+
+          delegate: Rectangle {
+            id: tab
+            required property string modelData
+            readonly property bool shown: modelData === root.page
+
+            width: Math.floor(tabRow.width / Math.max(1, root.pages.length))
+            height: root.rowHeight
+            radius: Style.cornerRadius
+            color: tab.shown && root.onTabs ? Style.hoverFillFor(root.foreground, root.accent) : "transparent"
+
+            Text {
+              anchors.fill: parent
+              anchors.leftMargin: Style.spacing.xxs
+              anchors.rightMargin: Style.spacing.xxs
+              horizontalAlignment: Text.AlignHCenter
+              verticalAlignment: Text.AlignVCenter
+              textFormat: Text.PlainText
+              text: tab.modelData
+              color: tab.shown ? root.accent : root.foreground
+              opacity: tab.shown ? 1 : 0.6
+              font.family: Style.font.family
+              font.pixelSize: Style.font.bodySmall
+              font.bold: tab.shown
+              elide: Text.ElideRight
+            }
+
+            // The line under the page that is shown.
+            Rectangle {
+              visible: tab.shown
+              anchors.bottom: parent.bottom
+              anchors.horizontalCenter: parent.horizontalCenter
+              width: parent.width - Style.spacing.controlPaddingX * 2
+              height: Math.max(2, Style.spacing.hairline * 2)
+              radius: height / 2
+              color: root.accent
+            }
+
+            MouseArea {
+              anchors.fill: parent
+              cursorShape: Qt.PointingHandCursor
+              onClicked: {
+                root.onTabs = true
+                if (root.controller) root.controller.showSettingsPage(tab.modelData)
+              }
+            }
+          }
+        }
+      }
+
       Text {
         visible: !!root.controller && root.controller.settingsReadError !== ""
         width: parent.width
@@ -180,7 +293,7 @@ PanelWindow {
         id: list
         width: parent.width
         // Scrolls when there are more settings than fit.
-        height: Math.min(contentHeight, root.height - card.y - root.edge * 2 - root.rowHeight * 2)
+        height: Math.min(contentHeight, root.height - card.y - root.edge * 2 - root.rowHeight * (root.tabsShown ? 3 : 2))
         model: root.items
         clip: true
         boundsBehavior: Flickable.StopAtBounds
@@ -195,7 +308,7 @@ PanelWindow {
           required property int index
           readonly property string kind: modelData.kind
           readonly property bool isOption: kind === "option"
-          readonly property bool hot: isOption && index === root.current
+          readonly property bool hot: isOption && !root.onTabs && index === root.current
           readonly property bool on: isOption && Spaces.isOn(modelData, root.values)
           readonly property bool radio: isOption && modelData.type === "choice"
           readonly property string error: modelData.key ? (root.errors[modelData.key] || modelData.problem || "") : ""

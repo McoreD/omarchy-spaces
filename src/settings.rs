@@ -91,8 +91,16 @@ impl Setting {
     }
 }
 
-/// The sections, in the order the panel shows them, with their titles.
-pub const SECTIONS: &[(&str, &str)] = &[("restore", "Restore"), ("sounds", "Sounds")];
+/// A section's id, its title, and the page (a tab of the panel) it is on. The
+/// sections of one page are together, and a page is named by its title.
+pub type Section = (&'static str, &'static str, &'static str);
+
+/// The sections, in the order the panel shows them. A page's title is shown
+/// once, as its tab; a page of one section shows no section title under it.
+pub const SECTIONS: &[Section] = &[
+    ("restore", "Restore", "Restore"),
+    ("sounds", "Sounds", "Sounds"),
+];
 
 /// The settings, in the order the panel shows them, a section's together.
 pub static SETTINGS: &[Setting] = &[
@@ -417,14 +425,15 @@ fn schema(settings: &[Setting], text: &str) -> Json {
         .iter()
         .map(|setting| {
             let section = setting.section();
-            let title = SECTIONS
+            let (title, page) = SECTIONS
                 .iter()
-                .find(|(id, _)| *id == section)
-                .map_or(section, |(_, title)| *title);
+                .find(|(id, _, _)| *id == section)
+                .map_or((section, section), |(_, title, page)| (*title, *page));
             let mut entry = json!({
                 "key": setting.key,
                 "section": section,
                 "section_title": title,
+                "page": page,
                 "label": setting.label,
                 "help": setting.help,
                 "type": setting.kind.name(),
@@ -515,7 +524,7 @@ mod tests {
         }
         for setting in SETTINGS {
             assert!(
-                SECTIONS.iter().any(|(id, _)| *id == setting.section()),
+                SECTIONS.iter().any(|(id, _, _)| *id == setting.section()),
                 "{} has no section",
                 setting.key
             );
@@ -526,6 +535,15 @@ mod tests {
             if seen.last() != Some(&section) {
                 assert!(!seen.contains(&section), "{section} is split");
                 seen.push(section);
+            }
+        }
+        // A page's sections are together too, so a page is one run of settings.
+        let mut pages: Vec<&str> = Vec::new();
+        for (id, title, page) in SECTIONS {
+            assert!(!page.is_empty() && !title.is_empty(), "{id} has no page");
+            if pages.last() != Some(page) {
+                assert!(!pages.contains(page), "page {page} is split");
+                pages.push(page);
             }
         }
     }
@@ -649,14 +667,14 @@ mod tests {
         assert_eq!(
             settings[0],
             json!({
-                "key": "sounds.enabled", "section": "sounds", "section_title": "Sounds",
+                "key": "sounds.enabled", "section": "sounds", "section_title": "Sounds", "page": "Sounds",
                 "label": "On", "help": "", "type": "bool", "default": false, "value": false,
             })
         );
         assert_eq!(
             settings[1],
             json!({
-                "key": "demo.style", "section": "demo", "section_title": "demo",
+                "key": "demo.style", "section": "demo", "section_title": "demo", "page": "demo",
                 "label": "Style", "help": "How they look.", "type": "choice",
                 "default": "browser", "value": "omarchy",
                 "options": [

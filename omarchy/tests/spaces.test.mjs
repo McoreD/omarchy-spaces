@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 
-import { readCounts, parseSchema, schemaValues, settingsItems, sameItems, isOn, nextFocus, firstFocus, leadIn, moveCursor, toggled, settingArg, cursorIndex, EMPTY, fileUrl, filterIcons, gridMove, isGlyph, isImageIcon, isVersionError, needsUpdate, parseEmojis, parseGlyphs, parseManifestVersion, badgeColor, parseBarEntry, pluginSettings, sidebarSlot, widgetWidths, tabsSlot, expandPath, customModuleUrl, headerOnBar, numeralFor, publicSpace, publicSpaceRow, publicTab, publicTerminal, closeTabWarning, fairCap, barLook, DEFAULT_PALETTE, monogram, themePalette, ease, filterRows, gapLeft, findTab, focusedMonitor, initialIndex, monitorNamed, nameInput, ordered, orderSettled, parseState, recessAlpha, renameCommand, rowActions, score, stepAction, statusColors, tabActions, windowMotion, startsDrag, dropIndex, dragShift, moveRow, tabDragOffset, tabDropIndex, reorderTabs, sameTabs, tabCells, tabGaps, tabShifts } from "../Spaces.mjs"
+import { readCounts, parseSchema, schemaValues, settingsItems, schemaPages, currentPage, pageAfter, atTop, sameItems, isOn, nextFocus, firstFocus, leadIn, moveCursor, toggled, settingArg, cursorIndex, EMPTY, fileUrl, filterIcons, gridMove, isGlyph, isImageIcon, isVersionError, needsUpdate, parseEmojis, parseGlyphs, parseManifestVersion, badgeColor, parseBarEntry, pluginSettings, sidebarSlot, widgetWidths, tabsSlot, expandPath, customModuleUrl, headerOnBar, numeralFor, publicSpace, publicSpaceRow, publicTab, publicTerminal, closeTabWarning, fairCap, barLook, DEFAULT_PALETTE, monogram, themePalette, ease, filterRows, gapLeft, findTab, focusedMonitor, initialIndex, monitorNamed, nameInput, ordered, orderSettled, parseState, recessAlpha, renameCommand, rowActions, score, stepAction, statusColors, tabActions, windowMotion, startsDrag, dropIndex, dragShift, moveRow, tabDragOffset, tabDropIndex, reorderTabs, sameTabs, tabCells, tabGaps, tabShifts } from "../Spaces.mjs"
 
 // A line of `space watch`, with a tab on each of two monitors.
 const line = (spaces, more) => JSON.stringify({ version: 2, space: "0.1.0", focused: "eDP-1", monitors: [
@@ -615,6 +615,51 @@ test("the panel lists each section, setting and option, and the cursor skips the
   assert.equal(moveCursor(items, 3, "down"), 5)
   assert.equal(moveCursor(items, 2, "up"), 6)
   assert.equal(moveCursor([{ kind: "section" }], 0, "down"), 0, "nowhere to go")
+})
+
+const PAGED = {
+  version: 1,
+  settings: [
+    { key: "a.x", section: "a", section_title: "A", page: "One", label: "X", help: "", type: "bool", default: true, value: true },
+    { key: "b.y", section: "b", section_title: "B", page: "Two", label: "Y", help: "", type: "bool", default: true, value: true },
+    { key: "c.z", section: "c", section_title: "C", page: "Two", label: "Z", help: "", type: "bool", default: true, value: true },
+  ],
+}
+const paged = () => parseSchema(JSON.stringify(PAGED))
+
+test("settings are on pages, the tabs, and a page lists only its own", () => {
+  assert.deepEqual(schemaPages(paged()), ["One", "Two"])
+  assert.equal(paged()[0].page, "One")
+  assert.equal(schema()[0].page, "Demo", "no page: the section's title")
+  assert.deepEqual(schemaPages(schema()), ["Demo", "Restore"])
+  assert.deepEqual(schemaPages([]), [])
+  const one = settingsItems(paged(), "One")
+  assert.deepEqual(one.map((item) => item.kind), ["option"], "a page of one section has no title")
+  const two = settingsItems(paged(), "Two")
+  assert.deepEqual(two.map((item) => item.kind), ["section", "option", "section", "option"])
+  assert.equal(two[0].title, "B")
+  assert.equal(settingsItems(paged()).length, 6, "without a page, everything")
+  assert.deepEqual(settingsItems(paged(), "Nope"), [])
+})
+
+test("the page shown, and the one after", () => {
+  const pages = ["One", "Two", "Three"]
+  assert.equal(currentPage(pages, "Two"), "Two")
+  assert.equal(currentPage(pages, "Gone"), "One")
+  assert.equal(currentPage(pages, ""), "One")
+  assert.equal(currentPage([], "Two"), "")
+  assert.equal(pageAfter(pages, "One", 1), "Two")
+  assert.equal(pageAfter(pages, "Three", 1), "One", "round")
+  assert.equal(pageAfter(pages, "One", -1), "Three", "round")
+  assert.equal(pageAfter(pages, "Gone", 1), "One")
+  assert.equal(pageAfter([], "One", 1), "")
+})
+
+test("Up from the first row the cursor can be on goes to the tabs", () => {
+  const items = settingsItems(paged(), "Two")
+  assert.equal(atTop(items, 1), true)
+  assert.equal(atTop(items, 3), false)
+  assert.equal(atTop([], -1), true, "nothing to be on")
 })
 
 test("options show on when the setting says so", () => {
