@@ -130,8 +130,9 @@ A terminal that Spaces opens has `SPACE_ID` set to its space, for when there's n
 
 ## JSON for scripts
 
-`space ls --json` prints `{ version, spaces }`:
+`space ls --json` prints `{ version, monitors, spaces }`:
 
+- `monitors` lists each monitor and the space it shows (`{ name, space }`), or `null` when Hyprland can't be reached.
 - A space has its `tabs`, each with its `id`, for commands, and its `slot`, the number it shows on its `monitor` (`null` for none). It has its `meta` too.
 - `browser_profile` is the folder of the browser profile its links open in, if you chose one for it (`space browser --profile`), else `null`.
 - A terminal's `tab` is its tab's id.

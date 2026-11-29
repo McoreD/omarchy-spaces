@@ -676,6 +676,7 @@ mod tests {
             },
             list: List {
                 version: list::VERSION,
+                monitors: None,
                 spaces,
             },
         }
