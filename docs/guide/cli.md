@@ -18,6 +18,8 @@ space current                # the space a command run here acts on
 
 A space left out is the one the command is run from (see [Where a command acts](#where-a-command-acts)).
 
+`space go` takes `--no-warp` to leave the pointer where it is, rather than move it to the window you land on, as Omarchy has Hyprland do. The sidebar uses it so clicking from space to space doesn't take the pointer away.
+
 `space new` takes `--name <name>` to name the space right away, `--silent` to open it without going there, `--json` to print its id, and `-- <cmd...>` to run a command in its terminal (returning to your shell when it exits).
 
 ## Tabs
@@ -36,6 +38,8 @@ space tab send [tab] <space|next|prev>  # a tab to another space
 A tab left out is the one the command is run from.
 
 `space tab new` takes `-s <space>` to open it in another space, `--dir <dir>` to open its terminal there, and `--name`, `--silent`, `--json` and `-- <cmd...>` as `space new` does.
+
+`space tab go` takes `--no-warp` as `space go` does, which the bar uses when clicking tabs.
 
 ## Windows
 

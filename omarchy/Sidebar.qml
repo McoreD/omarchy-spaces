@@ -303,7 +303,9 @@ Item {
     if (index >= 0 && index < root.shownRows.length) root.picked = root.shownRows[index].id
   }
 
-  function activate(index) {
+  // `noWarp` leaves the pointer where it is, rather than have it jump to the
+  // window you land on, so clicking from space to space keeps it on the sidebar.
+  function activate(index, noWarp) {
     if (root.searching && root.shownRows.length === 0 && !(root.watch && root.watch.ready)) {
       root.pending = true
       return
@@ -313,7 +315,11 @@ Item {
     if (root.controller) root.controller.closeMenu()
     root.endSearch()
     // It says why in a notification if it can't.
-    Quickshell.execDetached(["space", "go", row.id])
+    Quickshell.execDetached(noWarp ? ["space", "go", "--no-warp", row.id] : ["space", "go", row.id])
+  }
+
+  function click(index) {
+    root.activate(index, true)
   }
 
   // Moves the space at `from` in the list to `to`, where a drag dropped it.

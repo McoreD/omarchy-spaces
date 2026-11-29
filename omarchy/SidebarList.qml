@@ -691,7 +691,7 @@ Item {
             onClicked: function(mouse) {
               if (rowItem.renaming || rowMouse.wasDrag) return
               if (mouse.button !== Qt.RightButton) {
-                root.sidebar.activate(rowItem.index)
+                root.sidebar.click(rowItem.index)
               } else if (root.controller && Spaces.rowActions(rowItem.modelData).length > 0) {
                 // The base covers the screen, so its coordinates are the
                 // screen's, which the menu's surface shares.

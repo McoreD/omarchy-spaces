@@ -9,7 +9,7 @@ use anyhow::{Result, bail};
 use serde::Serialize;
 
 use super::{
-    focus, forget, fresh_space, moved, open_terminal_then, remember, resolve_dir, take_turn,
+    focus_with, forget, fresh_space, moved, open_terminal_then, remember, resolve_dir, take_turn,
     target_space,
 };
 use crate::context;
@@ -168,12 +168,13 @@ pub fn current(json: bool) -> Result<()> {
     Ok(())
 }
 
-/// `space go <space>`: the space's last-focused workspace, or its first.
-pub fn go(target: String) -> Result<()> {
+/// `space go <space>`: the space's last-focused workspace, or its first,
+/// leaving the pointer where it is when `no_warp`.
+pub fn go(target: String, no_warp: bool) -> Result<()> {
     let hypr = Hypr::from_env()?;
     let (rows, _) = live::load_rows(Some(&hypr))?;
     let id = live::resolve(&rows, &target)?;
-    switch(&hypr, &id)
+    switch_with(&hypr, &id, no_warp)
 }
 
 /// `space next` / `space prev`: the space after or before the active one in
@@ -205,6 +206,10 @@ pub(super) fn neighbour(rows: &[Row], forward: bool) -> Option<String> {
 /// workspace. Remembered first, so that whoever is told of the switch
 /// (`watch.rs`) already finds what you left.
 pub(super) fn switch(hypr: &Hypr, target: &str) -> Result<()> {
+    switch_with(hypr, target, false)
+}
+
+fn switch_with(hypr: &Hypr, target: &str, no_warp: bool) -> Result<()> {
     let active = hypr.active_workspace()?;
     let here = name::locate(active.id, &active.name);
     if here.space() == target {
@@ -216,7 +221,7 @@ pub(super) fn switch(hypr: &Hypr, target: &str) -> Result<()> {
     if let Some(left_at) = here.key() {
         remember(here.space(), left_at);
     }
-    focus(hypr, target, key)
+    focus_with(hypr, target, key, no_warp)
 }
 
 /// A space's workspaces on a monitor.

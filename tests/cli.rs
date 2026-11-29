@@ -286,18 +286,30 @@ impl Hyprland {
                         } else {
                             // Windows moved and workspaces renamed or gone
                             // to by a script, one to a line.
+                            let mut reply = String::from("ok");
                             for line in script.lines() {
-                                let moved = line.strip_prefix("hl.dispatch(").filter(|l| {
+                                let trimmed = line.trim();
+                                let inner = trimmed
+                                    .strip_prefix("local ok, err = pcall(function() ")
+                                    .and_then(|l| l.strip_suffix(" end)"))
+                                    .unwrap_or(trimmed);
+                                let moved = inner.strip_prefix("hl.dispatch(").filter(|l| {
                                     l.starts_with("hl.dsp.window.move(")
                                         || l.starts_with("hl.dsp.workspace.rename(")
                                         || l.starts_with("hl.dsp.focus({ workspace")
+                                        || l.starts_with("o.workspaces.focus(")
                                 });
                                 if let Some(moved) = moved {
-                                    self.dispatch(moved);
+                                    let moved = moved.strip_suffix(')').unwrap_or(moved);
+                                    let res = self.dispatch(moved);
+                                    if res != "ok" {
+                                        reply = res;
+                                    }
                                 }
                             }
                             self.tidy();
                             self.evaluated.push(script.to_string());
+                            return reply;
                         }
                         "ok".into()
                     }
@@ -804,6 +816,10 @@ impl Env {
         std::mem::take(&mut self.hypr.lock().unwrap().dispatched)
     }
 
+    fn evaluated(&self) -> Vec<String> {
+        std::mem::take(&mut self.hypr.lock().unwrap().evaluated)
+    }
+
     fn write_config(&self, text: &str) {
         let dir = self.home().join(".config/omarchy-spaces");
         fs::create_dir_all(&dir).unwrap();
@@ -855,6 +871,74 @@ fn tab_go_stays_inside_the_space() {
 
     let last = fs::read_to_string(env.state().join("last")).unwrap();
     assert!(last.starts_with("s1\t3\t"), "{last}");
+}
+
+#[test]
+fn go_and_tab_go_no_warp_toggle_cursor_no_warps() {
+    let env = Env::new();
+    env.add_window("s1:1");
+    env.add_window("s1:2");
+
+    // `space go --no-warp` evaluates with cursor.no_warps on, rather than a
+    // plain dispatch.
+    env.ok(&["go", "--no-warp", "s1"]);
+    assert_eq!(env.active(), "s1:1");
+    assert!(env.dispatched().is_empty());
+    let evals = env.evaluated();
+    assert_eq!(evals.len(), 1);
+    assert!(
+        evals[0].contains("cursor = { no_warps = true }"),
+        "{}",
+        evals[0]
+    );
+    assert!(
+        evals[0].contains(r#"hl.dsp.focus({ workspace = "name:s1:1" })"#),
+        "{}",
+        evals[0]
+    );
+    assert!(
+        evals[0].contains("cursor = { no_warps = no_warps }"),
+        "{}",
+        evals[0]
+    );
+
+    // `space tab go --no-warp <n>` and `<id>` both keep the pointer still.
+    env.ok(&["tab", "go", "--no-warp", "2"]);
+    assert_eq!(env.active(), "s1:2");
+    assert!(env.dispatched().is_empty());
+    let evals = env.evaluated();
+    assert_eq!(evals.len(), 1);
+    assert!(
+        evals[0].contains(r#"hl.dsp.focus({ workspace = "name:s1:2" })"#),
+        "{}",
+        evals[0]
+    );
+
+    env.ok(&["tab", "go", "--no-warp", "s1:1"]);
+    assert_eq!(env.active(), "s1:1");
+    assert!(env.dispatched().is_empty());
+    let evals = env.evaluated();
+    assert_eq!(evals.len(), 1);
+    assert!(
+        evals[0].contains(r#"hl.dsp.focus({ workspace = "name:s1:1" })"#),
+        "{}",
+        evals[0]
+    );
+
+    // Going to `home` without Omarchy falls back to the plain workspace,
+    // still without warping.
+    env.hypr.lock().unwrap().omarchy = false;
+    env.ok(&["go", "--no-warp", "home"]);
+    assert_eq!(env.active(), "1");
+    assert!(env.dispatched().is_empty());
+    let evals = env.evaluated();
+    assert_eq!(evals.len(), 2);
+    assert!(evals[0].contains("o.workspaces.focus(1)"), "{}", evals[0]);
+    assert!(
+        evals[1].contains(r#"hl.dsp.focus({ workspace = "1" })"#),
+        "{}",
+        evals[1]
+    );
 }
 
 #[test]
