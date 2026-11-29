@@ -1,5 +1,13 @@
 # AGENTS.md
 
+## Small tools over new features
+
+Don't add a command, flag or feature for something people can already do by combining existing commands, like a short script over `space ls` and `space go`. Before adding one, ask whether it could be a script instead.
+
+- When something can't be composed yet, add the smallest missing primitive rather than the feature: an extra field in `space ls`, say, rather than a `space close --idle`.
+- Treat what the primitives print as the API. Keep their output stable and parseable, and document it, since scripts depend on it.
+- Add a higher-level command only when composing would be incorrect or clearly worse: a sequence that has to hold `hold_tabs()` throughout (see below), one that would leave things half-done if a step failed, or a keybinding path that would be noticeably slower as a script.
+
 ## Checking visual changes
 
 After changing anything you can see (the QML in `omarchy/`), check it on screen before calling it done:
