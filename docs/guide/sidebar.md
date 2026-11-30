@@ -31,13 +31,12 @@ o.rebind("SUPER + SHIFT + P", "Find window", spaces.find_window())
 
 ## Settings
 
-With the sidebar expanded, the gear beside its toggle opens the Settings screen, beside the sidebar. It has a row of tabs along the top, **New spaces**, **General** and **Browser**, and shows one page at a time, each setting with its name and a line of help. The card is as tall as its page needs, up to the height of the screen, and a page longer than that scrolls. It opens on the page you last had open while the shell runs.
+With the sidebar expanded, the gear beside its toggle opens the Settings screen, beside the sidebar. It has a row of tabs along the top, **General** and **Browser**, and shows one page at a time, each setting with its name and a line of help. The card is as tall as its page needs, up to the height of the screen, and a page longer than that scrolls. It opens on the page you last had open while the shell runs.
 
 - **Switching pages**: click a tab, press Ctrl+Tab or Ctrl+Shift+Tab, or press Up from the first row to put the cursor on the tabs and use Left and Right. Down goes back to the rows.
 
 What is on each page:
 
-- **New spaces**: what a new space opens. None, Terminal and Files are ticks. Omarchy's agents that are installed come under "Agents" as a grid of icons with short names (Claude Code is "Claude"), the ones that are on lit in the accent colour, with the full name of the one under the cursor below. Pick as many as you like and they open side by side, in that order, on the new space's first tab. Choosing None clears the others, and choosing anything clears None.
 - **General, Restore**: whether your spaces, the agents' conversations and the browser's windows come back after a restart (see [Restoring your spaces](restore.md)).
 - **General, Sounds**: whether to play a sound when an agent needs you or finishes unseen.
 - **General, Tabs**: Like a browser, or Like Omarchy: whether the numbers close up as tabs end, or stay, with 1–5 always on the bar, and whether an empty space ends when you leave it or is kept until you close it (see [Spaces and tabs](spaces-and-tabs.md#tabs)).

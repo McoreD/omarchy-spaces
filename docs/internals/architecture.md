@@ -55,7 +55,7 @@ With `omarchy`, `renumber_tabs` renames nothing and only forgets the names of ta
 
 ## An empty space
 
-A space is the workspaces and windows Hyprland has with its name (`src/live.rs`), so with `tabs.style = "browser"` one with no window exists only while Hyprland keeps a workspace of it: that of a monitor that shows it. `space new` with nothing to open (`src/newspace.rs`) just goes to the new space's first tab, which Hyprland makes as you arrive, and drops the workspace when you leave it empty. Nothing else keeps it or ends it: its folder is in `spaces.json` from the start, which names it, and `space watch` prunes the entry once the workspace is gone, as for any space that ends. `space renumber` only closes gaps between a space's tabs, so it does not touch it while you are on it. `switch` forgets where you left a space that ended so.
+A space is the workspaces and windows Hyprland has with its name (`src/live.rs`), so with `tabs.style = "browser"` one with no window exists only while Hyprland keeps a workspace of it: that of a monitor that shows it. `space new` with `[new_space] command = ""` (`src/commands/space.rs`) just goes to the new space's first tab, which Hyprland makes as you arrive, and drops the workspace when you leave it empty. Nothing else keeps it or ends it: its folder is in `spaces.json` from the start, which names it, and `space watch` prunes the entry once the workspace is gone, as for any space that ends. `space renumber` only closes gaps between a space's tabs, so it does not touch it while you are on it. `switch` forgets where you left a space that ended so.
 
 ### Kept empty spaces
 
@@ -70,7 +70,7 @@ With `tabs.style = "omarchy"` an empty space is kept until it is closed, and the
 - Going back to `browser` (chosen) prunes every empty entry at the next reading; `space watch` also forgets where they were left (`ended_kept`).
 - Known gap: `space status set --space <kept space>` reports are dropped while the space has no workspace (`apply_reports` prunes reports for spaces that aren't live).
 
-What a new space opens is read from the config as it opens (`[new_space]`), and Omarchy's agents from `omarchy-default-agent`'s own list (`src/newspace.rs`). `space config` and the Settings screen work from one list of settings, `SETTINGS` in `src/settings.rs`; `space config set` and `unset` edit the one key with `toml_edit`, so the rest of the file stays as it was.
+What a new space opens with is read from the config as it opens (`[new_space] command`, `[new_tab] command`). `space config` and the Settings screen work from one list of settings, `SETTINGS` in `src/settings.rs`; `space config set` and `unset` edit the one key with `toml_edit`, so the rest of the file stays as it was.
 
 ## Adding a setting
 
@@ -79,9 +79,9 @@ A setting is one entry in `SETTINGS` (`src/settings.rs`) and the field in `Confi
 - `Kind::Bool`: a switch.
 - `Kind::Choice(&[Choice { value, label }, ...])`: one of a fixed list.
 - `Kind::BrowserProfile`: one of a list that changes with Omarchy's default browser (`browser.profile`: Automatic and the profiles of the default Chromium-family browser, read from its `Local State` through a per-command `ProfileCache` at most once per `schema` or `set`, and never for unrelated `config get` keys). `set` resolves a folder or unique profile name and writes both `[browser] profile` and `[browser] profile_browser` (clearing `profile_browser` on `auto` or `unset`). `get` and `schema` judge it like a choice against the current default browser: a deleted profile, a display name written by hand instead of a folder, a profile saved for a different browser, an unreadable `Local State`, or a non-Chromium default browser is a `problem` of `browser.profile` alone, shown as `auto`, and never stops the file loading (`Config` holds any string, and a non-table `browser = "..."` warns as unknown instead of failing the load).
-- `Kind::Multi { options, none, unknown }`: any of a list that a function gives (`newspace::options`), `none` having the empty list its own exclusive word.
+- `Kind::Multi { options, none, unknown }`: any of a list that a function gives (a function), `none` having the empty list its own exclusive word.
 
-A setting of the kind `Multi` can group its options: an `Opt` names its `group`, and the setting's `groups` (`Group { name, grid }`) say how the panel draws it. A group with `grid: true` is a grid of icons with short names under a subheading, the cursor moving through its cells; without, it is rows under the subheading. `new_space.open` groups its agents as a grid. Ungrouped options are rows.
+A setting of the kind `Multi` can group its options: an `Opt` names its `group`, and the setting's `groups` (`Group { name, grid }`) say how the panel draws it. A group with `grid: true` is a grid of icons with short names under a subheading, the cursor moving through its cells; without, it is rows under the subheading. No setting uses it now. Ungrouped options are rows.
 
 A new section also needs:
 
