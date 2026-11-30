@@ -16,55 +16,40 @@ Bind it to a key in `~/.config/hypr/bindings.lua`, here in place of Omarchy's ow
 o.rebind("SUPER + SHIFT + B", "Browser in this space", "space browser")
 ```
 
-## Choosing a profile
+## Links, and choosing a profile (fork)
 
-By default a space keeps to the profile its windows are in. To choose one instead, for every space or for one:
-
-- **For all spaces**: the Settings screen, under Browser, "Open links in", or `space config set browser.profile Work`. `auto` (the default) is the automatic way above.
-- **For one space**: right-click it in the sidebar and choose Browser profile…, or `space browser --profile Work --space <space>`. It is kept with the space, so it comes back with it after a restart (and a space kept empty keeps it), and `space ls --json` shows it as `browser_profile`. `--space` defaults to the space you are in; `home` can have one too. `space browser --profile default` takes it off, so the one for all counts. (`Default` with a capital is the profile of that folder; only the lower-case word `default` is this.)
-
-The space's profile comes first, then the one for all, then Automatic. A chosen profile beats the profile the space's windows are in: a link opens as a tab only in a window of the space that is positively of that profile (told as [below](#links-from-other-apps) by its title), else in a new window of the space with `--profile-directory=<folder>`. It is for Chrome, Chromium, Brave and Edge, when one is Omarchy's default browser; with another, the setting is ignored.
-
-A profile is kept by its folder (`Default`, `Profile 3`) together with the browser it belongs to, and its name and account are read from the browser's `Local State` each time, so renaming a profile in the browser shows at once. If you switch Omarchy's default browser to another Chromium browser, a profile chosen for the previous browser is ignored rather than opening the wrong account: a per-space override for another browser falls through to a valid `[browser] profile` for the current default browser, and otherwise to Automatic. Where two profiles have a name, the Settings screen and the menu add the account in brackets (the folder if it has none). On the command line a name works as long as one profile has it; two is an error that lists their folders to choose from.
-
-If a chosen profile no longer exists (you deleted it in the browser), or a Chromium default browser's `Local State` can't be read, a notification says so, once, and the link opens the automatic way without recreating the deleted folder: it is never dropped. The choice stays until you change it, and takes effect again if the folder comes back.
-
-`space browser --profile` is an option of its own: it sets a profile rather than opening a page, and can't be given a link. The desktop entry's `space browser -- %u` is unaffected, as everything after `--` is a link.
-
-## Links from other apps
-
-A link you click in another app, a chat say, goes to Omarchy's browser, which adds a tab to the window you used last. That may be in another space, and Hyprland takes you there. To have links open in the space you are in:
+Opening links in the space you are in, and choosing a profile for them, are not in `space` itself: they are the fork's companion `fork/bin/space-open-link` (see [fork/README.md](../../fork/README.md)), built on `space current`, `space ls --json`, `space window ls --json`, `space window go` and `space meta`. `space browser` is what it was above.
 
 ```sh
-space browser --hook
+space-open-link --hook      # take the place of omarchy-browser.desktop, so links come here
+space-open-link --unhook    # put the entry that was there back
+space-open-link [--] [URL]  # a link, or (with none) a browser window, in the space you are in
+space-open-link --profiles  # Omarchy's default browser's profiles, as JSON
 ```
 
-Omarchy sends web links to its `omarchy-browser.desktop` (`~/.config/hyprland-mimeapps.list`), which runs `omarchy-launch-browser`. `--hook` puts a copy of that entry in `~/.local/share/applications` that runs `space browser -- %u` instead (one process for each link, and a link is never taken for an option). Omarchy never counts that entry as your default browser, so the real one stays the default: `omarchy default browser`, Super+B and web apps work as before, and your `mimeapps.list` isn't touched. Don't use `xdg-mime default` for this, as it would make Spaces the default browser.
-
-The app launcher's "Browser" item is this entry too, so it now opens a window in the space you are in, in the space's browser and profile, rather than Omarchy's browser wherever it was. If that fails, Omarchy's browser opens and a notification says so.
-
-The entry that was there is kept in `~/.local/state/omarchy-spaces/`. To go back to it exactly:
+**The profile.** For one space it is the meta keys `browser.profile` (the folder: `Default`, `Profile 3`) and `browser.profile_browser` (the browser it belongs to, `google-chrome`), set from the space's right-click menu, Browser profile…, or by hand:
 
 ```sh
-space browser --unhook
+space meta set --space s5 browser.profile_browser google-chrome
+space meta set --space s5 browser.profile "Profile 3"
+space meta rm  --space s5 browser.profile    # and browser.profile_browser: the one for all counts
 ```
 
-If nothing was kept (the notes were lost), it puts back Omarchy's own from `/usr/share/omarchy/applications` (`$OMARCHY_PATH`), or else leaves the entry and tells you. Removing the plugin does this too, and keeps the backup in `~/.local/state/omarchy-spaces/` if it can't. An Omarchy update may write its own entry again, which then sends links the old way: run `space browser --hook` again. (`--unhook` leaves an entry that isn't Spaces'.)
+For every space it is `[browser] profile` (and `profile_browser`) in `config.toml`, set on the Settings screen under Browser, "Open links in". The space's comes first, then the one for all, then Automatic: the profile the space's windows are in. A profile for another browser than Omarchy's default is ignored. It is for Chrome, Chromium, Brave and Edge. Because it is meta, it comes back with the space after a restart. `space ls --json` shows it in `meta`. Spaces from before it was meta (fields `browser_profile` of `spaces.json` and sessions) are read into meta, once, when first read.
 
-A link opens:
+A profile that is gone (deleted in the browser), written by its name instead of its folder, or whose `Local State` can't be read, is told of once in a notification, and the link opens the automatic way.
 
-- **As a tab**, when the space has a regular window of that browser and profile: the one you used last in the space. Spaces goes to it first (if it's on another tab of the space, you go there), waits for the browser to notice, then has the browser open the page, which it does in the window it last had focus in. If the window can't be given focus, the link gets a window instead.
-- **In a new window** of the space, when it has none. It opens where you are, in the space's profile.
+**Where a link goes.** The space is that of the app's window: the nearest ancestor of `space-open-link` that has a window (if it has several, or none is found, as through the desktop portal, `space current`). A link opens:
 
-These windows don't take a tab: web apps (`--app`), which have none; floating windows, taken for popups and Picture-in-Picture (float a browser yourself and links open a new window); developer tools; windows on a special workspace such as a scratchpad. Nor does a window whose profile isn't known. Spaces tells it from the window's title: the page's whole title (the browser's name taken off, as in Chrome, Chromium and Brave) must be that of a window in exactly one profile's session file, which the browser writes every few seconds, and no more windows of the browser than the file notes may have that title. This is so even with one profile open, as the files may not list every profile. A title that is in two profiles ("New Tab"), a page the files don't have yet, or a longer title that merely starts with a noted one tells nothing, and the link gets a new window instead. The tab is opened with that window's profile; a new window uses the profile of the space's most recently focused sure window of the same browser, else the one the space last had, else the browser chooses.
+- **As a tab**, in the space's most recently used regular window that is sure to be of the profile. Its profile is told from its title: the page's whole title (the browser's name taken off) must be that of a window in exactly one profile's session file, with no more windows of the process having it than the file notes. A tab of the wrong window is worse than a window, so a title of two profiles ("New Tab"), a page the files don't have yet, or a longer title that only starts with a noted one tells nothing. Web apps, floating windows, developer tools and special workspaces never take a tab. The window is focused first (`space window go`), and the browser given a moment to notice.
+- **In a new window** of the space, with `--profile-directory=<folder>`, when a profile is chosen and no window is sure to be of it.
+- **By `space browser`** when no profile is chosen and none is sure (Firefox, or a window it can't tell): it opens a window in the browser and profile the space last had, else Omarchy's default browser. Firefox therefore always gets a new window from the script.
 
-Which space is yours is that of the app's window: the nearest ancestor of `space` that has a window, so it holds if the app was started in another space, or in a terminal, and moved since. If the app has several windows, or none that can be found (a link through the desktop portal), it's the space you are in.
+A link is never dropped: if that can't be done, `omarchy-launch-browser` opens it, unless the default browser is `omarchy-browser.desktop` or an entry that runs `space` or `space-open-link` (which would only send it back), and then a notification says so.
 
-`home` is the same: its browser window gets the tab, else a new window opens in the default browser. Only a default browser Spaces doesn't know is left to Omarchy's launcher.
+`--hook` writes `~/.local/share/applications/omarchy-browser.desktop` running `space-open-link -- %u` (one process for each link), keeping what was there in `~/.local/state/omarchy-spaces/omarchy-browser.desktop.orig` (or `.none`) for `--unhook`. Omarchy never counts that entry as your default browser, so Super+B, web apps and `mimeapps.list` are as they were. The app launcher's "Browser" item is this entry too. An Omarchy update may write its own entry again: run `space-open-link --hook` again. Removing the plugin runs `--unhook`.
 
-Chromium, Chrome, Brave and Edge do this through their last active window. Firefox opens it with `--new-tab`, in its most recent window.
-
-A link is never dropped. If Spaces can't tell where you are, as without Hyprland, `omarchy-launch-browser` opens it in your real default browser. If that can't either (the default browser is `omarchy-browser.desktop`, or an entry that runs `space`, which would only send it back here), a notification says so: choose a real one with `omarchy default browser`.
+The key "Browser in this space" is `space-open-link` with no link, to use the chosen profile; `space browser` ignores it.
 
 ## One page to a window
 

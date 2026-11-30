@@ -176,8 +176,8 @@ pub(crate) fn session_of(
                 id: (row.id != HOME).then(|| row.id.clone()),
                 name: row.named.then(|| row.label.clone()),
                 icon: row.icon.clone(),
-                browser_profile: row.browser_profile.clone(),
-                browser_profile_browser: row.browser_profile_browser.clone(),
+                browser_profile: None,
+                browser_profile_browser: None,
                 meta: row.meta.clone(),
                 active: row.active,
                 last,
@@ -629,10 +629,6 @@ impl Restoring {
                 .meta
                 .entry(key.clone())
                 .or_insert_with(|| value.clone());
-        }
-        if entry.browser_profile.is_none() {
-            entry.browser_profile = saved.browser_profile.clone();
-            entry.browser_profile_browser = saved.browser_profile_browser.clone();
         }
         if !saved.home {
             entry.name = entry.name.take().or_else(|| saved.name.clone());

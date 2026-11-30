@@ -542,12 +542,6 @@ pub struct Row {
     pub named: bool,
     /// The glyph or emoji you picked for its badge, if any.
     pub icon: Option<String>,
-    /// The folder of the browser profile its links open in, if you chose one
-    /// for it.
-    pub browser_profile: Option<String>,
-    /// The browser (`google-chrome`, `brave-browser`, …) that `browser_profile`
-    /// belongs to, if recorded.
-    pub browser_profile_browser: Option<String>,
     /// Opaque external metadata attached to the space.
     pub meta: BTreeMap<String, serde_json::Value>,
     /// The checkout (or folder) its terminal is in. `None` for `home`, and
@@ -767,8 +761,6 @@ pub(crate) fn rows(store: &mut Store, live: Option<&Live>, last: &Last) -> Vec<R
             label,
             named,
             icon,
-            browser_profile: None,
-            browser_profile_browser: None,
             meta,
             folder,
             active: live.is_some_and(|l| l.active.as_deref() == Some(id)),
@@ -811,8 +803,6 @@ pub(crate) fn rows(store: &mut Store, live: Option<&Live>, last: &Last) -> Vec<R
         None,
         home_tabs,
     )];
-    out[0].browser_profile = home_entry.and_then(|e| e.browser_profile.clone());
-    out[0].browser_profile_browser = home_entry.and_then(|e| e.browser_profile_browser.clone());
     for id in ids {
         let terminals = live
             .and_then(|l| l.terminals.get(&id))
@@ -831,8 +821,6 @@ pub(crate) fn rows(store: &mut Store, live: Option<&Live>, last: &Last) -> Vec<R
         let tabs = entry.tabs.clone();
         let mut row = row(&id, label, named, icon, meta, folder, tabs);
         row.kept = kept;
-        row.browser_profile = entry.browser_profile.clone();
-        row.browser_profile_browser = entry.browser_profile_browser.clone();
         out.push(row);
     }
     out
@@ -927,26 +915,8 @@ pub(crate) fn here_folder(hypr: &Hypr) -> Result<PathBuf> {
 /// (or space) if run from inside a space window, else `here_folder`. Also
 /// returns the resolved space id when known.
 pub(crate) fn caller_folder(hypr: &Hypr) -> Result<(PathBuf, Option<String>)> {
-    caller_folder_in(hypr, true)
-}
-
-/// Like `caller_folder`, for what another app asks for, such as a link opened
-/// from a chat. The app's window tells the space it's in; `SPACE_ID` doesn't:
-/// an app keeps that of the space it was started in, wherever it is now, and
-/// the terminal that started it isn't where it is either. With no window to go
-/// by, it's the space you are in.
-pub(crate) fn app_caller_folder(hypr: &Hypr) -> Result<(PathBuf, Option<String>)> {
-    caller_folder_in(hypr, false)
-}
-
-fn caller_folder_in(hypr: &Hypr, from_env: bool) -> Result<(PathBuf, Option<String>)> {
     let (snapshot, live) = inspect(hypr)?;
-    let caller = if from_env {
-        crate::context::resolve(&snapshot, Some(&live))
-    } else {
-        crate::context::resolve_nearest(&snapshot, Some(&live))
-    };
-    if let Some(caller) = caller {
+    if let Some(caller) = crate::context::resolve(&snapshot, Some(&live)) {
         if let Some(window) = &caller.window
             && let Some(dir) = live
                 .terminals
@@ -1208,8 +1178,6 @@ mod tests {
             label: label.into(),
             named: false,
             icon: None,
-            browser_profile: None,
-            browser_profile_browser: None,
             meta: BTreeMap::new(),
             folder: None,
             active: false,

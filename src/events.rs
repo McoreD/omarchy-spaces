@@ -515,12 +515,6 @@ fn space_changed_fields(prev: &Space, next: &Space) -> Vec<&'static str> {
     if prev.icon != next.icon {
         changed.push("icon");
     }
-    if prev.browser_profile != next.browser_profile {
-        changed.push("browser_profile");
-    }
-    if prev.browser_profile_browser != next.browser_profile_browser {
-        changed.push("browser_profile_browser");
-    }
     if prev.meta != next.meta {
         changed.push("meta");
     }
@@ -682,8 +676,6 @@ mod tests {
             label: label.into(),
             named: false,
             icon: None,
-            browser_profile: None,
-            browser_profile_browser: None,
             meta: BTreeMap::new(),
             folder: Some(Folder::here("/p/app")),
             active,

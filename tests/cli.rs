@@ -5851,142 +5851,6 @@ exit 0
     );
 }
 
-/// What a link was opened with, once it has been: it runs on its own.
-fn link_opened_with(env: &Env) -> String {
-    let file = env.home().join("browser-launched");
-    for _ in 0..100 {
-        if let Ok(text) = fs::read_to_string(&file)
-            && !text.is_empty()
-        {
-            return text;
-        }
-        thread::sleep(Duration::from_millis(50));
-    }
-    String::new()
-}
-
-#[test]
-fn a_link_with_no_hyprland_still_opens() {
-    let env = Env::new();
-    let mut command = env.command(&["browser", "https://example.com/a?b=1&c='2'"]);
-    command.env_remove("HYPRLAND_INSTANCE_SIGNATURE");
-    let out = command.output().unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert_eq!(
-        link_opened_with(&env).trim(),
-        "https://example.com/a?b=1&c='2'"
-    );
-}
-
-#[test]
-fn a_link_in_a_space_with_no_browser_opens_with_the_default_one() {
-    let env = Env::new();
-    env.add_terminal("s1:1", &env.dir("ren"));
-    env.set_active("s1:1");
-    env.ok(&["browser", "https://example.com/"]);
-    assert_eq!(link_opened_with(&env).trim(), "https://example.com/");
-    // A link is never an option.
-    let err = env.fails(&["browser", "--", "--incognito"]);
-    assert!(err.contains("isn't a link"), "{err}");
-}
-
-#[test]
-fn a_link_is_never_handed_to_a_browser_that_hands_it_back() {
-    let env = Env::new();
-    // Omarchy's own entry, which only has the default browser open it, and one
-    // that runs `space`.
-    let entries = env.home().join(".local/share/applications");
-    fs::write(
-        entries.join("loop.desktop"),
-        "[Desktop Entry]\nExec=space browser %U\n",
-    )
-    .unwrap();
-    for entry in ["omarchy-browser.desktop", "loop.desktop"] {
-        fs::write(env.home().join("default-browser"), format!("{entry}\n")).unwrap();
-        let _ = fs::remove_file(env.home().join("notified"));
-        for hyprland in [true, false] {
-            let mut command = env.command(&["browser", "https://example.com/"]);
-            if !hyprland {
-                command.env_remove("HYPRLAND_INSTANCE_SIGNATURE");
-            }
-            let out = command.output().unwrap();
-            assert!(!out.status.success(), "{entry}, hyprland: {hyprland}");
-            let err = String::from_utf8_lossy(&out.stderr);
-            assert!(
-                err.contains("hand the link back to `space browser`"),
-                "{err}"
-            );
-        }
-        thread::sleep(Duration::from_millis(200));
-        assert!(!env.home().join("browser-launched").exists(), "{entry}");
-        // Not silently: it says so.
-        let said = fs::read_to_string(env.home().join("notified")).unwrap();
-        assert!(said.contains("Couldn't open a link"), "{said}");
-    }
-}
-
-#[test]
-fn a_refused_link_is_said_not_dropped() {
-    let env = Env::new();
-    let err = env.fails(&["browser", "--", "-x"]);
-    assert!(err.contains("isn't a link"), "{err}");
-    let said = fs::read_to_string(env.home().join("notified")).unwrap();
-    assert!(said.contains("Couldn't open a link"), "{said}");
-}
-
-#[test]
-fn hooking_replaces_omarchys_entry_and_unhooking_restores_it_exactly() {
-    let env = Env::new();
-    let entry = env
-        .home()
-        .join(".local/share/applications/omarchy-browser.desktop");
-    let omarchy = "[Desktop Entry]\nExec=omarchy-launch-browser %U\nIcon=omarchy-browser\n";
-    fs::write(&entry, omarchy).unwrap();
-    // Not Hyprland's: it needs none.
-    let mut hook = env.command(&["browser", "--hook"]);
-    hook.env_remove("HYPRLAND_INSTANCE_SIGNATURE");
-    assert!(hook.output().unwrap().status.success());
-    let hooked = fs::read_to_string(&entry).unwrap();
-    assert!(
-        hooked.contains("browser -- %u\n") && hooked.contains("x-scheme-handler/https"),
-        "{hooked}"
-    );
-    // It sets nothing of the user's.
-    assert!(!env.home().join(".config/mimeapps.list").exists());
-    env.ok(&["browser", "--unhook"]);
-    assert_eq!(fs::read_to_string(&entry).unwrap(), omarchy);
-    env.ok(&["browser", "--unhook"]);
-    assert_eq!(fs::read_to_string(&entry).unwrap(), omarchy);
-}
-
-#[test]
-fn a_window_with_no_link_falls_back_and_a_link_comes_after_dashes() {
-    let env = Env::new();
-    let run = |args: &[&str]| {
-        let mut command = env.command(args);
-        command.env_remove("HYPRLAND_INSTANCE_SIGNATURE");
-        let out = command.output().unwrap();
-        assert!(
-            out.status.success(),
-            "{args:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    };
-    // The app launcher's "Browser", and the entry with nothing after `--`.
-    run(&["browser"]);
-    run(&["browser", "--"]);
-    thread::sleep(Duration::from_millis(300));
-    let text = fs::read_to_string(env.home().join("browser-launched")).unwrap();
-    assert_eq!(text.lines().count(), 2, "{text}");
-    let _ = fs::remove_file(env.home().join("browser-launched"));
-    run(&["browser", "--", "https://example.com/x"]);
-    assert_eq!(link_opened_with(&env).trim(), "https://example.com/x");
-}
-
 /// A kept space: ren, named "Work", with an icon and metadata, whose last
 /// window (on tab 3) was closed, and left for mail. Returns mail's window.
 fn keeps_ren_empty(env: &Env) -> String {
@@ -6357,22 +6221,6 @@ fn chrome_with_profiles(env: &Env) {
     fs::write(dir.join("Local State"), state.to_string()).unwrap();
 }
 
-/// The arguments each run of the Chrome stub had, once `count` have, or what
-/// there is after a moment: it runs on its own.
-fn chrome_launches_after(env: &Env, count: usize) -> Vec<String> {
-    let file = env.home().join("chrome-args");
-    let mut lines = Vec::new();
-    for _ in 0..40 {
-        let text = fs::read_to_string(&file).unwrap_or_default();
-        lines = text.lines().map(str::to_string).collect();
-        if lines.len() >= count {
-            break;
-        }
-        thread::sleep(Duration::from_millis(25));
-    }
-    lines
-}
-
 #[test]
 fn config_offers_the_browsers_profiles_and_takes_one_by_folder_or_name() {
     let env = Env::new();
@@ -6465,43 +6313,38 @@ fn a_profile_in_the_config_that_is_gone_is_a_problem_of_its_own_setting_only() {
 }
 
 #[test]
-fn a_space_has_its_own_browser_profile_that_it_keeps() {
+fn a_browser_profile_kept_before_it_was_meta_is_meta_now() {
     let env = Env::new();
-    chrome_with_profiles(&env);
+    // The old fields of spaces.json: a profile with its browser, and a bare one.
+    fs::create_dir_all(env.state()).unwrap();
+    fs::write(
+        env.state().join("spaces.json"),
+        r#"{"version":1,"next":3,"spaces":{
+            "home":{"browser_profile":"Default","browser_profile_browser":"google-chrome"},
+            "s1":{"browser_profile":"Profile 3"}}}"#,
+    )
+    .unwrap();
     env.add_terminal("s1:1", &env.dir("ren"));
     env.set_active("s1:1");
-    assert_eq!(env.ls_json()[1]["browser_profile"], Value::Null);
-    let said = env.ok(&["browser", "--profile", "Profile 10"]);
-    assert!(said.contains("Sam (Profile 10)"), "{said}");
-    assert_eq!(env.ls_json()[1]["browser_profile"], "Profile 10");
-    // By name, for another space; `Default` is the profile, `default` the word.
-    env.ok(&["browser", "--profile", "alex", "--space", "home"]);
     let rows = env.ls_json();
+    assert_eq!(rows[0]["meta"]["browser.profile"], "Default");
+    assert_eq!(rows[0]["meta"]["browser.profile_browser"], "google-chrome");
+    assert_eq!(rows[1]["meta"]["browser.profile"], "Profile 3");
+    assert!(rows[0].get("browser_profile").is_none(), "{}", rows[0]);
     assert_eq!(
-        (&rows[0]["browser_profile"], &rows[1]["browser_profile"]),
-        (&json!("Default"), &json!("Profile 10"))
+        env.ok(&["meta", "get", "--space", "s1", "browser.profile"])
+            .trim(),
+        "\"Profile 3\""
     );
-    let err = env.fails(&["browser", "--profile", "work"]);
-    assert!(err.contains("Profile 3, Profile 5"), "{err}");
-    let err = env.fails(&["browser", "--profile", "nobody"]);
-    assert!(err.contains("no profile 'nobody'"), "{err}");
-    assert_eq!(
-        env.ls_json()[1]["browser_profile"],
-        "Profile 10",
-        "nothing changed"
-    );
-    env.ok(&["browser", "--profile", "Default"]);
-    assert_eq!(env.ls_json()[1]["browser_profile"], "Default");
-    env.ok(&["browser", "--profile", "default"]);
-    assert_eq!(env.ls_json()[1]["browser_profile"], Value::Null);
-    // What is saved of it is additive: no version of spaces.json changed.
+    // A change saves it as meta, with no old field left in the file.
+    env.ok(&["meta", "set", "--space", "s1", "x", "y"]);
     let saved = fs::read_to_string(env.state().join("spaces.json")).unwrap();
+    assert!(!saved.contains("\"browser_profile"), "{saved}");
     let saved: Value = serde_json::from_str(&saved).unwrap();
-    assert_eq!(saved["version"], 1);
-    assert_eq!(saved["spaces"]["home"]["browser_profile"], "Default");
-    // It is an option of `browser --profile` and a link still comes after `--`.
-    let err = env.fails(&["browser", "--profile", "Default", "https://example.com/"]);
-    assert!(err.contains("cannot be used"), "{err}");
+    assert_eq!(
+        saved["spaces"]["s1"]["meta"]["browser.profile"],
+        "Profile 3"
+    );
 }
 
 #[test]
@@ -6510,391 +6353,20 @@ fn a_spaces_browser_profile_comes_back_with_the_space_on_restore() {
     chrome_with_profiles(&env);
     let notes = env.dir("notes");
     fs::create_dir_all(env.state()).unwrap();
+    // A session from before the profile was meta, and one that has it as meta.
     let saved = json!({ "instance": "before", "spaces": [
         { "home": true, "browser_profile": "Default",
+          "browser_profile_browser": "google-chrome",
           "windows": [{ "tab": 1, "terminal": { "folder": notes } }] },
-        { "browser_profile": "Profile 3",
+        { "meta": { "browser.profile": "Profile 3" },
           "windows": [{ "tab": 1, "terminal": { "folder": notes } }] },
     ] });
     fs::write(env.state().join("session.json"), saved.to_string()).unwrap();
     env.ok(&["restore"]);
     let rows = env.ls_json();
-    assert_eq!(rows[0]["browser_profile"], "Default");
-    assert_eq!(rows[1]["browser_profile"], "Profile 3");
-}
-
-#[test]
-fn a_chosen_profile_is_what_a_link_opens_in_the_spaces_before_the_one_for_all() {
-    let env = Env::new();
-    chrome_with_profiles(&env);
-    env.add_terminal("s1:1", &env.dir("ren"));
-    env.set_active("s1:1");
-    let last = |n: usize| chrome_launches_after(&env, n).pop().unwrap_or_default();
-
-    // Nothing chosen: as it always was, the browser chooses.
-    env.ok(&["browser"]);
-    assert_eq!(last(1), "--new-window");
-    env.ok(&["browser"]);
-    assert_eq!(last(2), "--new-window");
-
-    // The one for all.
-    env.ok(&["config", "set", "browser.profile", "Profile 3"]);
-    env.ok(&["browser"]);
-    assert_eq!(last(3), "--profile-directory=Profile 3 --new-window");
-
-    // The space's own beats it, whatever the other says.
-    env.ok(&["browser", "--profile", "Profile 10"]);
-    env.ok(&["browser", "https://example.com/own"]);
-    assert_eq!(
-        last(4),
-        "--profile-directory=Profile 10 --new-window https://example.com/own"
-    );
-
-    // `default` gives the one for all back.
-    env.ok(&["browser", "--profile", "default"]);
-    env.ok(&["browser", "https://example.com/all"]);
-    assert_eq!(
-        last(5),
-        "--profile-directory=Profile 3 --new-window https://example.com/all"
-    );
-}
-
-#[test]
-fn a_chosen_profile_that_is_gone_is_said_once_and_the_link_still_opens() {
-    let env = Env::new();
-    chrome_with_profiles(&env);
-    env.add_terminal("s1:1", &env.dir("ren"));
-    env.set_active("s1:1");
-    env.write_config("[browser]\nprofile = \"Profile 99\"\n");
-    env.ok(&["browser", "https://example.com/gone"]);
-    env.ok(&["browser", "https://example.com/gone2"]);
-    // Never lost: opened the way it would have been, in no profile of ours.
-    let launches = chrome_launches_after(&env, 2);
-    assert_eq!(
-        launches,
-        [
-            "--new-window https://example.com/gone",
-            "--new-window https://example.com/gone2"
-        ]
-    );
-    let said = fs::read_to_string(env.home().join("notified")).unwrap();
-    assert_eq!(said.matches("Profile 99").count(), 1, "{said}");
-    assert!(said.contains("isn't there any more"), "{said}");
-    // Another choice: nothing to say. The profile comes back in the browser,
-    // and is used.
-    env.write_config("[browser]\nprofile = \"Profile 99\"\n");
-    let state = env.home().join(".config/google-chrome/Local State");
-    let with = |extra: bool| {
-        let mut cache = json!({ "Default": { "name": "Alex", "user_name": "" } });
-        if extra {
-            cache["Profile 99"] = json!({ "name": "Back", "user_name": "" });
-        }
-        fs::write(
-            &state,
-            json!({ "profile": { "info_cache": cache } }).to_string(),
-        )
-        .unwrap();
-    };
-    with(true);
-    env.ok(&["browser", "https://example.com/back"]);
-    assert_eq!(
-        chrome_launches_after(&env, 3)[2],
-        "--profile-directory=Profile 99 --new-window https://example.com/back"
-    );
-    // Gone again: said again.
-    with(false);
-    env.ok(&["browser", "https://example.com/gone3"]);
-    chrome_launches_after(&env, 4);
-    let said = fs::read_to_string(env.home().join("notified")).unwrap();
-    assert_eq!(said.matches("Profile 99").count(), 2, "{said}");
-}
-
-#[test]
-fn a_profile_chosen_means_nothing_to_a_browser_without_profiles_to_read() {
-    let env = Env::new();
-    chrome_with_profiles(&env);
-    env.write_config("[browser]\nprofile = \"Profile 3\"\n[restore]\nauto = false\n");
-    // Firefox, say, is the default browser now.
-    fs::write(env.home().join("default-browser"), "vivaldi.desktop\n").unwrap();
-    env.add_terminal("s1:1", &env.dir("ren"));
-    env.set_active("s1:1");
-    env.ok(&["browser", "https://example.com/v"]);
-    assert_eq!(link_opened_with(&env).trim(), "https://example.com/v");
-    assert!(!env.home().join("chrome-args").exists());
-    assert!(!env.home().join("notified").exists());
-    let err = env.fails(&["browser", "--profile", "Default"]);
-    assert!(err.contains("profiles"), "{err}");
-
-    // Settings panel ticks Automatic and marks the problem on browser.profile only.
-    let schema: Value = serde_json::from_str(&env.ok(&["config", "schema", "--json"])).unwrap();
-    for setting in schema["settings"].as_array().unwrap() {
-        match setting["key"].as_str().unwrap() {
-            "browser.profile" => {
-                assert_eq!(setting["value"], "auto");
-                let problem = setting["problem"].as_str().unwrap();
-                assert!(problem.contains("ignored"), "{problem}");
-            }
-            "restore.auto" => {
-                assert_eq!(setting["value"], false);
-                assert!(setting.get("problem").is_none());
-            }
-            _ => assert!(setting.get("problem").is_none(), "{setting}"),
-        }
-    }
-    // `config get browser.profile` prints `auto` and warns it is ignored.
-    let out = env
-        .command(&["config", "get", "browser.profile"])
-        .output()
-        .unwrap();
-    assert!(out.status.success());
-    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "auto");
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("ignored"),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-}
-
-#[test]
-fn a_profile_choice_belongs_to_the_browser_it_was_chosen_for() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let env = Env::new();
-    chrome_with_profiles(&env);
-    env.add_terminal("s1:1", &env.dir("ren"));
-    env.set_active("s1:1");
-
-    // Set both a global choice and a per-space override while Chrome is default.
-    env.ok(&["config", "set", "browser.profile", "Profile 3"]);
-    env.ok(&["browser", "--profile", "Profile 10"]);
-    let cfg = fs::read_to_string(env.home().join(".config/omarchy-spaces/config.toml")).unwrap();
-    assert!(cfg.contains("profile_browser = \"google-chrome\""), "{cfg}");
-    let saved: Value =
-        serde_json::from_str(&fs::read_to_string(env.state().join("spaces.json")).unwrap())
-            .unwrap();
-    assert_eq!(
-        saved["spaces"]["s1"]["browser_profile_browser"],
-        "google-chrome"
-    );
-    assert_eq!(env.ls_json()[1]["browser_profile_browser"], "google-chrome");
-
-    // Switch default browser to Chromium, which also has folders named
-    // Profile 3 and Profile 10 belonging to different accounts.
-    let chromium_stub = env.home().join("stubs/chromium");
-    fs::write(
-        &chromium_stub,
-        "#!/bin/sh\necho \"$*\" >> \"$HOME/chromium-args\"\n",
-    )
-    .unwrap();
-    fs::set_permissions(&chromium_stub, fs::Permissions::from_mode(0o755)).unwrap();
-    fs::write(env.home().join("default-browser"), "chromium.desktop\n").unwrap();
-    let chromium_dir = env.home().join(".config/chromium");
-    fs::create_dir_all(&chromium_dir).unwrap();
-    fs::write(
-        chromium_dir.join("Local State"),
-        json!({ "profile": { "info_cache": {
-            "Default": { "name": "Other", "user_name": "" },
-            "Profile 3": { "name": "Wrong1", "user_name": "" },
-            "Profile 10": { "name": "Wrong2", "user_name": "" },
-        } } })
-        .to_string(),
-    )
-    .unwrap();
-
-    // Settings reports the browser mismatch and treats it as auto, while
-    // advertising the active browser for the space menu.
-    let schema: Value = serde_json::from_str(&env.ok(&["config", "schema", "--json"])).unwrap();
-    let entry = schema["settings"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|s| s["key"] == "browser.profile")
-        .unwrap();
-    assert_eq!(entry["value"], "auto");
-    assert_eq!(entry["browser"], "chromium");
-    let problem = entry["problem"].as_str().unwrap();
-    assert!(
-        problem.contains("google-chrome") && problem.contains("chromium"),
-        "{problem}"
-    );
-
-    // Opening a link in Chromium must NOT pass Chrome's Profile 10 or Profile 3.
-    let read_chromium = |count: usize| {
-        let file = env.home().join("chromium-args");
-        let mut lines = Vec::new();
-        for _ in 0..40 {
-            lines = fs::read_to_string(&file)
-                .unwrap_or_default()
-                .lines()
-                .map(str::to_string)
-                .collect();
-            if lines.len() >= count {
-                break;
-            }
-            thread::sleep(Duration::from_millis(25));
-        }
-        lines
-    };
-    env.ok(&["browser", "https://example.com/chromium"]);
-    assert_eq!(
-        read_chromium(1),
-        ["--new-window https://example.com/chromium"]
-    );
-
-    // Now set a valid global choice for Chromium: s1's stale Chrome override
-    // falls through to the valid Chromium global choice.
-    env.ok(&["config", "set", "browser.profile", "Default"]);
-    env.ok(&["browser", "https://example.com/chromium-global"]);
-    assert_eq!(
-        read_chromium(2)[1],
-        "--profile-directory=Default --new-window https://example.com/chromium-global"
-    );
-}
-
-#[test]
-fn a_deleted_chosen_profile_is_not_relaunched_from_browser_json_had() {
-    let env = Env::new();
-    chrome_with_profiles(&env);
-    env.add_terminal("s1:1", &env.dir("ren"));
-    env.set_active("s1:1");
-    fs::create_dir_all(env.state()).unwrap();
-    // Remembered in browser.json from before Profile 99 was deleted.
-    fs::write(
-        env.state().join("browser.json"),
-        json!({
-            "s1": {
-                "name": "google-chrome",
-                "profile": "Profile 99",
-                "urls": [],
-                "tab": 0
-            }
-        })
-        .to_string(),
-    )
-    .unwrap();
-    // Per-space override points to deleted Profile 99.
-    fs::write(
-        env.state().join("spaces.json"),
-        json!({
-            "version": 1,
-            "next": 2,
-            "spaces": {
-                "s1": {
-                    "browser_profile": "Profile 99",
-                    "browser_profile_browser": "google-chrome"
-                }
-            }
-        })
-        .to_string(),
-    )
-    .unwrap();
-    env.ok(&["browser", "https://example.com/no-recreate"]);
-    assert_eq!(
-        chrome_launches_after(&env, 1),
-        ["--new-window https://example.com/no-recreate"],
-        "must not pass --profile-directory=Profile 99 from had"
-    );
-    let said = fs::read_to_string(env.home().join("notified")).unwrap();
-    assert!(
-        said.contains("space's menu") && said.contains("space browser --profile"),
-        "per-space override notification must say where to fix it: {said}"
-    );
-}
-
-#[test]
-fn uppercase_url_scheme_keeps_chosen_profile_directory() {
-    let env = Env::new();
-    chrome_with_profiles(&env);
-    env.add_terminal("s1:1", &env.dir("ren"));
-    env.set_active("s1:1");
-    env.ok(&["config", "set", "browser.profile", "Profile 3"]);
-    env.ok(&["browser", "HTTPS://example.com/Upper"]);
-    assert_eq!(
-        chrome_launches_after(&env, 1),
-        ["--profile-directory=Profile 3 --new-window HTTPS://example.com/Upper"]
-    );
-}
-
-#[test]
-fn hand_written_name_and_unreadable_local_state_notify_accurately() {
-    let env = Env::new();
-    chrome_with_profiles(&env);
-    env.add_terminal("s1:1", &env.dir("ren"));
-    env.set_active("s1:1");
-
-    // A profile written by NAME by hand in config.toml must not be reported as deleted.
-    env.write_config("[browser]\nprofile = \"Alex\"\n");
-    env.ok(&["browser", "https://example.com/by-name"]);
-    chrome_launches_after(&env, 1);
-    let said = fs::read_to_string(env.home().join("notified")).unwrap();
-    assert!(
-        said.contains("Default")
-            && said.contains("folder")
-            && !said.contains("isn't there any more"),
-        "{said}"
-    );
-
-    // Alternating to another space with a valid profile must not clear the
-    // first space's name warning and cause it to repeat.
-    env.add_terminal("s2:1", &env.dir("other"));
-    env.set_active("s2:1");
-    env.ok(&["browser", "--profile", "Profile 3"]);
-    env.ok(&["browser", "https://example.com/valid"]);
-    chrome_launches_after(&env, 2);
-    env.set_active("s1:1");
-    env.ok(&["browser", "https://example.com/by-name-again"]);
-    chrome_launches_after(&env, 3);
-    let said = fs::read_to_string(env.home().join("notified")).unwrap();
-    assert_eq!(
-        said.matches("not its folder").count(),
-        1,
-        "alternating spaces must not repeat warnings: {said}"
-    );
-
-    // Corrupt/unreadable Local State for a Chromium default notifies instead
-    // of silently opening in another account.
-    let _ = fs::remove_file(env.home().join("notified"));
-    env.write_config("[browser]\nprofile = \"Profile 3\"\n");
-    fs::write(
-        env.home().join(".config/google-chrome/Local State"),
-        "{ broken json",
-    )
-    .unwrap();
-    env.ok(&["browser", "https://example.com/unreadable"]);
-    chrome_launches_after(&env, 4);
-    let said = fs::read_to_string(env.home().join("notified")).unwrap();
-    assert!(
-        said.contains("Local State") && said.contains("Spaces' settings"),
-        "{said}"
-    );
-}
-
-#[test]
-fn profile_label_does_not_duplicate_folder_and_accepts_leading_hyphen() {
-    let env = Env::new();
-    chrome_with_profiles(&env);
-    // Add a second nameless-account Work profile (Profile 4) and a hyphen-prefixed profile.
-    fs::write(
-        env.home().join(".config/google-chrome/Local State"),
-        json!({ "profile": { "info_cache": {
-            "Default": { "name": "Alex", "user_name": "a@example.com" },
-            "Profile 3": { "name": "Work", "user_name": "w@example.com" },
-            "Profile 4": { "name": "Work", "user_name": "" },
-            "-work": { "name": "-dash", "user_name": "" },
-        } } })
-        .to_string(),
-    )
-    .unwrap();
-    env.add_terminal("s1:1", &env.dir("ren"));
-    env.set_active("s1:1");
-
-    let said = env.ok(&["browser", "--profile", "Profile 4"]);
-    assert!(said.contains("Work (Profile 4)"), "{said}");
-    assert!(!said.contains("(Profile 4) (Profile 4)"), "{said}");
-
-    let said = env.ok(&["browser", "--profile", "-work"]);
-    assert!(said.contains("-dash (-work)"), "{said}");
-    assert_eq!(env.ls_json()[1]["browser_profile"], "-work");
+    assert_eq!(rows[0]["meta"]["browser.profile"], "Default");
+    assert_eq!(rows[0]["meta"]["browser.profile_browser"], "google-chrome");
+    assert_eq!(rows[1]["meta"]["browser.profile"], "Profile 3");
 }
 
 #[test]
@@ -6924,57 +6396,6 @@ fn unrelated_config_get_does_not_spawn_default_browser() {
         calls.lines().count(),
         1,
         "schema must spawn omarchy-cmd-default-browser at most once"
-    );
-}
-
-#[test]
-fn unapplied_chosen_profile_notifies_and_still_opens_the_link() {
-    let env = Env::new();
-    chrome_with_profiles(&env);
-    env.add_terminal("s1:1", &env.dir("ren"));
-    env.set_active("s1:1");
-    env.ok(&["config", "set", "browser.profile", "Profile 3"]);
-
-    // Non-is_url argument (view-source:) can't be passed via chromium::command(),
-    // so it notifies instead of silently opening in another account, and still opens.
-    env.ok(&["browser", "view-source:https://example.com/"]);
-    assert_eq!(
-        link_opened_with(&env).trim(),
-        "view-source:https://example.com/"
-    );
-    let said = fs::read_to_string(env.home().join("notified")).unwrap();
-    assert!(
-        said.contains("Profile 3") && said.contains("google-chrome"),
-        "{said}"
-    );
-
-    // Unresolved browser desktop entry also notifies and still opens via omarchy-launch-browser.
-    let _ = fs::remove_file(env.home().join("notified"));
-    let _ = fs::remove_file(env.home().join("browser-launched"));
-    fs::remove_file(
-        env.home()
-            .join(".local/share/applications/google-chrome.desktop"),
-    )
-    .unwrap();
-    let empty_xdg = env.dir("empty-xdg");
-    let out = env
-        .command(&["browser", "https://example.com/no-desktop"])
-        .env("XDG_DATA_DIRS", &empty_xdg)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert_eq!(
-        link_opened_with(&env).trim(),
-        "https://example.com/no-desktop"
-    );
-    let said = fs::read_to_string(env.home().join("notified")).unwrap();
-    assert!(
-        said.contains("Profile 3") && said.contains("google-chrome"),
-        "{said}"
     );
 }
 

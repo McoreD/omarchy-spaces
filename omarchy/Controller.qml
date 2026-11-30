@@ -414,7 +414,7 @@ Item {
   function pickProfile(folder) {
     var id = root.menuFor
     root.closeMenu()
-    if (id) root.run(Spaces.profileCommand(id, folder))
+    if (id) root.run(Spaces.profileCommand(id, folder, root.profileChoices ? root.profileChoices.browser : ""))
   }
 
   Process {

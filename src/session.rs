@@ -65,12 +65,13 @@ pub struct Space {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
-    /// The folder of the browser profile its links open in, if you chose one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The browser profile its links open in, from sessions that kept it
+    /// in fields of its own, before it was the meta key `browser.profile`.
+    /// Only read: `fold_legacy` moves it to `meta`.
+    #[serde(default, skip_serializing)]
     pub browser_profile: Option<String>,
-    /// The browser (`google-chrome`, `brave-browser`, …) that `browser_profile`
-    /// belongs to, if recorded.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The browser that `browser_profile` belongs to. Only read, like it.
+    #[serde(default, skip_serializing)]
     pub browser_profile_browser: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub meta: BTreeMap<String, serde_json::Value>,
@@ -169,6 +170,19 @@ fn is_zero(n: &u8) -> bool {
 }
 
 impl Session {
+    /// Moves browser profiles kept in fields of their own, as older sessions
+    /// have them, into the spaces' `meta`.
+    fn fold_legacy(mut self) -> Self {
+        for space in &mut self.spaces {
+            crate::spaces::fold_browser_profile(
+                &mut space.meta,
+                &mut space.browser_profile,
+                &mut space.browser_profile_browser,
+            );
+        }
+        self
+    }
+
     /// What was in this window, and its space.
     pub fn find(&self, address: &str) -> Option<(&Space, &Window)> {
         self.spaces.iter().find_map(|space| {
@@ -234,9 +248,8 @@ fn merge(left: Session, mut saved: Session) -> Session {
         for (tab, name) in left.tabs {
             home.tabs.entry(tab).or_insert(name);
         }
-        if home.browser_profile.is_none() {
-            home.browser_profile = left.browser_profile;
-            home.browser_profile_browser = left.browser_profile_browser;
+        for (key, value) in left.meta {
+            home.meta.entry(key).or_insert(value);
         }
     }
     saved.spaces.splice(0..0, spaces);
@@ -294,8 +307,8 @@ fn read(path: &Path) -> Result<Option<Session>> {
     if text.trim().is_empty() {
         return Ok(None);
     }
-    match state::parse(&text, VERSION) {
-        Ok(session) => Ok(Some(session)),
+    match state::parse::<Session>(&text, VERSION) {
+        Ok(session) => Ok(Some(session.fold_legacy())),
         Err(e) => {
             state::put_aside(path, &e)?;
             Ok(None)
@@ -388,8 +401,9 @@ fn backup_due(state_dir: &Path) -> bool {
 pub fn set_previous_from(state_dir: &Path, file: &Path) -> Result<()> {
     let text =
         fs::read_to_string(file).with_context(|| format!("can't read {}", file.display()))?;
-    let wanted: Session = state::parse(&text, VERSION)
-        .with_context(|| format!("can't understand {}", file.display()))?;
+    let wanted: Session = state::parse::<Session>(&text, VERSION)
+        .with_context(|| format!("can't understand {}", file.display()))?
+        .fold_legacy();
     let _lock = state::lock(state_dir, ".session.lock")?;
     let all = match previous(state_dir)? {
         Some(left) => merge(left, wanted),
@@ -898,30 +912,29 @@ mod tests {
         );
         assert_eq!(all.spaces[0].layouts[&2].tiles, Some(Tree::Tile(vec![0])));
 
-        // `home` keeps its browser_profile across a merge: `saved` wins when
-        // it has one, else `left`'s is kept.
+        // `home` keeps its meta across a merge: `saved` wins when it has the
+        // key, else `left`'s is kept. A browser profile kept in fields of its
+        // own, as older sessions have it, is meta by then.
         let mut left = home("/x");
         left.spaces[0].browser_profile = Some("Profile 3".into());
         left.spaces[0].browser_profile_browser = Some("google-chrome".into());
+        let left = left.fold_legacy();
         let saved = home("/y");
         let merged = merge(left.clone(), saved);
+        assert_eq!(merged.spaces[0].meta["browser.profile"], "Profile 3");
         assert_eq!(
-            merged.spaces[0].browser_profile.as_deref(),
-            Some("Profile 3")
-        );
-        assert_eq!(
-            merged.spaces[0].browser_profile_browser.as_deref(),
-            Some("google-chrome")
+            merged.spaces[0].meta["browser.profile_browser"],
+            "google-chrome"
         );
 
         let mut saved_with = home("/y");
         saved_with.spaces[0].browser_profile = Some("Default".into());
         saved_with.spaces[0].browser_profile_browser = Some("brave-browser".into());
-        let merged = merge(left, saved_with);
-        assert_eq!(merged.spaces[0].browser_profile.as_deref(), Some("Default"));
+        let merged = merge(left, saved_with.fold_legacy());
+        assert_eq!(merged.spaces[0].meta["browser.profile"], "Default");
         assert_eq!(
-            merged.spaces[0].browser_profile_browser.as_deref(),
-            Some("brave-browser")
+            merged.spaces[0].meta["browser.profile_browser"],
+            "brave-browser"
         );
     }
 }

@@ -15,7 +15,7 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Value as Json, json};
 use toml_edit::{Array, DocumentMut, Item as Node, Table, Value as Toml};
 
-use crate::commands::browser::{DefaultProfiles, pick_profile_from, profile_options_from};
+use crate::browser::profiles::{DefaultProfiles, pick_profile_from, profile_options_from};
 use crate::config::{AUTO, Config};
 use crate::paths;
 use crate::state;
@@ -37,7 +37,7 @@ impl<'a> ProfileCache<'a> {
     }
 
     fn live() -> Self {
-        Self::new(&crate::commands::browser::default_profiles)
+        Self::new(&crate::browser::profiles::default_profiles)
     }
 
     fn get(&self) -> &DefaultProfiles {
@@ -413,7 +413,7 @@ fn judge_selected(
                 let setting = &settings[i];
                 let mut value = (setting.get)(&config);
                 let problem = not_a_choice(setting, &table, &value, profiles);
-                // A profile that isn't one is Automatic, as `space browser`
+                // A profile that isn't one is Automatic, as `space-open-link`
                 // takes it.
                 if problem.is_some() && matches!(setting.kind, Kind::BrowserProfile) {
                     value = setting.default.value();

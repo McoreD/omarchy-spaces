@@ -58,13 +58,14 @@ pub struct OnNew {
 /// What the `[browser] profile` setting says for Automatic.
 pub const AUTO: &str = "auto";
 
-/// `[browser]`: where `space browser` opens a page.
+/// `[browser]`: the profile links open in for all spaces. Spaces doesn't use
+/// it: the fork's `space-open-link` reads it, and the Settings screen sets it.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct BrowserConfig {
     /// The folder of the profile (`Default`, `Profile 3`) links open in, or
     /// `auto` (or nothing) for the profile the space's windows are in. Not
-    /// checked here: a profile that no longer exists is for `space browser`
+    /// checked here: a profile that no longer exists is for `space-open-link`
     /// to notice, as it opens a page, and for the settings to report, so a
     /// profile that went never makes the file unreadable.
     #[serde(deserialize_with = "style_or_nothing")]

@@ -144,32 +144,8 @@ enum Cmd {
     /// in: its most recently focused browser window's, else those it last had,
     /// else Omarchy's default browser.
     Browser {
-        /// Open this page in it: as a tab of the space's browser window, if
-        /// it has one.
+        /// Open this page in it.
         url: Option<String>,
-        /// Have links from other apps open in the space you are in, by taking
-        /// the place of Omarchy's `omarchy-browser.desktop` in your own
-        /// applications folder (see docs/guide/browser.md).
-        #[arg(long, conflicts_with_all = ["url", "unhook"])]
-        hook: bool,
-        /// Put back the `omarchy-browser.desktop` that `--hook` replaced.
-        #[arg(long, conflicts_with = "url")]
-        unhook: bool,
-        /// Instead of opening a page, have links of the space open in this
-        /// browser profile, by its folder (`Profile 3`) or name, whichever
-        /// profile its windows are in; `default` has them follow `[browser]
-        /// profile` again. For a Chromium-family default browser.
-        #[arg(
-            long,
-            value_name = "PROFILE",
-            allow_hyphen_values = true,
-            conflicts_with_all = ["url", "hook", "unhook"]
-        )]
-        profile: Option<String>,
-        /// With --profile: the space to set it for (defaults to the caller's
-        /// or active space).
-        #[arg(long, value_name = "SPACE", requires = "profile")]
-        space: Option<String>,
     },
     /// Stream space, tab, focus, and agent-status changes as NDJSON lines.
     /// Strictly read-only, safe for scripts, hooks, and agents.
@@ -591,14 +567,7 @@ fn main() -> ExitCode {
         Cmd::Reorder { space, position } => commands::reorder(space, position),
         Cmd::Close { space } => commands::close(space),
         Cmd::Restore { file, auto } => commands::restore(file, auto),
-        Cmd::Browser {
-            profile: Some(profile),
-            space,
-            ..
-        } => commands::set_browser_profile(profile, space),
-        Cmd::Browser { hook: true, .. } => commands::hook_browser(),
-        Cmd::Browser { unhook: true, .. } => commands::unhook_browser(),
-        Cmd::Browser { url, .. } => commands::open_browser(url),
+        Cmd::Browser { url } => commands::open_browser(url),
         Cmd::Terminal {
             space,
             beside,

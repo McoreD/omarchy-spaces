@@ -80,11 +80,13 @@ main() {
     fi
   done
   # Links go the way Omarchy sends them again: the entry that was there comes
-  # back, if `space browser --hook` replaced it.
+  # back, if `space-open-link --hook` (fork/bin) replaced it.
   # If it can't, what it kept stays, for putting back by hand.
   local keep_state=0
   if [[ -f $state/omarchy-browser.desktop.orig || -f $state/omarchy-browser.desktop.none ]]; then
-    if [[ ! -x $space ]] || ! "$space" browser --unhook; then
+    local opener
+    opener=$(command -v space-open-link || true)
+    if [[ -z $opener ]] || ! "$opener" --unhook; then
       keep_state=1
     fi
   fi

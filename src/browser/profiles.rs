@@ -4,8 +4,14 @@
 //! profile is kept by its folder (`Default`, `Profile 3`), which doesn't
 //! change when it is renamed.
 
+use std::process::Command;
+
 use anyhow::{Result, bail};
 use serde_json::Value;
+
+use super::chromium;
+use crate::config::AUTO;
+use crate::settings::Opt;
 
 /// One profile of the browser.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,6 +120,121 @@ pub fn resolve(profiles: &[Profile], word: &str) -> Result<String> {
                 folders.join(", ")
             )
         }
+    }
+}
+
+/// The profiles of a Chromium-family browser, from its `Local State`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BrowserProfiles {
+    /// Not a Chromium-family browser whose profiles Spaces reads.
+    Unsupported,
+    /// A Chromium-family browser, with the profiles its `Local State` lists.
+    Available(Vec<Profile>),
+    /// A Chromium-family browser whose `Local State` couldn't be read or parsed.
+    Unreadable,
+}
+
+/// The profiles of the Chromium-family browser of this desktop entry name
+/// (`google-chrome`), as its `Local State` lists them now.
+pub fn profiles_of(name: &str) -> BrowserProfiles {
+    let Some(dir) = chromium::data_dir(name) else {
+        return BrowserProfiles::Unsupported;
+    };
+    match std::fs::read_to_string(dir.join("Local State"))
+        .ok()
+        .and_then(|text| parse(&text))
+    {
+        Some(profiles) => BrowserProfiles::Available(profiles),
+        None => BrowserProfiles::Unreadable,
+    }
+}
+
+/// What Spaces knows of Omarchy's default browser's profiles right now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DefaultProfiles {
+    /// Not a Chromium-family browser whose profiles Spaces can read.
+    Unsupported,
+    /// A Chromium-family browser, with the profiles its `Local State` lists.
+    Available {
+        browser: String,
+        profiles: Vec<Profile>,
+    },
+    /// A Chromium-family browser whose `Local State` couldn't be read.
+    Unreadable { browser: String },
+}
+
+impl DefaultProfiles {
+    /// The Chromium-family default browser's desktop entry name, if one is default.
+    pub fn browser(&self) -> Option<&str> {
+        match self {
+            DefaultProfiles::Unsupported => None,
+            DefaultProfiles::Available { browser, .. }
+            | DefaultProfiles::Unreadable { browser } => Some(browser.as_str()),
+        }
+    }
+}
+
+/// Omarchy's default browser's desktop entry, `google-chrome.desktop`.
+fn default_entry() -> Option<String> {
+    let output = Command::new("omarchy-cmd-default-browser").output().ok()?;
+    let entry = String::from_utf8(output.stdout).ok()?;
+    Some(entry.trim().to_string()).filter(|entry| !entry.is_empty())
+}
+
+/// Omarchy's default browser's profiles, if it has profiles to read.
+pub fn default_profiles() -> DefaultProfiles {
+    let Some(entry) = default_entry() else {
+        return DefaultProfiles::Unsupported;
+    };
+    let Some(name) = entry.strip_suffix(".desktop") else {
+        return DefaultProfiles::Unsupported;
+    };
+    match profiles_of(name) {
+        BrowserProfiles::Unsupported => DefaultProfiles::Unsupported,
+        BrowserProfiles::Available(profiles) => DefaultProfiles::Available {
+            browser: name.to_string(),
+            profiles,
+        },
+        BrowserProfiles::Unreadable => DefaultProfiles::Unreadable {
+            browser: name.to_string(),
+        },
+    }
+}
+
+/// The options of `[browser] profile` from a loaded [`DefaultProfiles`].
+pub fn profile_options_from(state: &DefaultProfiles) -> Vec<Opt> {
+    let mut options = vec![Opt {
+        value: AUTO.to_string(),
+        label: "Automatic".to_string(),
+        icon: String::new(),
+        available: true,
+        group: String::new(),
+    }];
+    if let DefaultProfiles::Available { profiles, .. } = state {
+        options.extend(labels(profiles).into_iter().map(|(folder, label)| Opt {
+            value: folder,
+            label,
+            icon: String::new(),
+            available: true,
+            group: String::new(),
+        }));
+    }
+    options
+}
+
+/// The `(browser, folder)` of the profile a word names, a name or a folder,
+/// from a loaded [`DefaultProfiles`].
+pub fn pick_profile_from(state: &DefaultProfiles, word: &str) -> Result<(String, String)> {
+    match state {
+        DefaultProfiles::Available { browser, profiles } => {
+            resolve(profiles, word).map(|folder| (browser.clone(), folder))
+        }
+        DefaultProfiles::Unreadable { browser } => {
+            bail!("couldn't read {browser}'s profiles from Local State")
+        }
+        DefaultProfiles::Unsupported => bail!(
+            "Omarchy's default browser isn't one whose profiles Spaces can read (Chrome, Chromium, Brave or Edge)"
+        ),
     }
 }
 

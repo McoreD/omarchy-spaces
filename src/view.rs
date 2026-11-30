@@ -86,10 +86,6 @@ struct Space<'a> {
     named: bool,
     icon: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    browser_profile: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    browser_profile_browser: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     folder: Option<&'a Path>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     meta: &'a BTreeMap<String, serde_json::Value>,
@@ -166,8 +162,6 @@ fn space(row: &Row) -> Space<'_> {
         label: &row.label,
         named: row.named,
         icon: row.icon.as_deref(),
-        browser_profile: row.browser_profile.as_deref(),
-        browser_profile_browser: row.browser_profile_browser.as_deref(),
         folder: row.folder.as_ref().map(|f| f.path()),
         meta: &row.meta,
         active: row.active,

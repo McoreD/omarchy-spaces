@@ -43,14 +43,14 @@ pub struct Entry {
     /// path, in place of the letters of its name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
-    /// The folder of the browser profile its links open in (`Default`,
-    /// `Profile 3`), in place of the one for all spaces (`[browser] profile`).
-    /// Not checked until a link opens: the profile may be gone by then.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The browser profile its links open in, from before it was kept as the
+    /// meta key `browser.profile`. Only read: `Store::read` moves it to meta
+    /// (`fold_browser_profile`), and it is not written again.
+    #[serde(default, skip_serializing)]
     pub browser_profile: Option<String>,
-    /// The browser (`google-chrome`, `brave-browser`, …) that `browser_profile`
-    /// belongs to. Omitted in older files that recorded only the folder.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The browser that `browser_profile` belongs to, from before it was kept
+    /// as `browser.profile_browser`. Only read, like it.
+    #[serde(default, skip_serializing)]
     pub browser_profile_browser: Option<String>,
     /// Opaque metadata owned by external scripts, plugins, or agents. Persisted
     /// across restarts and left untouched by Spaces.
@@ -164,10 +164,20 @@ impl Store {
                 File::default()
             })
         };
+        // Read as it is, so that the next save writes it back as meta.
+        let read = file.spaces.clone();
+        let mut spaces = file.spaces;
+        for entry in spaces.values_mut() {
+            fold_browser_profile(
+                &mut entry.meta,
+                &mut entry.browser_profile,
+                &mut entry.browser_profile_browser,
+            );
+        }
         Ok(Self {
             path,
-            read: file.spaces.clone(),
-            spaces: file.spaces,
+            read,
+            spaces,
             next: file.next,
             read_next: file.next,
             dropped_kept: false,
@@ -327,6 +337,39 @@ pub fn clean_name(raw: &str) -> Result<Option<String>> {
 pub const MAX_META_KEYS: usize = 64;
 /// Maximum serialized byte size of one metadata value.
 pub const MAX_META_VALUE_BYTES: usize = 64 * 1024;
+
+/// The meta keys that hold a space's browser profile: its folder (`Default`,
+/// `Profile 3`) and the browser (`google-chrome`) it belongs to. Spaces doesn't
+/// read them: the fork's `space-open-link` does.
+pub const BROWSER_PROFILE_KEY: &str = "browser.profile";
+pub const BROWSER_PROFILE_BROWSER_KEY: &str = "browser.profile_browser";
+
+/// Moves a browser profile that was kept in its own fields (`spaces.json` and
+/// sessions from before it was meta) into `meta`, without replacing what meta
+/// has already.
+pub fn fold_browser_profile(
+    meta: &mut BTreeMap<String, serde_json::Value>,
+    profile: &mut Option<String>,
+    browser: &mut Option<String>,
+) {
+    let (profile, browser) = (profile.take(), browser.take());
+    if let Some(profile) = profile.filter(|p| !p.is_empty())
+        && !meta.contains_key(BROWSER_PROFILE_KEY)
+    {
+        meta.insert(
+            BROWSER_PROFILE_KEY.into(),
+            serde_json::Value::String(profile),
+        );
+        if let Some(browser) = browser.filter(|b| !b.is_empty())
+            && !meta.contains_key(BROWSER_PROFILE_BROWSER_KEY)
+        {
+            meta.insert(
+                BROWSER_PROFILE_BROWSER_KEY.into(),
+                serde_json::Value::String(browser),
+            );
+        }
+    }
+}
 
 /// A metadata key: non-empty, no whitespace or control characters.
 pub fn clean_meta_key(raw: &str) -> Result<String> {
@@ -533,53 +576,51 @@ mod tests {
     }
 
     #[test]
-    fn a_browser_profile_is_an_additive_field_that_kept_spaces_keep() {
+    fn a_browser_profile_kept_in_its_own_fields_becomes_meta() {
         let dir = tempfile::tempdir().unwrap();
-        // A file from before it: no version change, and no field.
+        // Before the profile was meta: its own fields, and a bare one with no
+        // browser; and a space that has meta already, which wins.
         std::fs::write(
             dir.path().join("spaces.json"),
-            r#"{"version":1,"next":3,"spaces":{"s1":{"name":"a"},"s2":{"kept":true}}}"#,
+            r#"{"version":1,"next":4,"spaces":{
+                "s1":{"name":"a","browser_profile":"Profile 3","browser_profile_browser":"google-chrome"},
+                "s2":{"browser_profile":"Default"},
+                "s3":{"browser_profile":"Old","meta":{"browser.profile":"New"}}}}"#,
         )
         .unwrap();
+        // Read only: meta has it already.
+        let store = Store::load(dir.path()).unwrap();
+        let meta = |id: &str, key: &str| store.get(id).unwrap().meta.get(key).cloned();
+        assert_eq!(meta("s1", BROWSER_PROFILE_KEY), Some("Profile 3".into()));
+        assert_eq!(
+            meta("s1", BROWSER_PROFILE_BROWSER_KEY),
+            Some("google-chrome".into())
+        );
+        assert_eq!(meta("s2", BROWSER_PROFILE_KEY), Some("Default".into()));
+        assert_eq!(meta("s2", BROWSER_PROFILE_BROWSER_KEY), None);
+        assert_eq!(meta("s3", BROWSER_PROFILE_KEY), Some("New".into()));
+        drop(store);
+        // The next save writes meta, and the old fields are gone from the file.
         let mut store = Store::lock(dir.path()).unwrap();
-        assert_eq!(store.get("s1").unwrap().browser_profile, None);
-        assert_eq!(store.get("s1").unwrap().browser_profile_browser, None);
-        store.entry("s1").browser_profile = Some("Profile 3".into());
-        store.entry("s1").browser_profile_browser = Some("google-chrome".into());
-        store.entry("s2").browser_profile = Some("Default".into());
-        store.entry("s2").browser_profile_browser = Some("google-chrome".into());
         store.save().unwrap();
         drop(store);
         let text = std::fs::read_to_string(dir.path().join("spaces.json")).unwrap();
-        assert!(text.contains("\"version\": 1"), "{text}");
-        assert!(!text.contains("null"), "{text}");
-        // Hyprland has neither now: the kept space and its profile stay.
+        assert!(!text.contains("\"browser_profile"), "{text}");
+        let file: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(file["spaces"]["s1"]["meta"]["browser.profile"], "Profile 3");
+        assert_eq!(
+            file["spaces"]["s1"]["meta"]["browser.profile_browser"],
+            "google-chrome"
+        );
+        assert_eq!(file["spaces"]["s2"]["meta"]["browser.profile"], "Default");
+        assert_eq!(file["spaces"]["s3"]["meta"]["browser.profile"], "New");
+        // Removed again, it stays removed.
         let mut store = Store::lock(dir.path()).unwrap();
-        store.prune(&BTreeSet::new(), false, false, 5);
-        assert!(store.get("s1").is_none());
-        assert_eq!(
-            store.get("s2").unwrap().browser_profile.as_deref(),
-            Some("Default")
-        );
-        assert_eq!(
-            store.get("s2").unwrap().browser_profile_browser.as_deref(),
-            Some("google-chrome")
-        );
-        // An older `space` that doesn't know the field reads the rest.
-        let old: serde_json::Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(old["spaces"]["s1"]["name"], "a");
-        // An older file with only a bare browser_profile (no browser) still reads.
-        std::fs::write(
-            dir.path().join("spaces.json"),
-            r#"{"version":1,"next":3,"spaces":{"s1":{"browser_profile":"Profile 3"}}}"#,
-        )
-        .unwrap();
+        store.entry("s1").meta.remove(BROWSER_PROFILE_KEY);
+        store.save().unwrap();
+        drop(store);
         let store = Store::load(dir.path()).unwrap();
-        assert_eq!(
-            store.get("s1").unwrap().browser_profile.as_deref(),
-            Some("Profile 3")
-        );
-        assert_eq!(store.get("s1").unwrap().browser_profile_browser, None);
+        assert_eq!(store.get("s1").unwrap().meta.get(BROWSER_PROFILE_KEY), None);
     }
 
     #[test]
