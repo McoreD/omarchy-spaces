@@ -1114,12 +1114,18 @@ test("sets a space's profile by its folder, or the default with none", () => {
   assert.match(unknown[2], /meta rm .*browser\.profile_browser; .*meta set .*browser\.profile "\$2"/)
 })
 
-test("only window and workspace events call for a read of the windows", () => {
-  for (const name of ["openwindow", "closewindow", "movewindow", "movewindowv2", "windowtitle", "windowtitlev2", "renameworkspace", "createworkspace", "destroyworkspacev2"]) {
-    assert.equal(changesWindows(name), true, name)
+test("structural events call for a read; retitles only while searching", () => {
+  for (const name of ["openwindow", "closewindow", "movewindow", "movewindowv2", "renameworkspace", "createworkspace", "destroyworkspacev2"]) {
+    assert.equal(changesWindows(name, false), true, name)
+    assert.equal(changesWindows(name, true), true, name)
   }
-  for (const name of ["activewindow", "workspace", "focusedmon", "urgent", "toString", "", undefined, null]) {
-    assert.equal(changesWindows(name), false, String(name))
+  for (const name of ["windowtitle", "windowtitlev2"]) {
+    assert.equal(changesWindows(name, false), false, name)
+    assert.equal(changesWindows(name), false, name)
+    assert.equal(changesWindows(name, true), true, name)
+  }
+  for (const name of ["activewindow", "workspace", "focusedmon", "toString", "", undefined, null]) {
+    assert.equal(changesWindows(name, true), false, String(name))
   }
 })
 

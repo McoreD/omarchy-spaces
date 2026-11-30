@@ -100,16 +100,21 @@ function parseTerminals(list) {
 }
 
 // Whether a Hyprland event (its name, as Quickshell's `rawEvent` gives it) can
-// change what `space window ls --json` lists: a window opening, closing,
-// moving or being retitled, or a workspace being made, renamed or removed.
+// change what `space window ls --json` lists: a window opening, closing or
+// moving, or a workspace being made, renamed or removed. A retitled window
+// counts only while `searching` a list of windows: titles change all the time
+// and only a search shows them, which reads again as it opens.
 const WINDOW_EVENTS = {
   openwindow: true, closewindow: true, movewindow: true, movewindowv2: true,
-  windowtitle: true, windowtitlev2: true, renameworkspace: true,
+  renameworkspace: true,
   createworkspace: true, createworkspacev2: true,
   destroyworkspace: true, destroyworkspacev2: true,
 }
-export function changesWindows(name) {
-  return typeof name === "string" && WINDOW_EVENTS[name] === true
+const TITLE_EVENTS = { windowtitle: true, windowtitlev2: true }
+export function changesWindows(name, searching) {
+  if (typeof name !== "string") return false
+  if (WINDOW_EVENTS[name] === true) return true
+  return searching === true && TITLE_EVENTS[name] === true
 }
 
 // Whether two lists of windows (`parseWindows`) are the same, so a read that

@@ -55,7 +55,7 @@ Item {
   readonly property bool listsWindows: root.windowSearch || root.combinedSearch
   // Every window, as `space window ls --json` lists them (Spaces.parseWindows),
   // kept warm: read at start and again, after a short wait, whenever a window
-  // opens, closes, moves or is retitled (Hyprland's events) or `space watch`
+  // opens, closes, moves or is retitled while a search is open (Hyprland's events) or `space watch`
   // prints, so a search opens on a list that is already current. Nothing polls.
   property var windows: []
   // The screen it expands on, or last expanded on.
@@ -393,7 +393,7 @@ Item {
   Connections {
     target: Hyprland
     function onRawEvent(event) {
-      if (Spaces.changesWindows(event.name)) root.queueWindowsRead()
+      if (Spaces.changesWindows(event.name, root.readsWindows)) root.queueWindowsRead()
     }
   }
 
@@ -408,7 +408,7 @@ Item {
     stdout: StdioCollector {
       onStreamFinished: {
         try {
-          var next = Spaces.parseWindows(text)
+          const next = Spaces.parseWindows(text)
           if (!Spaces.sameWindows(root.windows, next)) root.windows = next
         } catch (e) {
           // What it says stands until the next read.
