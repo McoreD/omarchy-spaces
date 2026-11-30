@@ -68,8 +68,8 @@ export function parseState(text) {
         label: typeof row.label === "string" && row.label ? row.label : row.id,
         named: row.named === true,
         icon: typeof row.icon === "string" ? row.icon : "",
-        browserProfile: typeof row.browser_profile === "string" ? row.browser_profile : "",
-        browserProfileBrowser: typeof row.browser_profile_browser === "string" ? row.browser_profile_browser : "",
+        browserProfile: metaText(row.meta, "browser.profile"),
+        browserProfileBrowser: metaText(row.meta, "browser.profile_browser"),
         folder: typeof row.folder === "string" ? row.folder : "",
         meta: plainObject(row.meta),
         active: row.active === true,
@@ -397,10 +397,20 @@ export function profileActions(choices, current, currentBrowser) {
   return actions
 }
 
-// The command that has a space's links open in the profile with this folder,
-// or ("") in the default one again.
-export function profileCommand(space, folder) {
-  return ["space", "browser", "--profile", folder === "" ? "default" : folder, "--space", space]
+// A space's meta value that is text, else "".
+function metaText(meta, key) {
+  return meta && typeof meta === "object" && typeof meta[key] === "string" ? meta[key] : ""
+}
+
+// The command that has a space's links open in the profile with this folder
+// of `browser`, or ("") in the default one again: the space's meta keys
+// `browser.profile` and `browser.profile_browser`, which `space-open-link`
+// reads.
+export function profileCommand(space, folder, browser) {
+  if (folder === "") {
+    return ["sh", "-c", 'space meta rm --space "$1" browser.profile; space meta rm --space "$1" browser.profile_browser', "sh", space]
+  }
+  return ["sh", "-c", 'space meta set --space "$1" browser.profile_browser "$3" && space meta set --space "$1" browser.profile "$2"', "sh", space, folder, browser || ""]
 }
 
 // A tab's right-click menu on the bar, of its monitor (`model`): name it, as

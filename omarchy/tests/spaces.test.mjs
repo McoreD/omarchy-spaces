@@ -1067,9 +1067,9 @@ test("reads how a monitor's tabs are numbered, and numbers the tenth 0 as Omarch
 
 test("reads a space's browser profile, and none when it has none", () => {
   const rows = rowsOf([
-    { id: "s1", browser_profile: "Profile 3", browser_profile_browser: "google-chrome" },
+    { id: "s1", meta: { "browser.profile": "Profile 3", "browser.profile_browser": "google-chrome" } },
     { id: "s2" },
-    { id: "s3", browser_profile: 4, browser_profile_browser: 9 },
+    { id: "s3", meta: { "browser.profile": 4, "browser.profile_browser": 9 } },
   ])
   assert.deepEqual(rows.map((row) => [row.browserProfile, row.browserProfileBrowser]), [
     ["Profile 3", "google-chrome"],
@@ -1116,7 +1116,8 @@ test("the profile menu waits while it is read and never sticks without profiles"
 })
 
 test("sets a space's profile by its folder, or the default with none", () => {
-  assert.deepEqual(profileCommand("s1", "Profile 3"), ["space", "browser", "--profile", "Profile 3", "--space", "s1"])
-  assert.deepEqual(profileCommand("s1", ""), ["space", "browser", "--profile", "default", "--space", "s1"])
-  assert.deepEqual(profileCommand("s2", "Default").slice(3, 4), ["Default"], "the folder, not the word")
+  assert.deepEqual(profileCommand("s1", "Profile 3", "google-chrome").slice(3), ["sh", "s1", "Profile 3", "google-chrome"])
+  assert.match(profileCommand("s1", "Profile 3", "google-chrome")[2], /meta set .*browser\.profile_browser .*meta set .*browser\.profile "\$2"/)
+  assert.match(profileCommand("s1", "", "x")[2], /meta rm .*browser\.profile; .*meta rm .*browser\.profile_browser/)
+  assert.deepEqual(profileCommand("s2", "Default", "").slice(5), ["Default", ""], "the folder, not the word")
 })

@@ -28,7 +28,6 @@ pub(super) const ADAPTER: Adapter = Adapter {
     class_pattern,
     is_class,
     command,
-    tab_command,
     opens_itself: opens_them_itself,
     restoring: |_| Vec::new(),
     keep: |_, _| Ok(()),
@@ -183,30 +182,10 @@ fn command(browser: &Browser, launcher: &str) -> Option<String> {
     // Only one of these: a saved session can't have another program run.
     data_dir(&browser.name)?;
     let program = shell_quote(&desktop::program(&browser.name)?);
-    Some(format!(
-        "{launcher} {program} {}",
-        arguments(browser, true)?
-    ))
+    Some(format!("{launcher} {program} {}", arguments(browser)?))
 }
 
-/// The command that opens its one page as a tab: without `--new-window`, the
-/// running browser opens it in the window of the profile that was last active.
-fn tab_command(browser: &Browser, launcher: &str) -> Option<String> {
-    data_dir(&browser.name)?;
-    let [url] = browser.urls.as_slice() else {
-        return None;
-    };
-    if browser.app || !is_url(url) {
-        return None;
-    }
-    let program = shell_quote(&desktop::program(&browser.name)?);
-    Some(format!(
-        "{launcher} {program} {}",
-        arguments(browser, false)?
-    ))
-}
-
-fn arguments(browser: &Browser, new_window: bool) -> Option<String> {
+fn arguments(browser: &Browser) -> Option<String> {
     let mut urls: Vec<&String> = browser.urls.iter().filter(|url| is_url(url)).collect();
     let shown = browser.urls.get(browser.tab);
     if let Some(i) = urls.iter().position(|url| Some(*url) == shown) {
@@ -218,15 +197,13 @@ fn arguments(browser: &Browser, new_window: bool) -> Option<String> {
         return None;
     }
     let mut args = Vec::new();
-    if let Some(profile) = browser.profile.as_deref().filter(|p| !p.is_empty()) {
+    if let Some(profile) = &browser.profile {
         args.push(format!("--profile-directory={profile}"));
     }
     if browser.app {
         args.push(format!("--app={}", urls.first()?));
     } else {
-        if new_window {
-            args.push("--new-window".into());
-        }
+        args.push("--new-window".into());
         args.extend(urls.into_iter().cloned());
     }
     let args: Vec<String> = args.iter().map(|arg| shell_quote(arg)).collect();
@@ -235,16 +212,10 @@ fn arguments(browser: &Browser, new_window: bool) -> Option<String> {
 
 /// Whether it's a page, and can't be taken for an option.
 fn is_url(url: &str) -> bool {
-    if url.is_empty() || url.chars().any(char::is_control) {
-        return false;
-    }
     ["http://", "https://", "file://", "chrome://", "about:"]
         .iter()
-        .any(|scheme| {
-            url.get(..scheme.len())
-                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(scheme))
-                && url.len() > scheme.len()
-        })
+        .any(|scheme| url.starts_with(scheme))
+        && !url.chars().any(char::is_control)
 }
 
 #[derive(Default)]
@@ -389,6 +360,43 @@ fn apply(
 mod tests {
     use super::super::tests::browser;
     use super::*;
+
+    #[test]
+    fn names_a_tab_after_the_page() {
+        let of = |class, title| page_title(class, title);
+        assert_eq!(
+            of("google-chrome", "Docs - Google Chrome"),
+            Some("Docs".into())
+        );
+        assert_eq!(
+            of("google-chrome", "A - B - Google Chrome"),
+            Some("A - B".into())
+        );
+        assert_eq!(of("chromium", "Docs - Chromium"), Some("Docs".into()));
+        assert_eq!(of("brave-browser", "Docs - Brave"), Some("Docs".into()));
+        assert_eq!(
+            of("brave-origin", "Docs - Brave Origin"),
+            Some("Docs".into())
+        );
+        assert_eq!(of("brave-origin", "Docs - Brave"), Some("Docs".into()));
+        assert_eq!(of("brave-origin", "New Tab - Brave Origin"), None);
+        assert_eq!(of("brave-origin", "Docs - Brave Origin - Work"), None);
+        assert_eq!(
+            of("microsoft-edge", "Docs - Microsoft Edge"),
+            Some("Docs".into())
+        );
+        assert_eq!(
+            of("microsoft-edge", "Docs - Microsoft\u{200b} Edge"),
+            Some("Docs".into())
+        );
+        assert_eq!(of("microsoft-edge", "New Tab - Microsoft Edge"), None);
+        assert_eq!(of("microsoft-edge", "Docs - Microsoft Edge - Work"), None);
+        assert_eq!(of("google-chrome", "New Tab - Google Chrome"), None);
+        assert_eq!(of("google-chrome", "Docs - Google Chrome - Work"), None);
+        assert_eq!(of("google-chrome", "Google Chrome"), None);
+        assert_eq!(of("chromium", "Docs - Google Chrome"), None);
+        assert_eq!(of("kitty", "Docs - Google Chrome"), None);
+    }
 
     fn note(id: u8, payload: &[u8]) -> Vec<u8> {
         let mut out = u16::try_from(payload.len() + 1)
@@ -536,91 +544,22 @@ mod tests {
     fn opens_pages_and_nothing_else() {
         let mut b = browser(&["https://a/?x='1'", "--gpu-launcher=sh", "https://b/"], 2);
         assert_eq!(
-            arguments(&b, true).unwrap(),
+            arguments(&b).unwrap(),
             r"'--profile-directory=Default' '--new-window' 'https://b/' 'https://a/?x='\''1'\'''"
         );
         b.app = true;
         assert_eq!(
-            arguments(&b, true).unwrap(),
+            arguments(&b).unwrap(),
             "'--profile-directory=Default' '--app=https://b/'"
         );
-        assert_eq!(arguments(&browser(&["javascript:x"], 0), true), None);
-        assert_eq!(arguments(&browser(&[""], 0), true), None);
-        assert_eq!(arguments(&browser(&["https://"], 0), true), None);
+        assert_eq!(arguments(&browser(&["javascript:x"], 0)), None);
         assert_eq!(
-            arguments(&browser(&["HTTPS://example.com/a"], 0), true).unwrap(),
-            "'--profile-directory=Default' '--new-window' 'HTTPS://example.com/a'"
-        );
-        assert_eq!(
-            arguments(&browser(&["HTTP://example.com/", "File:///tmp/a"], 0), true).unwrap(),
-            "'--profile-directory=Default' '--new-window' 'HTTP://example.com/' 'File:///tmp/a'"
-        );
-        assert_eq!(
-            arguments(&browser(&[], 0), true).unwrap(),
+            arguments(&browser(&[], 0)).unwrap(),
             "'--profile-directory=Default' '--new-window'",
             "a new one"
         );
         b.name = "sh".into();
         assert_eq!(command(&b, "exec"), None, "not a browser");
-    }
-
-    #[test]
-    fn opens_a_page_as_a_tab_without_a_new_window() {
-        let one = browser(&["https://a/?x=1"], 0);
-        assert_eq!(
-            arguments(&one, false).unwrap(),
-            "'--profile-directory=Default' 'https://a/?x=1'"
-        );
-        // Not one page, or not a page, or an app that has no tabs.
-        let mut b = browser(&[], 0);
-        for urls in [
-            &[][..],
-            &["https://a/", "https://b/"],
-            &["--gpu-launcher=sh"],
-        ] {
-            b.urls = urls.iter().map(|u| u.to_string()).collect();
-            assert_eq!(tab_command(&b, "exec"), None, "{urls:?}");
-        }
-        b.urls = vec!["https://a/".into()];
-        b.app = true;
-        assert_eq!(tab_command(&b, "exec"), None);
-    }
-
-    #[test]
-    fn names_a_tab_after_the_page() {
-        let of = |class, title| page_title(class, title);
-        assert_eq!(
-            of("google-chrome", "Docs - Google Chrome"),
-            Some("Docs".into())
-        );
-        assert_eq!(
-            of("google-chrome", "A - B - Google Chrome"),
-            Some("A - B".into())
-        );
-        assert_eq!(of("chromium", "Docs - Chromium"), Some("Docs".into()));
-        assert_eq!(of("brave-browser", "Docs - Brave"), Some("Docs".into()));
-        assert_eq!(
-            of("brave-origin", "Docs - Brave Origin"),
-            Some("Docs".into())
-        );
-        assert_eq!(of("brave-origin", "Docs - Brave"), Some("Docs".into()));
-        assert_eq!(of("brave-origin", "New Tab - Brave Origin"), None);
-        assert_eq!(of("brave-origin", "Docs - Brave Origin - Work"), None);
-        assert_eq!(
-            of("microsoft-edge", "Docs - Microsoft Edge"),
-            Some("Docs".into())
-        );
-        assert_eq!(
-            of("microsoft-edge", "Docs - Microsoft\u{200b} Edge"),
-            Some("Docs".into())
-        );
-        assert_eq!(of("microsoft-edge", "New Tab - Microsoft Edge"), None);
-        assert_eq!(of("microsoft-edge", "Docs - Microsoft Edge - Work"), None);
-        assert_eq!(of("google-chrome", "New Tab - Google Chrome"), None);
-        assert_eq!(of("google-chrome", "Docs - Google Chrome - Work"), None);
-        assert_eq!(of("google-chrome", "Google Chrome"), None);
-        assert_eq!(of("chromium", "Docs - Google Chrome"), None);
-        assert_eq!(of("kitty", "Docs - Google Chrome"), None);
     }
 
     #[test]

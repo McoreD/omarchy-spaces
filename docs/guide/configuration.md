@@ -70,7 +70,7 @@ A setting you leave out keeps the terminal. A command of your own, as in `space 
 
 ## Browser profile
 
-`[browser] profile` is the profile `space browser` opens links in, for every space that hasn't one of its own. It is the profile's *folder* in the browser's data (`Default`, `Profile 3`), not its name, so renaming a profile in the browser changes nothing here. `auto`, or nothing, is the default: the profile the space's windows are in. Pick it on the Settings screen, under Browser, "Open links in", or with `space config set browser.profile Work`. [Browser](browser.md#choosing-a-profile) has what it does.
+`[browser] profile` is the profile the fork's `space-open-link` opens links in ([Browser](browser.md#links-and-choosing-a-profile-fork)), for every space that hasn't one of its own. It is the profile's *folder* in the browser's data (`Default`, `Profile 3`), not its name, so renaming a profile in the browser changes nothing here. `auto`, or nothing, is the default: the profile the space's windows are in. Pick it on the Settings screen, under Browser, "Open links in", or with `space config set browser.profile Work`. 
 
 A profile that isn't there (it was deleted in the browser) never stops the file loading: that setting alone has a `problem`, and links open the automatic way.
 

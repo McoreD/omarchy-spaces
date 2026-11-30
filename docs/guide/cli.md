@@ -108,8 +108,8 @@ By default, `space status` acts on the window it is run from (or the space, when
 
 ```sh
 space browser [<url>]        # a browser window in the space's browser and profile (see browser.md)
-space browser --profile <folder|name|default> [--space <space>]  # which profile a space's links open in (see browser.md)
-space browser --hook          # open links from other apps in the space you are in; --unhook puts Omarchy's entry back
+space meta set --space <space> browser.profile <folder>  # fork: which profile a space's links open in (see browser.md)
+space-open-link --hook      # fork: open links from other apps in the space you are in; --unhook puts Omarchy's entry back
 space ls [--json]            # list spaces with window counts; --json, for scripts, with all there is
 space events                 # a line of JSON each time something changes, for scripts
 space restore                # open the spaces from before the last restart again
@@ -138,7 +138,7 @@ A terminal that Spaces opens has `SPACE_ID` set to its space, for when there's n
 
 - `monitors` lists each monitor and the space it shows (`{ name, space }`), or `null` when Hyprland can't be reached.
 - A space has its `tabs`, each with its `id`, for commands, and its `slot`, the number it shows on its `monitor` (`null` for none). It has its `meta` too.
-- `browser_profile` is the folder of the browser profile its links open in, if you chose one for it (`space browser --profile`), else `null`.
+- The browser profile its links open in, if you chose one for it, is in `meta` as `browser.profile` (and `browser.profile_browser`).
 - A terminal's `tab` is its tab's id. Attached companion terminals also include `session` (`{ provider, token }`).
 - `status` is `working`, `waiting` or `null`. Only `space watch`, which follows agents, can tell that one is done, so `space events` says so but `space ls` can't.
 - `version` goes up only when a change would break a script. New fields can come without.

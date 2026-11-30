@@ -1,0 +1,979 @@
+#!/usr/bin/env -S python3 -I
+"""space-open-link: open links from other apps in the space you are in.
+
+A fork-only companion of Omarchy Spaces (not part of upstream), built on its
+primitives: `space current`, `space ls --json`, `space window ls --json`,
+`space window go` and `space meta get`. Python 3, standard library only.
+
+    space-open-link [--] [URL]   open URL (or a window) in the space you are in
+    space-open-link --hook       take the place of omarchy-browser.desktop
+    space-open-link --unhook     put the entry that was there back
+    space-open-link --profiles   the profiles of Omarchy's default browser, JSON
+
+Which profile a link opens in: the space's (meta key `browser.profile`, with
+`browser.profile_browser` the browser it belongs to), else the one for all
+spaces (`[browser] profile` in config.toml), else the one the space's windows
+are in. A link opens as a tab only in a window of the space that is sure to be
+of that profile; else it gets a window of its own in the space. What this can't
+tell (Firefox, a profile it can't be sure of) it leaves to `space browser`.
+
+See docs/guide/browser.md and fork/README.md.
+"""
+
+import json
+import os
+import re
+import shlex
+import shutil
+import struct
+import subprocess
+import sys
+import time
+import tomllib
+
+ENTRY = "omarchy-browser.desktop"
+MARK = "X-Omarchy-Spaces-Hook=true"
+KEPT = "omarchy-browser.desktop.orig"
+NONE = "omarchy-browser.desktop.none"
+
+META_PROFILE = "browser.profile"
+META_BROWSER = "browser.profile_browser"
+
+# Omarchy's browsers (`omarchy default browser`): their desktop entry, and
+# where they keep their profiles under the config folder.
+FAMILY = [
+    ("chromium", "chromium"),
+    ("google-chrome", "google-chrome"),
+    ("brave-browser", "BraveSoftware/Brave-Browser"),
+    ("brave-origin", "BraveSoftware/Brave-Origin"),
+    ("microsoft-edge", "microsoft-edge"),
+]
+
+# What a regular window's title ends with, by its class.
+BRANDS = {
+    "google-chrome": ["Google Chrome"],
+    "chromium": ["Chromium"],
+    "brave-browser": ["Brave"],
+    "brave-origin": ["Brave Origin", "Brave"],
+    "microsoft-edge": ["Microsoft Edge", "Microsoft​ Edge"],
+}
+
+FOCUS_WAIT = 1.0
+FOCUS_SETTLE = 0.25
+
+
+# --- where things are -------------------------------------------------------
+
+
+def home():
+    return os.environ.get("HOME") or "/"
+
+
+def xdg(var, fallback):
+    return os.environ.get(var) or os.path.join(home(), fallback)
+
+
+def config_dir():
+    return xdg("XDG_CONFIG_HOME", ".config")
+
+
+def state_dir():
+    return os.path.join(xdg("XDG_STATE_HOME", ".local/state"), "omarchy-spaces")
+
+
+def data_home():
+    return xdg("XDG_DATA_HOME", ".local/share")
+
+
+def data_dirs():
+    system = os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
+    return [data_home()] + [d for d in system.split(":") if d]
+
+
+def proc_fd_root():
+    # A test points this at a folder with the open files of a fake browser.
+    return os.environ.get("SPACE_OPEN_LINK_FD_ROOT") or "/proc"
+
+
+# --- running things ---------------------------------------------------------
+
+
+def run(argv, env=None, timeout=10):
+    try:
+        done = subprocess.run(
+            argv,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=env,
+            stdin=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def run_json(argv, env=None):
+    out = run(argv, env)
+    if out is None:
+        return None
+    try:
+        return json.loads(out)
+    except ValueError:
+        return None
+
+
+def say(title, body):
+    try:
+        subprocess.run(
+            ["omarchy-notification-send", "-u", "critical", "--app-name", "Spaces", title, body],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def on_path(program):
+    return shutil.which(program) is not None
+
+
+def launcher():
+    return "exec setsid uwsm-app --" if on_path("uwsm-app") else "exec"
+
+
+def launch(command, directory):
+    """Runs a shell command on its own, in a folder, as Spaces does."""
+    env = dict(os.environ, SPACES_DIR=directory)
+    subprocess.Popen(
+        ["sh", "-c", command],
+        cwd=directory,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+
+
+# --- which space ------------------------------------------------------------
+
+
+def ancestors():
+    chain = []
+    pid = os.getpid()
+    while pid > 1 and len(chain) < 64:
+        chain.append(pid)
+        try:
+            with open(f"/proc/{pid}/stat", "rb") as f:
+                stat = f.read().decode(errors="replace")
+            pid = int(stat.rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            break
+    return chain
+
+
+def caller_space(clients, window_space):
+    """The space of the app that asked: that of the nearest ancestor that owns
+    a window. One with several windows (so which is unknown) ends the search,
+    and the caller is where `space current` says; so it is with no ancestor
+    that has a window, as with a link through the desktop portal. Never by
+    `SPACE_ID`: an app keeps that of the space it was started in."""
+    for pid in ancestors():
+        owned = [c for c in clients if c.get("pid") == pid]
+        if not owned:
+            continue
+        if len(owned) > 1:
+            break
+        space = window_space.get(owned[0].get("address"))
+        if space:
+            return space
+    env = {k: v for k, v in os.environ.items() if k != "SPACE_ID"}
+    current = run_json(["space", "current", "--json"], env)
+    if isinstance(current, dict) and isinstance(current.get("space"), str):
+        return current["space"]
+    return None
+
+
+def space_folder(space):
+    rows = run_json(["space", "ls", "--json"])
+    for row in (rows or {}).get("spaces", []):
+        if row.get("id") == space and isinstance(row.get("folder"), str):
+            if os.path.isdir(row["folder"]):
+                return row["folder"]
+    return home()
+
+
+def space_meta(space):
+    meta = run_json(["space", "meta", "get", "--space", space])
+    return meta if isinstance(meta, dict) else {}
+
+
+# --- the browser's windows --------------------------------------------------
+
+
+def web_app(cls):
+    """The family and app of a web app's window class, else None."""
+    if "-" not in cls:
+        return None
+    family, rest = cls.split("-", 1)
+
+    def is_id(s):
+        return len(s) == 32 and all("a" <= ch <= "p" for ch in s)
+
+    if "__" in rest:
+        app = rest.split("__", 1)[0]
+    elif "-" in rest and is_id(rest.split("-", 1)[0]):
+        app = rest.split("-", 1)[0]
+    else:
+        return None
+    ok = family and all("a" <= ch <= "z" for ch in family)
+    return (family, app) if ok and app else None
+
+
+def page_title(cls, title):
+    """The page a regular window shows, from its title: `<page> - Google
+    Chrome`. None for a new tab, and for a title with more after the brand."""
+    for brand in BRANDS.get(cls, []):
+        suffix = " - " + brand
+        if title.endswith(suffix):
+            page = title[: -len(suffix)]
+            return page if page and page != "New Tab" else None
+    return None
+
+
+def snss_apply(cmd, payload, tabs, windows):
+    def i32(n):
+        return struct.unpack_from("<i", payload, n * 4)[0]
+
+    first = i32(0)
+    if cmd == 0:
+        tab = i32(1)
+        tabs.setdefault(tab, new_tab())["window"] = first
+        windows.setdefault(first, {"kind": 0, "tab": 0})
+    elif cmd == 2:
+        tabs.setdefault(first, new_tab())["place"] = i32(1)
+    elif cmd == 6:
+        tab, place, length = i32(1), i32(2), i32(3)
+        if length < 0:
+            return
+        url = payload[16 : 16 + length]
+        if len(url) != length:
+            return
+        url = url.decode("utf-8")
+        at = 16 + (length + 3) // 4 * 4
+        count = i32(at // 4)
+        if count < 0:
+            return
+        raw = payload[at + 4 : at + 4 + count * 2]
+        if len(raw) != count * 2:
+            return
+        title = raw.decode("utf-16-le", errors="replace")
+        tabs.setdefault(tab, new_tab())["pages"][place] = (url, title)
+    elif cmd == 7:
+        tabs.setdefault(first, new_tab())["page"] = i32(1)
+    elif cmd == 8:
+        windows.setdefault(first, {"kind": 0, "tab": 0})["tab"] = i32(1)
+    elif cmd == 9:
+        windows.setdefault(first, {"kind": 0, "tab": 0})["kind"] = i32(1)
+    elif cmd == 16:
+        tabs.pop(first, None)
+    elif cmd == 17:
+        windows.pop(first, None)
+    elif cmd == 24:
+        start, count = i32(1), i32(2)
+        tab = tabs.get(first)
+        if tab is None:
+            return
+        end = start + count
+        if tab["page"] >= end:
+            tab["page"] -= count
+        elif tab["page"] >= start:
+            tab["page"] = max(start - 1, 0)
+        tab["pages"] = {
+            (place - count if place >= end else place): page
+            for place, page in sorted(tab["pages"].items())
+            if place < start or place >= end
+        }
+
+
+def new_tab():
+    return {"window": 0, "place": 0, "pages": {}, "page": 0}
+
+
+def snss_titles(data):
+    """The title of the page each regular window of a Chromium session file
+    shows (`SNSS`, its version, then commands that each change something, as
+    Chromium's session_service_commands.cc has them). One cut short is still
+    being written. Versions 1 and 3 are in the clear; others are encrypted."""
+    if data[:8] not in (b"SNSS\x01\0\0\0", b"SNSS\x03\0\0\0"):
+        return []
+    tabs, windows = {}, {}
+    pos = 8
+    while pos + 2 <= len(data):
+        (size,) = struct.unpack_from("<H", data, pos)
+        pos += 2
+        command = data[pos : pos + size]
+        if len(command) < size:
+            break
+        pos += size
+        if command:
+            try:
+                snss_apply(command[0], command[1:], tabs, windows)
+            except (struct.error, ValueError, UnicodeDecodeError):
+                pass  # One that makes no sense changes nothing.
+    titles = []
+    for wid, window in windows.items():
+        if window["kind"] != 0:  # popups, developer tools, web apps
+            continue
+        held = sorted((t for t in tabs.values() if t["window"] == wid), key=lambda t: t["place"])
+        title, seen = "", False
+        for tab in held:
+            before = [p for p in tab["pages"] if p <= tab["page"]]
+            if not before:
+                continue
+            seen = True
+            if tab["place"] == window["tab"]:
+                title = tab["pages"][max(before)][1]
+        if seen:
+            titles.append(title)
+    return titles
+
+
+def process_profiles(pid):
+    """What a browser process has windows of, by the session files it has
+    open: its profiles as (browser, folder), and each window's title with its
+    profile. As stale as the files, which a browser writes every few seconds."""
+    config = config_dir()
+    paths = []
+    try:
+        fds = os.listdir(f"{proc_fd_root()}/{pid}/fd")
+    except OSError:
+        return [], []
+    for fd in fds:
+        try:
+            paths.append(os.readlink(f"{proc_fd_root()}/{pid}/fd/{fd}"))
+        except OSError:
+            pass
+    profiles, noted = [], []
+    for path in sorted(set(paths)):
+        if not os.path.basename(path).startswith("Session_"):
+            continue
+        profile_dir = os.path.dirname(os.path.dirname(path))
+        data = os.path.dirname(profile_dir)
+        name = next((n for n, d in FAMILY if os.path.join(config, d) == data), None)
+        if name is None:
+            continue
+        key = (name, os.path.basename(profile_dir))
+        if key not in profiles:
+            profiles.append(key)
+        try:
+            with open(path, "rb") as f:
+                titles = snss_titles(f.read())
+        except OSError:
+            continue
+        noted += [(key, title) for title in titles]
+    return profiles, noted
+
+
+def profile_of(known, cls, title, same):
+    """The (browser, folder) a window is of, when sure: the only profile with a
+    window noted under exactly its page's title, and no more windows of the
+    process, of any space, with that title (`same`) than are noted with it. A
+    title of none, of several profiles' (as "New Tab" is), or that the files
+    don't have yet says nothing, so a new window is opened: the files may not
+    list every profile."""
+    profiles, noted = known
+    page = page_title(cls, title)
+    if page is None:
+        return None
+    with_title = [key for key, t in noted if t == page]
+    if same > len(with_title) or not with_title:
+        return None
+    if any(key != with_title[0] for key in with_title):
+        return None
+    return with_title[0] if with_title[0] in profiles else None
+
+
+def space_windows(clients, space, window_space):
+    """The space's windows of a browser the files know, the most recently
+    focused first, not those on special workspaces, with the profile of each
+    that is sure. A process is looked at once."""
+    mine = [
+        c
+        for c in clients
+        if window_space.get(c.get("address")) == space
+        and not str(c.get("workspace", {}).get("name", "")).startswith("special")
+    ]
+
+    def recency(c):
+        h = c.get("focusHistoryID", -1)
+        return h if isinstance(h, int) and h >= 0 else float("inf")
+
+    mine.sort(key=recency)
+    processes = {}
+    out = []
+    for c in mine:
+        pid = c.get("pid")
+        if not isinstance(pid, int) or pid < 0:
+            continue
+        if pid not in processes:
+            processes[pid] = process_profiles(pid)
+        known = processes[pid]
+        if not known[0]:
+            continue
+        cls, title = c.get("class", ""), c.get("title", "")
+        same = sum(1 for o in clients if o.get("pid") == pid and o.get("title") == title)
+        sure = None if web_app(cls) else profile_of(known, cls, title, same)
+        out.append({"client": c, "browser": known[0][0][0], "sure": sure})
+    return out
+
+
+def tab_window(windows, browser, folder):
+    """The window to open a link as a tab in: the space's most recently
+    focused regular window known to be of this browser and profile. Not a web
+    app's (no tabs), nor a floating one or developer tools (popups,
+    Picture-in-Picture), nor one whose profile isn't known: a tab opened for a
+    profile goes to the window of it the browser last had focus in."""
+    for w in windows:
+        c = w["client"]
+        if (
+            not web_app(c.get("class", ""))
+            and not c.get("floating")
+            and not str(c.get("title", "")).startswith("DevTools")
+            and w["sure"] == (browser, folder)
+        ):
+            return c["address"]
+    return None
+
+
+def focused(address):
+    active = run_json(["hyprctl", "activewindow", "-j"])
+    return isinstance(active, dict) and active.get("address") == address
+
+
+def focus(address):
+    """Goes to a window, and waits until the browser has noticed, as it opens
+    a link in the window it last had focus in. Whether it has focus."""
+    if focused(address):
+        return True
+    if run(["space", "window", "go", address]) is None:
+        return False
+    end = time.monotonic() + FOCUS_WAIT
+    while not focused(address):
+        if time.monotonic() >= end:
+            return False
+        time.sleep(0.02)
+    time.sleep(FOCUS_SETTLE)
+    return True
+
+
+# --- which profile ----------------------------------------------------------
+
+
+def default_entry():
+    out = run(["omarchy-cmd-default-browser"])
+    out = (out or "").strip()
+    return out or None
+
+
+def local_state(name):
+    """The profiles of a Chromium-family browser, from its Local State: a list
+    of (folder, name, account), Default first, then Profile N by number, then
+    the rest. None when it can't be read; False for another browser."""
+    folder = next((d for n, d in FAMILY if n == name), None)
+    if folder is None:
+        return False
+    try:
+        with open(os.path.join(config_dir(), folder, "Local State"), encoding="utf-8") as f:
+            cache = json.load(f)["profile"]["info_cache"]
+        if not isinstance(cache, dict):
+            return None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    profiles = []
+    for fld, info in cache.items():
+        info = info if isinstance(info, dict) else {}
+        text = lambda k: str(info.get(k) or "").strip()  # noqa: E731
+        profiles.append((fld, text("name"), text("user_name")))
+
+    def order(p):
+        if p[0] == "Default":
+            return (0, 0, "")
+        m = re.fullmatch(r"Profile (\d+)", p[0])
+        return (1, int(m.group(1)), "") if m else (2, 0, p[0])
+
+    return sorted(profiles, key=order)
+
+
+def profile_labels(profiles):
+    """What to call each profile: its name, and where two have the same name,
+    with the account (else the folder) in brackets."""
+    shown = lambda p: p[1] or p[0]  # noqa: E731
+    out = []
+    for p in profiles:
+        name = shown(p)
+        twins = sum(1 for o in profiles if shown(o).lower() == name.lower())
+        if twins > 1:
+            name = f"{name} ({p[2] or p[0]})"
+        out.append((p[0], name))
+    return out
+
+
+def global_choice():
+    """`[browser] profile` and `profile_browser` of config.toml, for all spaces."""
+    try:
+        with open(os.path.join(config_dir(), "omarchy-spaces", "config.toml"), "rb") as f:
+            table = tomllib.load(f).get("browser")
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+    if not isinstance(table, dict):
+        return None
+    profile = table.get("profile")
+    profile = profile.strip() if isinstance(profile, str) else ""
+    if not profile or profile.lower() == "auto":
+        return None
+    browser = table.get("profile_browser")
+    browser = browser.strip() if isinstance(browser, str) else ""
+    return (profile, browser or None)
+
+
+def space_choice(meta):
+    profile = meta.get(META_PROFILE)
+    if not isinstance(profile, str) or not profile.strip():
+        return None
+    browser = meta.get(META_BROWSER)
+    browser = browser.strip() if isinstance(browser, str) else ""
+    return (profile.strip(), browser or None)
+
+
+def where_to_fix(source):
+    if source == "space":
+        return "the space's menu or with `space meta set browser.profile`"
+    return "Spaces' settings"
+
+
+def note_missing(missing, folders, tell):
+    """Tells in a notification of a chosen profile that is gone (or written by
+    name), once for each until that profile is there again. The markers told of
+    are a line each in a file; one goes only when `folders` has that folder."""
+    path = os.path.join(state_dir(), "browser-profile-missing")
+    try:
+        with open(path, encoding="utf-8") as f:
+            told = [line.strip() for line in f if line.strip()]
+    except OSError:
+        told = []
+    kept = [m for m in told if m.removeprefix("name:") not in folders]
+    changed = len(kept) != len(told)
+    if missing is not None and missing not in kept:
+        tell()
+        kept.append(missing)
+        changed = True
+    if changed:
+        try:
+            os.makedirs(state_dir(), exist_ok=True)
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write("\n".join(kept))
+            os.replace(tmp, path)
+        except OSError:
+            pass
+
+
+def chosen_profile(space, meta, entry):
+    """The profile a link is to open in, as (browser, folder), or None for the
+    automatic way. The space's own, else the one for all, else Automatic; one
+    recorded for another browser than the default is ignored, so links never
+    open in the wrong account. A profile that is gone, or written by name, or
+    that can't be checked, is told of once, and the link opens the automatic
+    way."""
+    own, everyone = space_choice(meta), global_choice()
+    if own is None and everyone is None:
+        return None
+    name = entry[: -len(".desktop")] if entry and entry.endswith(".desktop") else None
+    if name is None:
+        return None
+    state = local_state(name)
+    if state is False:
+        return None
+    fits = lambda c: c[1] is None or c[1] == name  # noqa: E731
+    picked = None
+    if own and fits(own):
+        picked = ("space", own[0])
+    elif everyone and fits(everyone):
+        picked = ("global", everyone[0])
+    if picked is None:
+        return None
+    source, wanted = picked
+    if state is None:
+        note_missing(
+            f"unreadable:{name}",
+            [],
+            lambda: say(
+                "Couldn't read browser profiles",
+                f"Spaces couldn't read {name}'s profiles (Local State), so links can't use "
+                f"the chosen profile '{wanted}'. Check {name} or change it in {where_to_fix(source)}.",
+            ),
+        )
+        return None
+    folders = [p[0] for p in state]
+    clear_unreadable(name)
+    if wanted in folders:
+        note_missing(None, folders, lambda: None)
+        return (name, wanted)
+    named = [p[0] for p in state if wanted and p[1].lower() == wanted.lower()]
+    if named:
+        note_missing(
+            f"name:{wanted}",
+            folders,
+            lambda: say(
+                "Browser profile must be a folder name",
+                f"'{wanted}' is a profile name of {name}, not its folder ({', '.join(named)}), "
+                f"so links open as they did before it was chosen. Use the folder name in "
+                f"{where_to_fix(source)}.",
+            ),
+        )
+        return None
+    note_missing(
+        wanted,
+        folders,
+        lambda: say(
+            "A browser profile is gone",
+            f"The profile '{wanted}' of {name} isn't there any more, so links open as they "
+            f"did before it was chosen. Choose another in {where_to_fix(source)}.",
+        ),
+    )
+    return None
+
+
+def clear_unreadable(name):
+    path = os.path.join(state_dir(), "browser-profile-missing")
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = [line.strip() for line in f if line.strip()]
+    except OSError:
+        return
+    kept = [line for line in lines if line != f"unreadable:{name}"]
+    if len(kept) != len(lines):
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("\n".join(kept))
+        except OSError:
+            pass
+
+
+# --- opening ----------------------------------------------------------------
+
+
+def is_url(url):
+    if not url or any(ord(ch) < 32 or ord(ch) == 127 for ch in url):
+        return False
+    return any(
+        len(url) > len(s) and url[: len(s)].lower() == s
+        for s in ("http://", "https://", "file://", "chrome://", "about:")
+    )
+
+
+def program_of(name):
+    """What the entry of a browser runs, as `omarchy-launch-browser` reads it:
+    yours before the system's."""
+    for d in data_dirs():
+        try:
+            with open(os.path.join(d, "applications", name + ".desktop"), encoding="utf-8") as f:
+                for line in f:
+                    if line.startswith("Exec="):
+                        words = line[5:].split()
+                        return words[0].strip('"') if words else None
+        except OSError:
+            continue
+    return None
+
+
+def browser_command(name, folder, url, tab):
+    """What opens a page in a profile: as a tab, which the running browser puts
+    in the window of the profile that was last active, or in a window of its
+    own. None when the browser can't be found, or the page isn't one."""
+    program = program_of(name)
+    if not program or (url is not None and not is_url(url)):
+        return None
+    args = [f"--profile-directory={folder}"]
+    if not tab:
+        args.append("--new-window")
+    if url is not None:
+        args.append(url)
+    return f"{launcher()} {shlex.quote(program)} " + " ".join(shlex.quote(a) for a in args)
+
+
+def comes_back(entry):
+    """Whether this entry, as the default browser, would hand a link back here:
+    it runs `space` or this program, or is Omarchy's own, which has the default
+    browser open it."""
+    if entry == ENTRY:
+        return True
+    program = program_of(entry[: -len(".desktop")]) if entry.endswith(".desktop") else None
+    base = os.path.basename(program or "")
+    return base in ("space", "space-open-link")
+
+
+def omarchy_fallback(url, directory):
+    """Opens a page the way Omarchy does, in the real default browser, unless
+    that would come back to us. A link is never dropped: a notification says
+    when it can't be opened."""
+    entry = default_entry()
+    if entry and comes_back(entry):
+        say(
+            "Couldn't open a link",
+            f"Omarchy's default browser is {entry}, which would hand the link back to "
+            "Spaces: choose a browser with `omarchy default browser`",
+        )
+        return 1
+    command = f"{launcher()} omarchy-launch-browser"
+    if url is not None:
+        command += " " + shlex.quote(url)
+    try:
+        launch(command, directory)
+    except OSError as e:
+        say("Couldn't open a link", str(e))
+        return 1
+    return 0
+
+
+def open_link(url):
+    if url is not None and url.startswith("-"):
+        say("Couldn't open a link", f"{url!r} isn't a link")
+        return 1
+    directory = home()
+    clients = run_json(["hyprctl", "clients", "-j"])
+    listing = run_json(["space", "window", "ls", "--json"])
+    if not isinstance(clients, list) or not isinstance(listing, dict):
+        # Not Hyprland, or Spaces can't tell where you are.
+        return omarchy_fallback(url, directory)
+    window_space = {w.get("address"): w.get("space") for w in listing.get("windows", [])}
+    space = caller_space(clients, window_space)
+    if space is None:
+        return omarchy_fallback(url, directory)
+    directory = space_folder(space)
+    entry = default_entry()
+    windows = space_windows(clients, space, window_space)
+
+    chosen = chosen_profile(space, space_meta(space), entry)
+    if chosen is not None:
+        browser, folder = chosen
+    else:
+        # Of the space's most recently focused window that is sure of its profile.
+        first = windows[0]["browser"] if windows else None
+        sure = next((w["sure"] for w in windows if w["browser"] == first and w["sure"]), None)
+        if sure is None:
+            return delegate(space, url, directory)
+        browser, folder = sure
+
+    if url is not None:
+        address = tab_window(windows, browser, folder)
+        command = browser_command(browser, folder, url, tab=True)
+        # Not where the browser would put it, if it isn't there yet: then a
+        # window of its own, in the space you are in.
+        if address and command and focus(address):
+            launch(command, directory)
+            return 0
+    command = browser_command(browser, folder, url, tab=False)
+    if command is None:
+        if chosen is not None:
+            say(
+                "Couldn't open in chosen profile",
+                f"Spaces couldn't open this link directly in {browser}'s profile '{folder}', "
+                "so it fell back to Omarchy's default browser.",
+            )
+        return omarchy_fallback(url, directory)
+    launch(command, directory)
+    return 0
+
+
+def delegate(space, url, directory):
+    """What can't be told here is `space browser`'s: a window in the browser
+    and profile the space last had, else Omarchy's default browser."""
+    argv = ["space", "browser"] + (["--", url] if url is not None else [])
+    env = dict(os.environ, SPACE_ID=space)
+    try:
+        done = subprocess.run(
+            argv,
+            cwd=directory,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            timeout=30,
+        )
+        if done.returncode == 0:
+            return 0
+        sys.stderr.write(done.stderr.decode(errors="replace"))
+    except (OSError, subprocess.SubprocessError) as e:
+        sys.stderr.write(f"space-open-link: {e}\n")
+    return omarchy_fallback(url, directory)
+
+
+# --- the desktop entry ------------------------------------------------------
+
+
+def installed_path():
+    """Where apps are to find this program: the path it was run by, or else
+    the first on PATH; not what a link resolves to."""
+    invoked = sys.argv[0]
+    if os.path.isabs(invoked) and os.path.isfile(invoked):
+        return invoked
+    found = shutil.which("space-open-link")
+    if found and os.path.isabs(found):
+        return found
+    here = os.path.abspath(invoked)
+    if os.path.isfile(here):
+        return here
+    raise SystemExit("can't tell where space-open-link is installed")
+
+
+def exec_line(program):
+    """What the entry runs: this program by its path, as apps that open links
+    needn't have ~/.local/bin on their path. One link to a process, after `--`
+    so that it can't be taken for an option."""
+    if not re.fullmatch(r"/[A-Za-z0-9/._+-]*", program):
+        raise SystemExit(
+            f"{program} has characters a desktop entry's Exec line needs quoting for: "
+            "install it where its path is plain (such as ~/.local/bin)"
+        )
+    return f"{program} -- %u"
+
+
+def entry_text(program):
+    return (
+        "[Desktop Entry]\nVersion=1.0\nName=Browser\n"
+        "Comment=Open links in the browser window of the space you are in\n"
+        f"Exec={exec_line(program)}\nIcon=omarchy-browser\nTerminal=false\nType=Application\n"
+        "Categories=Network;WebBrowser;\n"
+        f"MimeType=x-scheme-handler/http;x-scheme-handler/https;\n{MARK}\n"
+    )
+
+
+def is_ours(entry):
+    try:
+        with open(entry, encoding="utf-8") as f:
+            return any(line.rstrip("\n") == MARK for line in f)
+    except OSError:
+        return False
+
+
+def write_atomic(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def remove(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def hook_in(entry, state, program):
+    kept, none = os.path.join(state, KEPT), os.path.join(state, NONE)
+    text = entry_text(program)
+    if not is_ours(entry):
+        # Whatever is there now is what to put back: Omarchy may have written
+        # its own again since.
+        remove(kept)
+        remove(none)
+        if os.path.exists(entry):
+            os.makedirs(state, exist_ok=True)
+            shutil.copyfile(entry, kept)
+        else:
+            write_atomic(none, "")
+    write_atomic(entry, text)
+    return (
+        f"Links from other apps now open in the space you are in, through {entry}.\n"
+        "Undo it with `space-open-link --unhook`. An Omarchy update may put its own entry "
+        "back: run `space-open-link --hook` again then."
+    )
+
+
+def unhook_in(entry, state, system):
+    kept, none = os.path.join(state, KEPT), os.path.join(state, NONE)
+    if not is_ours(entry):
+        # Not ours: Omarchy's own is back, or was never replaced. What was kept
+        # is of no use to it.
+        remove(kept)
+        remove(none)
+        return f"{entry} isn't Spaces', so it stays."
+    if os.path.exists(kept):
+        try:
+            os.replace(kept, entry)
+        except OSError:
+            shutil.copyfile(kept, entry)
+            remove(kept)
+        says = f"{entry} is as it was."
+    elif os.path.exists(none):
+        os.remove(entry)
+        says = f"{entry} is gone, as it was before."
+    else:
+        # Neither: what was there isn't known, so not that it was none.
+        own = os.path.join(system, "applications", ENTRY)
+        if os.path.isfile(own):
+            shutil.copyfile(own, entry)
+            says = f"Nothing was kept, so {entry} is Omarchy's own, from {own}."
+        else:
+            return (
+                f"Nothing was kept and Omarchy's own isn't at {own}, so {entry} stays as "
+                "Spaces made it: delete it, or copy Omarchy's, to send links the old way."
+            )
+    remove(none)
+    return says
+
+
+def hook():
+    entry = os.path.join(data_home(), "applications", ENTRY)
+    print(hook_in(entry, state_dir(), installed_path()))
+    return 0
+
+
+def unhook():
+    entry = os.path.join(data_home(), "applications", ENTRY)
+    system = os.environ.get("OMARCHY_PATH") or "/usr/share/omarchy"
+    print(unhook_in(entry, state_dir(), system))
+    return 0
+
+
+def profiles_json():
+    """The profiles of Omarchy's default browser, for a menu or a script."""
+    entry = default_entry()
+    name = entry[: -len(".desktop")] if entry and entry.endswith(".desktop") else None
+    state = local_state(name) if name else False
+    out = {"browser": name if state is not False else None, "profiles": []}
+    if state:
+        out["profiles"] = [{"folder": f, "label": label} for f, label in profile_labels(state)]
+    out["readable"] = state is not None
+    print(json.dumps(out))
+    return 0
+
+
+def main(argv):
+    args = argv[1:]
+    if args in (["--hook"], ["--unhook"], ["--profiles"]):
+        return {"--hook": hook, "--unhook": unhook, "--profiles": profiles_json}[args[0]]()
+    if args in (["-h"], ["--help"]):
+        print(__doc__)
+        return 0
+    if args[:1] == ["--"]:
+        args = args[1:]
+    if len(args) > 1:
+        sys.stderr.write("usage: space-open-link [--hook | --unhook | --profiles] [--] [URL]\n")
+        return 2
+    url = args[0] if args else None
+    if url is not None and url.startswith("-"):
+        say("Couldn't open a link", f"{url!r} isn't a link")
+        return 1
+    return open_link(url)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
