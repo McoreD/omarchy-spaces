@@ -9,9 +9,9 @@ use std::process::Command;
 use anyhow::{Result, bail};
 use serde_json::Value;
 
-use super::chromium;
-use crate::config::AUTO;
 use crate::settings::Opt;
+use omarchy_spaces::config::AUTO;
+use omarchy_spaces::paths;
 
 /// One profile of the browser.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,10 +134,25 @@ pub enum BrowserProfiles {
     Unreadable,
 }
 
+/// The browsers Omarchy offers: their desktop entry, and where they keep their
+/// data under the config folder (as `src/browser/chromium.rs` has it).
+const FAMILY: &[(&str, &str)] = &[
+    ("chromium", "chromium"),
+    ("google-chrome", "google-chrome"),
+    ("brave-browser", "BraveSoftware/Brave-Browser"),
+    ("brave-origin", "BraveSoftware/Brave-Origin"),
+    ("microsoft-edge", "microsoft-edge"),
+];
+
+fn data_dir(name: &str) -> Option<std::path::PathBuf> {
+    let (_, dir) = FAMILY.iter().find(|(known, _)| *known == name)?;
+    Some(paths::config_dir().join(dir))
+}
+
 /// The profiles of the Chromium-family browser of this desktop entry name
 /// (`google-chrome`), as its `Local State` lists them now.
 pub fn profiles_of(name: &str) -> BrowserProfiles {
-    let Some(dir) = chromium::data_dir(name) else {
+    let Some(dir) = data_dir(name) else {
         return BrowserProfiles::Unsupported;
     };
     match std::fs::read_to_string(dir.join("Local State"))

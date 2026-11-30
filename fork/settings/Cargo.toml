@@ -1,0 +1,23 @@
+[package]
+name = "space-settings"
+version = "0.3.1"
+edition = "2024"
+description = "Read and change Spaces' settings in config.toml (fork only: the Settings screen's backend)"
+license = "MIT"
+repository = "https://github.com/McoreD/omarchy-spaces"
+publish = false
+
+[[bin]]
+name = "space-settings"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0.105"
+clap = { version = "4.6.9", features = ["derive"] }
+omarchy-spaces = { path = "../.." }
+serde_json = "1.0.154"
+toml = "1.2.2"
+toml_edit = "0.25.21"
+
+[dev-dependencies]
+tempfile = "3.27.0"

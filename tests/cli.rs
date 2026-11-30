@@ -4809,191 +4809,6 @@ fn an_empty_space_lasts_while_you_are_on_it_and_ends_when_you_leave() {
     assert!(!last.contains("s1\t") && !last.contains("\"s1\""), "{last}");
 }
 
-#[test]
-fn config_gets_sets_and_unsets_every_kind_of_setting() {
-    let env = Env::new();
-    let file = env.home().join(".config/omarchy-spaces/config.toml");
-    let text = || fs::read_to_string(&file).unwrap();
-
-    // Defaults, with no file.
-    assert_eq!(env.ok(&["config", "get", "restore.auto"]), "true\n");
-    assert_eq!(env.ok(&["config", "get", "sounds.enabled"]), "false\n");
-    assert_eq!(
-        env.ok(&["config", "get", "sounds.enabled", "--json"]),
-        "false\n"
-    );
-
-    let before = "# mine\n[restore]\nauto = true # keep\n\n[sounds]\ndone = \"~/d.oga\"\n";
-    env.write_config(before);
-    env.ok(&["config", "set", "restore.auto", "off"]);
-    assert_eq!(text(), before.replace("auto = true", "auto = false"));
-    assert_eq!(env.ok(&["config", "get", "restore.auto"]), "false\n");
-    env.ok(&["config", "set", "sounds.enabled", "ON"]);
-    assert_eq!(
-        text(),
-        "# mine\n[restore]\nauto = false # keep\n\n[sounds]\ndone = \"~/d.oga\"\nenabled = true\n"
-    );
-    assert_eq!(env.ok(&["config", "get", "sounds.enabled"]), "true\n");
-
-    // Unset takes the key out and nothing else.
-    env.ok(&["config", "unset", "sounds.enabled"]);
-    env.ok(&["config", "unset", "restore.auto"]);
-    assert_eq!(text(), "# mine\n\n[sounds]\ndone = \"~/d.oga\"\n");
-    assert_eq!(env.ok(&["config", "get", "restore.auto"]), "true\n");
-    let same = text();
-    env.ok(&["config", "unset", "restore.browsers"]);
-    assert_eq!(text(), same, "not there, so untouched");
-
-    // Mistakes change nothing and fail.
-    let err = env.fails(&["config", "set", "restore.auto", "maybe"]);
-    assert!(err.contains("isn't a value for restore.auto"), "{err}");
-    let err = env.fails(&["config", "set", "sounds.done", "x"]);
-    assert!(err.contains("no setting 'sounds.done'"), "{err}");
-    let err = env.fails(&["config", "unset", "nosuch.key"]);
-    assert!(err.contains("no setting 'nosuch.key'"), "{err}");
-    let err = env.fails(&["config", "get", "nosuch.key"]);
-    assert!(err.contains("no setting 'nosuch.key'"), "{err}");
-    assert_eq!(text(), same);
-
-    // A file that can't be read is left as it is.
-    env.write_config("[restore\nauto = 1\n");
-    env.fails(&["config", "set", "restore.auto", "true"]);
-    env.fails(&["config", "unset", "restore.auto"]);
-    assert_eq!(text(), "[restore\nauto = 1\n");
-}
-
-#[test]
-fn a_bad_value_means_the_defaults_for_every_setting_and_is_fixable() {
-    let env = Env::new();
-    env.write_config("[sounds]\nenabled = \"yes\"\n[restore]\nauto = false\n");
-    let schema: Value = serde_json::from_str(&env.ok(&["config", "schema", "--json"])).unwrap();
-    let settings = schema["settings"].as_array().unwrap();
-    assert_eq!(settings.len(), 7);
-    // Spaces can't load the file, so it uses the defaults: so does the panel.
-    for setting in settings {
-        assert_eq!(setting["value"], setting["default"], "{setting}");
-        let problem = setting["problem"].as_str().unwrap();
-        assert!(problem.contains("sounds.enabled"), "{problem}");
-    }
-    assert_eq!(env.ok(&["config", "get", "restore.auto"]), "true\n");
-
-    env.ok(&["config", "set", "sounds.enabled", "true"]);
-    let text = fs::read_to_string(env.home().join(".config/omarchy-spaces/config.toml")).unwrap();
-    assert_eq!(text, "[sounds]\nenabled = true\n[restore]\nauto = false\n");
-    let schema: Value = serde_json::from_str(&env.ok(&["config", "schema", "--json"])).unwrap();
-    assert!(
-        schema["settings"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|s| s.get("problem").is_none())
-    );
-    let auto = schema["settings"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|s| s["key"] == "restore.auto")
-        .unwrap();
-    assert_eq!(auto["value"], false);
-}
-
-#[test]
-fn a_tab_style_that_is_neither_is_a_browsers_and_the_rest_of_the_file_counts() {
-    let env = Env::new();
-    env.write_config("[restore]\nauto = false\n[tabs]\nstyle = 3\n");
-    assert_eq!(env.ok(&["config", "get", "tabs.style"]), "browser\n");
-    assert_eq!(env.ok(&["config", "get", "restore.auto"]), "false\n");
-    let schema: Value = serde_json::from_str(&env.ok(&["config", "schema", "--json"])).unwrap();
-    let by = |key: &str| {
-        schema["settings"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|s| s["key"] == key)
-            .unwrap()
-            .clone()
-    };
-    assert_eq!(by("tabs.style")["value"], "browser");
-    assert!(by("tabs.style")["problem"].as_str().is_some());
-    assert!(by("restore.auto").get("problem").is_none());
-}
-
-#[test]
-fn config_get_with_no_key_lists_every_setting() {
-    let env = Env::new();
-    env.write_config("[restore]\nbrowsers = false\n");
-    let lines = env.ok(&["config", "get"]);
-    assert!(lines.contains("restore.browsers = false\n"), "{lines}");
-    assert!(lines.contains("tabs.style = browser"), "{lines}");
-    assert!(lines.contains("browser.profile = auto"), "{lines}");
-    assert_eq!(lines.lines().count(), 7, "{lines}");
-    let all: Value = serde_json::from_str(&env.ok(&["config", "get", "--json"])).unwrap();
-    assert_eq!(all["restore.browsers"], false);
-    assert_eq!(all.as_object().unwrap().len(), 7);
-    assert_eq!(all["search.windows"], false);
-}
-
-#[test]
-fn config_writes_through_a_symlink_and_keeps_the_mode() {
-    use std::os::unix::fs::{PermissionsExt, symlink};
-    let env = Env::new();
-    let real = env.home().join("dotfiles/config.toml");
-    fs::create_dir_all(real.parent().unwrap()).unwrap();
-    fs::write(&real, "[restore]\nauto = true\n").unwrap();
-    fs::set_permissions(&real, fs::Permissions::from_mode(0o600)).unwrap();
-    let dir = env.home().join(".config/omarchy-spaces");
-    fs::create_dir_all(&dir).unwrap();
-    symlink(&real, dir.join("config.toml")).unwrap();
-
-    env.ok(&["config", "set", "restore.auto", "false"]);
-    assert!(
-        fs::symlink_metadata(dir.join("config.toml"))
-            .unwrap()
-            .file_type()
-            .is_symlink()
-    );
-    assert_eq!(
-        fs::read_to_string(&real).unwrap(),
-        "[restore]\nauto = false\n"
-    );
-    assert_eq!(
-        fs::metadata(&real).unwrap().permissions().mode() & 0o777,
-        0o600
-    );
-}
-
-#[test]
-fn config_schema_lists_every_setting_with_its_value() {
-    let env = Env::new();
-    env.write_config("[restore]\nbrowsers = false\n");
-    let schema: Value = serde_json::from_str(&env.ok(&["config", "schema", "--json"])).unwrap();
-    assert_eq!(schema["version"], 1);
-    let settings = schema["settings"].as_array().unwrap();
-    let keys: Vec<&str> = settings
-        .iter()
-        .map(|s| s["key"].as_str().unwrap())
-        .collect();
-    assert_eq!(
-        keys,
-        [
-            "restore.auto",
-            "restore.agents",
-            "restore.browsers",
-            "sounds.enabled",
-            "tabs.style",
-            "search.windows",
-            "browser.profile"
-        ]
-    );
-    let browsers = &settings[2];
-    assert_eq!(browsers["type"], "bool");
-    assert_eq!(browsers["value"], false);
-    assert_eq!(browsers["default"], true);
-    assert_eq!(browsers["section"], "restore");
-    assert_eq!(browsers["section_title"], "Restore");
-    assert!(browsers.get("options").is_none());
-}
-
 const OMARCHY_TABS: &str = "[tabs]\nstyle = \"omarchy\"\n";
 
 #[test]
@@ -5267,28 +5082,6 @@ fn the_omarchy_tab_style_forgets_the_name_of_a_tab_that_ended() {
     assert_eq!(env.active(), "s1:2");
     env.add_window("s1:2");
     assert_eq!(env.tab_names(1), json!({}));
-}
-
-#[test]
-fn config_set_notes_the_tab_style_for_hyprland_and_closes_the_gaps_going_back() {
-    let env = Env::new();
-    let noted = |env: &Env| fs::read_to_string(env.state().join("tab-style")).unwrap();
-    env.add_window("s1:1");
-    env.add_window("s1:3");
-    env.set_active("s1:1");
-    env.ok(&["config", "set", "tabs.style", "omarchy"]);
-    assert_eq!(noted(&env), "omarchy\n");
-    assert_eq!(env.windows(), ["s1:1", "s1:3"], "nothing to do going to it");
-
-    // Halfway through a hand edit, it stays as it was.
-    env.write_config("[tabs\nstyle = \"browser\"\n");
-    env.ok(&["tab", "go", "1"]);
-    assert_eq!(noted(&env), "omarchy\n");
-
-    env.write_config(OMARCHY_TABS);
-    env.ok(&["config", "set", "tabs.style", "browser"]);
-    assert_eq!(noted(&env), "browser\n");
-    assert_eq!(env.windows(), ["s1:1", "s1:2"], "the gap closed, once");
 }
 
 /// Tabs as a browser's numbering leaves them: `a` on the first, named s1:1 and
@@ -5998,7 +5791,7 @@ fn going_back_to_the_browser_tab_style_ends_the_empty_spaces_cleanly() {
     keeps_ren_empty(&env);
     assert_eq!(env.ls_json().len(), 3);
 
-    env.ok(&["config", "set", "tabs.style", "browser"]);
+    env.write_config("[tabs]\nstyle = \"browser\"\n");
     let ids: Vec<Value> = env.ls_json().iter().map(|r| r["id"].clone()).collect();
     assert_eq!(ids, ["home", "s2"]);
     let state = fs::read_to_string(env.state().join("spaces.json")).unwrap();
@@ -6113,34 +5906,24 @@ fn a_config_that_says_nothing_of_the_style_never_ends_kept_spaces() {
 
 #[test]
 fn choosing_the_browser_style_ends_kept_spaces_after_backing_spaces_json_up() {
-    // By the setting, by hand, and by removing the key with `config unset`.
-    for how in ["set", "hand", "unset"] {
-        let env = Env::new();
-        env.write_config(OMARCHY_TABS);
-        keeps_ren_empty(&env);
-        env.ls_json();
-        let before = fs::read_to_string(env.state().join("spaces.json")).unwrap();
-        assert!(backups(&env).is_empty());
-        match how {
-            "set" => {
-                env.ok(&["config", "set", "tabs.style", "browser"]);
-            }
-            "hand" => env.write_config("[tabs]\nstyle = \"browser\"\n"),
-            _ => {
-                env.ok(&["config", "unset", "tabs.style"]);
-            }
-        }
-        let ids: Vec<Value> = env.ls_json().iter().map(|r| r["id"].clone()).collect();
-        assert_eq!(ids, ["home", "s2"], "{how}");
-        let copies = backups(&env);
-        assert_eq!(copies.len(), 1, "{how}");
-        assert_eq!(fs::read_to_string(&copies[0]).unwrap(), before, "{how}");
-        let state = fs::read_to_string(env.state().join("spaces.json")).unwrap();
-        assert!(
-            !state.contains("\"s1\"") && !state.contains("kept"),
-            "{how}: {state}"
-        );
-    }
+    // By hand, as `space-settings set` and `unset` do (fork/settings).
+    let env = Env::new();
+    env.write_config(OMARCHY_TABS);
+    keeps_ren_empty(&env);
+    env.ls_json();
+    let before = fs::read_to_string(env.state().join("spaces.json")).unwrap();
+    assert!(backups(&env).is_empty());
+    env.write_config("[tabs]\nstyle = \"browser\"\n");
+    let ids: Vec<Value> = env.ls_json().iter().map(|r| r["id"].clone()).collect();
+    assert_eq!(ids, ["home", "s2"]);
+    let copies = backups(&env);
+    assert_eq!(copies.len(), 1);
+    assert_eq!(fs::read_to_string(&copies[0]).unwrap(), before);
+    let state = fs::read_to_string(env.state().join("spaces.json")).unwrap();
+    assert!(
+        !state.contains("\"s1\"") && !state.contains("kept"),
+        "{state}"
+    );
 }
 
 #[test]
@@ -6222,97 +6005,6 @@ fn chrome_with_profiles(env: &Env) {
 }
 
 #[test]
-fn config_offers_the_browsers_profiles_and_takes_one_by_folder_or_name() {
-    let env = Env::new();
-    chrome_with_profiles(&env);
-    let schema: Value = serde_json::from_str(&env.ok(&["config", "schema", "--json"])).unwrap();
-    let entry = schema["settings"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|s| s["key"] == "browser.profile")
-        .unwrap()
-        .clone();
-    assert_eq!(
-        (
-            entry["section_title"].clone(),
-            entry["type"].clone(),
-            entry["value"].clone()
-        ),
-        (json!("Browser"), json!("choice"), json!("auto"))
-    );
-    let options: Vec<(String, String)> = entry["options"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|o| {
-            (
-                o["value"].as_str().unwrap().into(),
-                o["label"].as_str().unwrap().into(),
-            )
-        })
-        .collect();
-    let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
-    assert_eq!(
-        options,
-        [
-            pair("auto", "Automatic"),
-            pair("Default", "Alex"),
-            pair("Profile 3", "Work (w@example.com)"),
-            pair("Profile 5", "Work (v@example.com)"),
-            pair("Profile 10", "Sam"),
-        ]
-    );
-    env.ok(&["config", "set", "browser.profile", "sam"]);
-    assert_eq!(
-        env.ok(&["config", "get", "browser.profile"]).trim(),
-        "Profile 10"
-    );
-    env.ok(&["config", "set", "browser.profile", "Profile 3"]);
-    assert_eq!(
-        env.ok(&["config", "get", "browser.profile"]).trim(),
-        "Profile 3"
-    );
-    // Two of a name: which is for you to say.
-    let err = env.fails(&["config", "set", "browser.profile", "work"]);
-    assert!(err.contains("Profile 3, Profile 5"), "{err}");
-    let err = env.fails(&["config", "set", "browser.profile", "nobody"]);
-    assert!(err.contains("browser.profile"), "{err}");
-    env.ok(&["config", "set", "browser.profile", "auto"]);
-    assert_eq!(env.ok(&["config", "get", "browser.profile"]).trim(), "auto");
-    env.ok(&["config", "unset", "browser.profile"]);
-}
-
-#[test]
-fn a_profile_in_the_config_that_is_gone_is_a_problem_of_its_own_setting_only() {
-    let env = Env::new();
-    chrome_with_profiles(&env);
-    env.write_config("[browser]\nprofile = \"Profile 99\"\n[restore]\nauto = false\n");
-    let schema: Value = serde_json::from_str(&env.ok(&["config", "schema", "--json"])).unwrap();
-    for setting in schema["settings"].as_array().unwrap() {
-        match setting["key"].as_str().unwrap() {
-            "browser.profile" => {
-                assert_eq!(setting["value"], "auto");
-                assert!(
-                    setting["problem"]
-                        .as_str()
-                        .unwrap()
-                        .contains("browser.profile")
-                );
-            }
-            "restore.auto" => {
-                assert_eq!(setting["value"], false, "the rest of the file counts");
-                assert!(setting.get("problem").is_none());
-            }
-            _ => assert!(setting.get("problem").is_none(), "{setting}"),
-        }
-    }
-    // Nothing else is affected: the file still loads, and the space is listed.
-    assert_eq!(env.ok(&["config", "get", "restore.auto"]).trim(), "false");
-    env.ok(&["ls"]);
-}
-
-#[test]
 fn a_browser_profile_kept_before_it_was_meta_is_meta_now() {
     let env = Env::new();
     // The old fields of spaces.json: a profile with its browser, and a bare one.
@@ -6367,63 +6059,6 @@ fn a_spaces_browser_profile_comes_back_with_the_space_on_restore() {
     assert_eq!(rows[0]["meta"]["browser.profile"], "Default");
     assert_eq!(rows[0]["meta"]["browser.profile_browser"], "google-chrome");
     assert_eq!(rows[1]["meta"]["browser.profile"], "Profile 3");
-}
-
-#[test]
-fn unrelated_config_get_does_not_spawn_default_browser() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let env = Env::new();
-    chrome_with_profiles(&env);
-    env.write_config("[browser]\nprofile = \"Profile 3\"\n[restore]\nauto = false\n");
-    let stub = env.home().join("stubs/omarchy-cmd-default-browser");
-    fs::write(
-        &stub,
-        "#!/bin/sh\necho x >> \"$HOME/default-browser-calls\"\ncat \"$HOME/default-browser\"\n",
-    )
-    .unwrap();
-    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
-
-    assert_eq!(env.ok(&["config", "get", "restore.auto"]).trim(), "false");
-    assert!(
-        !env.home().join("default-browser-calls").exists(),
-        "unrelated config get must not run omarchy-cmd-default-browser"
-    );
-
-    env.ok(&["config", "schema", "--json"]);
-    let calls = fs::read_to_string(env.home().join("default-browser-calls")).unwrap();
-    assert_eq!(
-        calls.lines().count(),
-        1,
-        "schema must spawn omarchy-cmd-default-browser at most once"
-    );
-}
-
-#[test]
-fn non_table_browser_in_config_does_not_fail_other_settings() {
-    let env = Env::new();
-    chrome_with_profiles(&env);
-    env.write_config("browser = \"x\"\n[restore]\nauto = false\n");
-    assert_eq!(env.ok(&["config", "get", "restore.auto"]).trim(), "false");
-    let schema: Value = serde_json::from_str(&env.ok(&["config", "schema", "--json"])).unwrap();
-    for setting in schema["settings"].as_array().unwrap() {
-        match setting["key"].as_str().unwrap() {
-            "browser.profile" => {
-                assert_eq!(setting["value"], "auto");
-                assert!(
-                    setting["problem"]
-                        .as_str()
-                        .unwrap()
-                        .contains("browser.profile")
-                );
-            }
-            "restore.auto" => {
-                assert_eq!(setting["value"], false);
-                assert!(setting.get("problem").is_none());
-            }
-            _ => assert!(setting.get("problem").is_none(), "{setting}"),
-        }
-    }
 }
 
 #[test]

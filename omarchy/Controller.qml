@@ -53,7 +53,7 @@ Item {
   // Gone to another space, or the tab ended: the menu doesn't come back.
   onMenuTabChanged: if (!root.menuTab && root.menuTabFor) root.closeMenu()
   // Whether a space's menu has given way to its browser profiles, and what
-  // `space config schema` said of them (Spaces.browserProfileChoices): null
+  // `space-settings schema` said of them (Spaces.browserProfileChoices): null
   // while it is read.
   property bool profileMenu: false
   property var profileChoices: null
@@ -97,10 +97,10 @@ Item {
   readonly property string pickIconScript: String(Qt.resolvedUrl("pick-icon.py")).replace(/^file:\/\//, "")
 
   // The Settings screen (SettingsPanel.qml): whether it is open, where, the
-  // settings `space config schema` lists (Spaces.parseSchema), the rows they
+  // settings `space-settings schema` lists (Spaces.parseSchema), the rows they
   // make (Spaces.settingsItems), and their values now by key. The file is the
   // settings': it is read as the panel opens, and what you change is written
-  // with `space config set`, shown at once meanwhile.
+  // with `space-settings set`, shown at once meanwhile.
   property bool settingsOpen: false
   property var settingsScreen: null
   property var settingsList: []
@@ -124,7 +124,7 @@ Item {
   // couldn't be read, for the panel.
   property var settingsErrors: ({})
   property string settingsReadError: ""
-  // Whether the read that ran last said how it ended: if `space` can't start,
+  // Whether the read that ran last said how it ended: if `space-settings` can't start,
   // Quickshell says it stopped running but never that it exited.
   property bool schemaEnded: true
 
@@ -257,7 +257,7 @@ Item {
     keys.forEach(function(other) { if (other !== key) pending[other] = root.pendingWrites[other] })
     root.pendingWrites = pending
     root.writingKey = key
-    writeProc.command = ["space", "config", "set", key, arg]
+    writeProc.command = ["space-settings", "set", key, arg]
     writeProc.running = true
     return true
   }
@@ -271,7 +271,7 @@ Item {
 
   Process {
     id: schemaProc
-    command: ["space", "config", "schema", "--json"]
+    command: ["space-settings", "schema", "--json"]
     stdout: StdioCollector {
       // Not over what you changed since it was asked.
       onStreamFinished: {
@@ -296,7 +296,7 @@ Item {
     onRunningChanged: if (!schemaProc.running) Qt.callLater(function() {
       if (root.schemaEnded) return
       root.schemaEnded = true
-      root.settingsReadError = "Couldn't run space"
+      root.settingsReadError = "Couldn't run space-settings"
     })
     onExited: function(code) {
       root.schemaEnded = true
@@ -313,7 +313,7 @@ Item {
     if (key === "") return
     root.writingKey = ""
     if (code !== 0) {
-      console.warn("omarchy-spaces: space config set " + key + " failed: " + why)
+      console.warn("omarchy-spaces: space-settings set " + key + " failed: " + why)
       root.fail(key, why || "Couldn't save the setting")
     }
     if (!root.writeNext()) {
@@ -337,7 +337,7 @@ Item {
 
   Process {
     id: searchProc
-    command: ["space", "config", "get", "search.windows"]
+    command: ["space-settings", "get", "search.windows"]
     stdout: StdioCollector {
       onStreamFinished: root.searchWindows = Spaces.parseFlag(text)
     }
@@ -356,10 +356,10 @@ Item {
     onExited: function(code) {
       root.finishWrite(code, String(writeErrors.text || "").trim())
     }
-    // If `space` can't start, there is no `exited`: this says so, once the
+    // If `space-settings` can't start, there is no `exited`: this says so, once the
     // exit, if there is one, has been handled.
     onRunningChanged: if (!writeProc.running) Qt.callLater(function() {
-      if (root.writingKey !== "" && !writeProc.running) root.finishWrite(-1, "Couldn't run space")
+      if (root.writingKey !== "" && !writeProc.running) root.finishWrite(-1, "Couldn't run space-settings")
     })
   }
 
@@ -387,7 +387,7 @@ Item {
   }
 
   // The menu of a space gives way to the profiles of the browser, which
-  // `space config schema` lists.
+  // `space-settings schema` lists.
   function openProfileMenu() {
     root.profileChoices = null
     root.profileMenu = true
@@ -402,7 +402,7 @@ Item {
   function finishProfiles() {
     if (!root.profileMenu || !root.profilesEnded) return
     if (root.profilesExitCode !== 0) {
-      root.profileChoices = Spaces.profileChoicesError(root.profilesExitCode === -1 ? "Couldn't run space" : "Couldn't read profiles")
+      root.profileChoices = Spaces.profileChoicesError(root.profilesExitCode === -1 ? "Couldn't run space-settings" : "Couldn't read profiles")
       return
     }
     if (!root.profilesStreamDone) return
@@ -419,7 +419,7 @@ Item {
 
   Process {
     id: profilesProc
-    command: ["space", "config", "schema", "--json"]
+    command: ["space-settings", "schema", "--json"]
     stdout: StdioCollector {
       onStreamFinished: {
         root.profilesStdout = text
@@ -427,7 +427,7 @@ Item {
         root.finishProfiles()
       }
     }
-    // If `space` can't start, there is no `exited`: fall back once running
+    // If `space-settings` can't start, there is no `exited`: fall back once running
     // stops so the menu is never stuck on "Loading…".
     onRunningChanged: if (!profilesProc.running) Qt.callLater(function() {
       if (root.profilesEnded) return

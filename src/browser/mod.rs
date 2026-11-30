@@ -10,7 +10,6 @@
 mod chromium;
 mod desktop;
 mod firefox;
-pub mod profiles;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};

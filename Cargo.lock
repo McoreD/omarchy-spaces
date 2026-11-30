@@ -220,7 +220,6 @@ dependencies = [
  "space-session",
  "tempfile",
  "toml",
- "toml_edit",
 ]
 
 [[package]]
@@ -333,6 +332,19 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "space-settings"
+version = "0.3.1"
+dependencies = [
+ "anyhow",
+ "clap",
+ "omarchy-spaces",
+ "serde_json",
+ "tempfile",
+ "toml",
+ "toml_edit",
 ]
 
 [[package]]

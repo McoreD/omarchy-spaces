@@ -31,7 +31,7 @@ enabled = false   # play a sound when an agent starts waiting for you, or finish
 
 Changes count at once. A setting Spaces doesn't know gets a warning, and the others still count.
 
-You don't have to edit the file: the sidebar's [Settings screen](sidebar.md#settings) and [`space config`](cli.md#settings) change the settings below and leave the rest of the file, comments included, as it is. Every setting here is on the Settings screen except `sounds.done` and `sounds.waiting`, which are paths, and the `command` of `[new_space]` and `[new_tab]`, which are for the config file only.
+You don't have to edit the file: the sidebar's [Settings screen](sidebar.md#settings) and [`space-settings`](../../fork/README.md#space-settings-the-settings-screens-backend) change the settings below and leave the rest of the file, comments included, as it is. Every setting here is on the Settings screen except `sounds.done` and `sounds.waiting`, which are paths, and the `command` of `[new_space]` and `[new_tab]`, which are for the config file only.
 
 See [Restoring your spaces](restore.md) and [Agent status](agent-status.md) for what these do.
 
@@ -62,15 +62,15 @@ A setting you leave out keeps the terminal. A command of your own, as in `space 
 
 ## Tabs
 
-`[tabs] style` is `browser` (the default) or `omarchy`. A browser's tabs are numbered 1, 2, 3, … again as one ends, and a number past the last goes to a new tab after it. Omarchy's keep their numbers, always show 1–5 on the bar (an empty one faded) and go to exactly the number you ask for. [Spaces and tabs](spaces-and-tabs.md#tabs) has the details. A value that is neither gets a warning, and is read as `browser`. Pick it from the Settings screen, or with `space config set tabs.style omarchy`; the change counts at once, in the bar, the keys and the commands.
+`[tabs] style` is `browser` (the default) or `omarchy`. A browser's tabs are numbered 1, 2, 3, … again as one ends, and a number past the last goes to a new tab after it. Omarchy's keep their numbers, always show 1–5 on the bar (an empty one faded) and go to exactly the number you ask for. [Spaces and tabs](spaces-and-tabs.md#tabs) has the details. A value that is neither gets a warning, and is read as `browser`. Pick it from the Settings screen, or with `space-settings set tabs.style omarchy`; the change counts at once, in the bar, the keys and the commands.
 
 ## Search
 
-`[search] windows` is off by default: finding a space (`spaces.find_space()`) searches the spaces' names alone. On, it lists the windows whose title or app matches too, each under its space. A space whose name matches comes before a space that is listed only for its windows, so a window never outranks the space you meant. Enter on a window focuses it, as finding a window does, and Enter on a space goes to the space. Finding a window (`spaces.find_window()`) lists windows either way. Pick it on the Settings screen, under General, "Space search finds windows too", or with `space config set search.windows true`; the next search uses it. [Sidebar](sidebar.md#searching) has what the list looks like.
+`[search] windows` is off by default: finding a space (`spaces.find_space()`) searches the spaces' names alone. On, it lists the windows whose title or app matches too, each under its space. A space whose name matches comes before a space that is listed only for its windows, so a window never outranks the space you meant. Enter on a window focuses it, as finding a window does, and Enter on a space goes to the space. Finding a window (`spaces.find_window()`) lists windows either way. Pick it on the Settings screen, under General, "Space search finds windows too", or with `space-settings set search.windows true`; the next search uses it. [Sidebar](sidebar.md#searching) has what the list looks like.
 
 ## Browser profile
 
-`[browser] profile` is the profile the fork's `space-open-link` opens links in ([Browser](browser.md#links-and-choosing-a-profile-fork)), for every space that hasn't one of its own. It is the profile's *folder* in the browser's data (`Default`, `Profile 3`), not its name, so renaming a profile in the browser changes nothing here. `auto`, or nothing, is the default: the profile the space's windows are in. Pick it on the Settings screen, under Browser, "Open links in", or with `space config set browser.profile Work`. 
+`[browser] profile` is the profile the fork's `space-open-link` opens links in ([Browser](browser.md#links-and-choosing-a-profile-fork)), for every space that hasn't one of its own. It is the profile's *folder* in the browser's data (`Default`, `Profile 3`), not its name, so renaming a profile in the browser changes nothing here. `auto`, or nothing, is the default: the profile the space's windows are in. Pick it on the Settings screen, under Browser, "Open links in", or with `space-settings set browser.profile Work`. 
 
 A profile that isn't there (it was deleted in the browser) never stops the file loading: that setting alone has a `problem`, and links open the automatic way.
 

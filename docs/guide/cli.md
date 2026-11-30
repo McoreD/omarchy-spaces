@@ -69,30 +69,6 @@ space meta rm <key>           # remove a key
 
 Each takes `-s <space>` for a space other than the one it's run from.
 
-## Settings
-
-```sh
-space config get restore.auto                  # what the config has, else the default: true
-space config get tabs.style --json             # as JSON: "omarchy"
-space config get                               # every setting, as key = value lines
-space config get --json                        # every setting, as a JSON object
-space config set restore.auto off              # true, false, on or off
-space config set tabs.style omarchy            # a choice
-space config unset restore.auto                # back to the default: takes the key out of the file
-space config schema --json                     # every setting, with its options and current value
-```
-
-A setting is its key in `config.toml`, `section.name`: `restore.auto`, `restore.agents`, `restore.browsers`, `sounds.enabled`, `tabs.style` and `browser.profile`. `sounds.done` and `sounds.waiting` are paths, and the `command` of `[new_space]` and `[new_tab]` is a command, so they are for the config file only. There are two kinds:
-
-- a switch (`restore.auto`): `true`, `false`, `on` or `off`.
-- a choice: one of its options, which `schema` lists. For `browser.profile` they are `auto` and the profiles of Omarchy's default browser, which change with it: `set` takes a profile's folder (`Profile 3`) or its name (any case), and keeps the folder. A name that two profiles have is an error that lists their folders.
-
-`get` says what Spaces is using: the config's value, else the default. A config that Spaces can't load as a whole, because one value in it isn't valid or it isn't TOML, is not used at all, so every setting is its default (and `get` warns of it) until that is fixed. A `tabs.style` that is neither style doesn't spoil the file: it is read as `browser`, with a warning, and the rest counts.
-
-`set` and `unset` change only that key: the rest of `config.toml`, comments included, stays as it is, a symlinked file is written through, and its mode is kept. A key that isn't a setting, or a value it can't have, is an error and leaves the file as it was. `set` makes `config.toml` if there isn't one; `unset` of a key that isn't in the file does nothing, and a table that it leaves empty goes too (a comment above it stays), unless it has a comment on its own line.
-
-`schema --json` prints `{ "version": 1, "sections": [...], "settings": [...] }`, each setting being `key`, `section`, `section_title`, `label`, `help`, `type` (`bool`, `choice` or `multi`), `default` and `value` (the current one), and for a choice or a list `options` (each `value`, `label` and an `icon` where it has one: a name in the icon theme) an option's `group` where it has one, and for a list `none` (whether the empty list is one of its values) and `groups` (each group's `name` and whether the panel draws it as a `grid`). `value` is what Spaces is using. When the config can't be loaded as a whole, every setting has the default as its `value` and a `problem` saying that Spaces is using the defaults until the file is fixed, and naming the setting at fault; a `tabs.style` that is neither style has `browser` and a `problem` of its own, and so has a `browser.profile` that isn't a profile of the browser (it has `auto`). `set` replaces a bad value. Only the options that can be used are listed: an agent that isn't installed isn't. It is what the [Settings screen](sidebar.md#settings) is drawn from, and it runs `set` for each change.
-
 ## Status
 
 Terminals, scripts, and agents can report their own status into Spaces' status dots, sounds, and `space events` (accepting both Spaces' words and OSC 7501's `blocked`, `error`, and `clear`):

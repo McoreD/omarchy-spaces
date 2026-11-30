@@ -10,12 +10,12 @@ import "Spaces.mjs" as Spaces
 
 // The Settings screen (Controller.qml's `settingsOpen`): the gear in the
 // sidebar's header opens it beside the sidebar, `settings` through the shell
-// opens it too. It is drawn from what `space config schema --json` lists
+// opens it too. It is drawn from what `space-settings schema --json` lists
 // (Spaces.parseSchema, Spaces.settingsItems), so a setting that command knows
 // needs nothing here: a switch is a tick box, a choice a list of radio rows,
 // a setting of several a list of tick rows (None clears the others, and
 // ticking anything clears None, Spaces.toggled). Each change is written to the
-// config at once, by `space config set`, and a write that fails says why under
+// config at once, by `space-settings set`, and a write that fails says why under
 // its setting. Made for the keyboard as the pickers are: Up and Down (or Tab,
 // Ctrl+N and Ctrl+P) move through the rows that can be changed, Space or Enter
 // changes one, and Escape closes it. Like them it has a surface of its own

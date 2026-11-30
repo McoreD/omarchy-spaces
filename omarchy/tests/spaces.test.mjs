@@ -273,7 +273,7 @@ test("the setting only changes what a space search lists", () => {
   assert.equal(sameRows(filterRows(rows, "antigravity"), filterRows(rows, "antigravity")), true)
 })
 
-test("reads a switch from space config get", () => {
+test("reads a switch from space-settings get", () => {
   assert.equal(parseFlag("true\n"), true)
   assert.equal(parseFlag("false\n"), false)
   assert.equal(parseFlag(""), false)
@@ -1016,7 +1016,7 @@ test("a read of the settings counts only if nothing was changed meanwhile", () =
   assert.equal(readCounts(2, 2, true), false, "being written")
 })
 
-test("the value as space config set takes it", () => {
+test("the value as space-settings set takes it", () => {
   assert.equal(settingArg(settingNamed("new_space.open"), []), "none")
   assert.equal(settingArg(settingNamed("new_space.open"), ["files", "claude"]), "files,claude")
   assert.equal(settingArg(settingNamed("new_space.open"), ["terminal"]), "terminal")

@@ -1,8 +1,8 @@
-//! The settings `space config` and the sidebar's Settings screen know: one
+//! The settings `space-settings` and the sidebar's Settings screen know: one
 //! list, [`SETTINGS`], that both are made from. A setting is its key in
 //! `config.toml` (`section.name`), how it is shown, what it can be, its
 //! default, and how to read it from [`Config`]. The panel draws whatever
-//! `space config schema --json` says, so a new setting is one entry here and
+//! `space-settings schema --json` says, so a new setting is one entry here and
 //! the field in `config.rs` it reads; see docs/internals/architecture.md.
 //!
 //! Settings that are a path or a free string (`sounds.done`, `sounds.waiting`)
@@ -15,10 +15,9 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Value as Json, json};
 use toml_edit::{Array, DocumentMut, Item as Node, Table, Value as Toml};
 
-use crate::browser::profiles::{DefaultProfiles, pick_profile_from, profile_options_from};
-use crate::config::{AUTO, Config};
-use crate::paths;
-use crate::state;
+use crate::profiles::{DefaultProfiles, pick_profile_from, profile_options_from};
+use omarchy_spaces::config::{AUTO, Config};
+use omarchy_spaces::{paths, state};
 
 /// Lazy, per-command cache of the default browser's profiles so one command
 /// spawns `omarchy-cmd-default-browser` and reads `Local State` at most once
@@ -37,7 +36,7 @@ impl<'a> ProfileCache<'a> {
     }
 
     fn live() -> Self {
-        Self::new(&crate::browser::profiles::default_profiles)
+        Self::new(&crate::profiles::default_profiles)
     }
 
     fn get(&self) -> &DefaultProfiles {
@@ -360,7 +359,7 @@ fn parse_with(
     }
 }
 
-/// A value as `space config get` and `set` say it.
+/// A value as `space-settings get` and `set` say it.
 pub fn show(value: &Value) -> String {
     match value {
         Value::Bool(on) => on.to_string(),
@@ -562,7 +561,7 @@ fn read_text() -> Result<String> {
     }
 }
 
-/// `space config get [key]`: what Spaces uses now, the config's or the
+/// `space-settings get [key]`: what Spaces uses now, the config's or the
 /// default, as `Config::load` judges the file (see `judge_selected`), warning
 /// of a problem. With no key, every setting: `key = value` lines, or a JSON
 /// object.
@@ -587,7 +586,7 @@ pub fn get(key: Option<&str>, as_json: bool) -> Result<String> {
         if let Some(problem) = problem
             && !told.contains(&problem.as_str())
         {
-            eprintln!("space: warning: {problem}");
+            eprintln!("space-settings: warning: {problem}");
             told.push(problem);
         }
     }
@@ -609,7 +608,7 @@ pub fn get(key: Option<&str>, as_json: bool) -> Result<String> {
     })
 }
 
-/// `space config set <key> <value>`: writes the setting, touching nothing else
+/// `space-settings set <key> <value>`: writes the setting, touching nothing else
 /// in the file, comments included. A value the setting can't have is refused,
 /// so a mistake never gets in.
 pub fn set(key: &str, raw: &str) -> Result<()> {
@@ -619,7 +618,7 @@ pub fn set(key: &str, raw: &str) -> Result<()> {
     edit(setting, Some(&value), browser.as_deref())
 }
 
-/// `space config unset <key>`: takes the setting out of the file, so it is
+/// `space-settings unset <key>`: takes the setting out of the file, so it is
 /// the default again.
 pub fn unset(key: &str) -> Result<()> {
     edit(find(key)?, None, None)
@@ -627,7 +626,7 @@ pub fn unset(key: &str) -> Result<()> {
 
 fn edit(setting: &Setting, value: Option<&Value>, browser: Option<&str>) -> Result<()> {
     let path = paths::config_file();
-    // Two `space config` at once, as the panel's and a script's, don't undo
+    // Two `space-settings` at once, as the panel's and a script's, don't undo
     // each other's change: the read and the write are one step.
     let lock = state::lock(&paths::state_dir(), ".config.lock")?;
     let text = read_text()?;
@@ -643,7 +642,7 @@ fn edit(setting: &Setting, value: Option<&Value>, browser: Option<&str>) -> Resu
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).with_context(|| format!("can't make {}", paths::tilde(dir)))?;
     }
-    let was = crate::config::tab_style();
+    let was = omarchy_spaces::config::tab_style();
     // Through a symlink to the real file, keeping its mode.
     state::write_atomic(&path, &edited)
         .with_context(|| format!("can't save {}", paths::tilde(&path)))?;
@@ -651,12 +650,14 @@ fn edit(setting: &Setting, value: Option<&Value>, browser: Option<&str>) -> Resu
     // The style of the tabs counts from now: the Lua in Hyprland goes by what
     // `space` has noted of it. Going back to a browser's, the gaps close once
     // (as `space watch` does too, if it's running, so that one's enough).
-    let now = crate::config::tab_style();
-    if was == crate::config::TabStyle::Omarchy && now == crate::config::TabStyle::Browser {
+    let now = omarchy_spaces::config::tab_style();
+    if was == omarchy_spaces::config::TabStyle::Omarchy
+        && now == omarchy_spaces::config::TabStyle::Browser
+    {
         // Chosen, so the spaces kept empty may go.
-        crate::config::note_release();
-        if let Err(e) = crate::commands::tab::renumber() {
-            eprintln!("space: warning: the tabs couldn't be numbered again: {e:#}");
+        omarchy_spaces::config::note_release();
+        if let Err(e) = omarchy_spaces::commands::tab::renumber() {
+            eprintln!("space-settings: warning: the tabs couldn't be numbered again: {e:#}");
         }
     }
     Ok(())
@@ -769,7 +770,7 @@ fn drop_empty(doc: &mut DocumentMut, section: &str) {
     }
 }
 
-/// `space config schema --json`: every setting, with what it is now, for the
+/// `space-settings schema --json`: every setting, with what it is now, for the
 /// panel to draw.
 pub fn schema_json() -> Result<String> {
     let path = paths::config_file();
@@ -1201,7 +1202,7 @@ mod tests {
     }
 
     fn fake_profiles() -> DefaultProfiles {
-        use crate::browser::profiles::Profile;
+        use crate::profiles::Profile;
         DefaultProfiles::Available {
             browser: "google-chrome".into(),
             profiles: vec![

@@ -350,7 +350,7 @@ fn read_tab_style(config: &Path, saved: &Path, cached: &mut Option<(Stamp, TabSt
 }
 
 /// Whether the browser style was chosen, not just read for want of anything
-/// else: the config says `style = "browser"`, or `space config set` or
+/// else: the config says `style = "browser"`, or `space-settings set` or
 /// `unset` put it back from `omarchy`. A config that is missing, empty or
 /// cut short reads as a browser's by default, which isn't a choice, and no
 /// space kept empty may go for it.

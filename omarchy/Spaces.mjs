@@ -356,8 +356,8 @@ export function rowActions(row) {
   return actions
 }
 
-// What the "Browser profile" menu of a space offers, from `space config
-// schema --json`'s list of settings (`parseSchema`): the profiles of the
+// What the "Browser profile" menu of a space offers, from `space-settings schema
+// --json`'s list of settings (`parseSchema`): the profiles of the
 // browser, as the `browser.profile` setting lists them after Automatic, and
 // what the profile for all spaces is called. Always something, so the menu
 // has no wait that never ends: with no profiles to find, none are offered.
@@ -373,7 +373,7 @@ export function browserProfileChoices(settings) {
   }
 }
 
-// Error state for the "Browser profile" menu when `space config schema` failed
+// Error state for the "Browser profile" menu when `space-settings schema` failed
 // or couldn't run, so it shows a failure instead of flashing "No profiles".
 export function profileChoicesError(message) {
   return { options: [], defaultLabel: "Automatic", browser: "", error: String(message || "Couldn't read profiles") }
@@ -1184,7 +1184,7 @@ export function moveRow(rows, from, to) {
   return out
 }
 
-// The Settings screen. It is drawn from `space config schema --json`, which
+// The Settings screen. It is drawn from `space-settings schema --json`, which
 // lists every setting with its type, options and current value, so a setting
 // the command knows needs nothing here. A setting is { key, section,
 // sectionTitle, label, help, type, none, options, default, value }: `type` is
@@ -1198,7 +1198,7 @@ export function moveRow(rows, from, to) {
 // couldn't be read, if so.
 export const NONE = "none"
 
-// The settings in `space config schema --json`, or [] if it printed something
+// The settings in `space-settings schema --json`, or [] if it printed something
 // else. One that isn't well formed is left out.
 export function parseSchema(text) {
   let parsed = null
@@ -1262,7 +1262,7 @@ export function schemaValues(settings) {
   return values
 }
 
-// What `space config get` says of a switch: true only for "true".
+// What `space-settings get` says of a switch: true only for "true".
 export function parseFlag(text) {
   return String(text || "").trim() === "true"
 }
@@ -1432,7 +1432,7 @@ export function toggled(setting, current, optionValue) {
   return result
 }
 
-// What `space config set` takes for a value of the setting.
+// What `space-settings set` takes for a value of the setting.
 export function settingArg(setting, value) {
   if (setting.type === "bool") return value === true ? "true" : "false"
   if (setting.type === "choice") return String(value)

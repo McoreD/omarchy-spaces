@@ -164,10 +164,6 @@ enum Cmd {
         #[arg(long)]
         sounds: bool,
     },
-    /// Read or change Spaces' settings in ~/.config/omarchy-spaces/config.toml
-    /// without touching the rest of the file.
-    #[command(subcommand)]
-    Config(ConfigCmd),
     /// Run as the program of a terminal that's restored: your own shell, in
     /// the conversation that was in it.
     #[command(hide = true)]
@@ -188,48 +184,6 @@ enum Cmd {
     /// List, go to, and move windows across spaces and tabs.
     #[command(subcommand)]
     Window(WindowCmd),
-}
-
-#[derive(Subcommand)]
-enum ConfigCmd {
-    /// Print a setting's value, as Spaces has it: the config's, else the
-    /// default (all the defaults when the config can't be used as a whole).
-    /// With no setting, every one, as `key = value` lines.
-    Get {
-        /// The setting, as `section.name` in the config; `space config schema`
-        /// lists them.
-        #[arg(value_parser = config_key)]
-        key: Option<String>,
-        /// Print it as JSON (an object of every setting, with no key).
-        #[arg(long)]
-        json: bool,
-    },
-    /// Set a setting: true or false (or on, off) for a switch, or one of its
-    /// choices.
-    Set {
-        #[arg(value_parser = config_key)]
-        key: String,
-        #[arg(value_name = "VALUE", allow_hyphen_values = true)]
-        value: String,
-    },
-    /// Take a setting out of the config, so it is the default again.
-    Unset {
-        #[arg(value_parser = config_key)]
-        key: String,
-    },
-    /// Print every setting, with its options, default and current value, as
-    /// JSON: what the settings panel is drawn from.
-    Schema {
-        /// Print JSON (it always is).
-        #[arg(long)]
-        json: bool,
-    },
-}
-
-fn config_key(raw: &str) -> Result<String, String> {
-    omarchy_spaces::settings::find(raw)
-        .map(|setting| setting.key.to_string())
-        .map_err(|e| e.to_string())
 }
 
 #[derive(Subcommand)]
@@ -439,17 +393,6 @@ fn space_target(raw: &str) -> Result<commands::SpaceTarget, String> {
     Ok(commands::SpaceTarget::of(raw))
 }
 
-fn run_config(command: ConfigCmd) -> anyhow::Result<()> {
-    use omarchy_spaces::settings;
-    match command {
-        ConfigCmd::Get { key, json } => println!("{}", settings::get(key.as_deref(), json)?),
-        ConfigCmd::Set { key, value } => settings::set(&key, &value)?,
-        ConfigCmd::Unset { key } => settings::unset(&key)?,
-        ConfigCmd::Schema { .. } => println!("{}", settings::schema_json()?),
-    }
-    Ok(())
-}
-
 fn run_tab(command: TabCmd) -> anyhow::Result<()> {
     match command {
         TabCmd::New {
@@ -495,15 +438,13 @@ fn main() -> ExitCode {
     // `watch` ends whenever Hyprland restarts, and the plugin restarts it: not
     // worth a notification. Nor is `renumber`, which Hyprland runs as every
     // tab comes and goes: one that fails would fail again each time, and the
-    // tabs' numbers show it. `config` is run by the Settings screen, which
-    // shows what went wrong under the setting.
+    // tabs' numbers show it.
     let unseen = !matches!(
         cli.command,
         Cmd::Ls { .. }
             | Cmd::Current { .. }
             | Cmd::Events { .. }
             | Cmd::Meta(MetaCmd::Get { .. })
-            | Cmd::Config(_)
             | Cmd::Status(..)
             | Cmd::Watch { .. }
             | Cmd::Shell { .. }
@@ -526,7 +467,6 @@ fn main() -> ExitCode {
             exec,
             command,
         }),
-        Cmd::Config(command) => run_config(command),
         Cmd::Current { json } => commands::current(json),
         Cmd::Go {
             space,

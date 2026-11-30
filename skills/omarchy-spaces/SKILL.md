@@ -103,8 +103,8 @@ A command given no space or tab acts on the one it's run from (the window it run
 space ls --json                 # spaces, tabs, data and agent status
 space current [--json]          # the space and tab a command run here acts on
 space new [dir] --silent --json [--exec] [-- <cmd...>] # open a space without going there; prints its id; optionally runs a command. Opens a terminal, whatever the user's [new_space] command
-space config get|set|unset <key> [value]   # restore.*, sounds.enabled, tabs.style, search.windows, browser.profile; leave them to the user unless asked
-space config schema --json                 # every setting with its options and value (the Settings screen's source)
+space-settings get|set|unset <key> [value] # restore.*, sounds.enabled, tabs.style, search.windows, browser.profile; leave them to the user unless asked
+space-settings schema --json              # every setting with its options and value (the Settings screen's source)
 space tab new --silent --json [--exec] [-- <cmd...>]   # the same for a tab; -s <space> for another space
 space terminal [-s <space> | --beside <window>] [--silent] [--json] [--exec] [-- <cmd...>] # open a terminal in a space's folder or on a window's tab
 space go <space>                # go to a space
