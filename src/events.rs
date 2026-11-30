@@ -2,7 +2,8 @@
 //! change, for scripts, hooks and agents. The first line is a `snapshot` of
 //! them all, in `space ls --json`'s shape; then come `space.created`,
 //! `space.removed`, `space.focused`, `space.changed`, `tab.created`,
-//! `tab.removed`, `tab.changed` and `status.changed`.
+//! `tab.removed`, `tab.changed`, `status.changed`, `restore.started` and
+//! `restore.finished`.
 //!
 //! `space watch`, which the plugin runs, makes them: it already reads all
 //! there is to know, and it alone follows which agents are done and seen, so
@@ -55,6 +56,8 @@ pub const ALL_TYPES: &[&str] = &[
     "tab.removed",
     "tab.changed",
     "status.changed",
+    "restore.started",
+    "restore.finished",
 ];
 
 /// Where the watch serves the events: `$XDG_RUNTIME_DIR/omarchy-spaces/events.sock`.
@@ -72,18 +75,23 @@ struct Focused {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct State {
     focused: Focused,
+    /// Whether `space restore` is opening a saved session: something
+    /// happening rather than something on screen, so it's in the events and
+    /// their snapshot but not in `space ls --json`.
+    restoring: bool,
     list: List,
 }
 
 impl State {
     /// What the watch has just read, with agents' statuses as it follows them.
-    pub(crate) fn of(snapshot: &Snapshot, live: &Live, rows: &[Row]) -> Self {
+    pub(crate) fn of(snapshot: &Snapshot, live: &Live, rows: &[Row], restoring: bool) -> Self {
         let space = snapshot.active().map(str::to_string);
         let tab = space
             .as_deref()
             .and_then(|space| Some(name::tab_id(space, snapshot.active_tab()?)));
         Self {
             focused: Focused { space, tab },
+            restoring,
             list: list::list(rows, Some((snapshot, live))),
         }
     }
@@ -103,6 +111,7 @@ enum Payload {
     #[serde(rename = "snapshot")]
     Snapshot {
         focused: Focused,
+        restoring: bool,
         spaces: Vec<Space>,
     },
     #[serde(rename = "space.created")]
@@ -139,6 +148,12 @@ enum Payload {
         status: Option<Status>,
         previous: Option<Status>,
     },
+    /// `space restore` began opening a saved session.
+    #[serde(rename = "restore.started")]
+    RestoreStarted,
+    /// It's done: every window it was going to open is open.
+    #[serde(rename = "restore.finished")]
+    RestoreFinished,
 }
 
 impl Payload {
@@ -154,12 +169,15 @@ impl Payload {
             Payload::TabRemoved { .. } => "tab.removed",
             Payload::TabChanged { .. } => "tab.changed",
             Payload::StatusChanged { .. } => "status.changed",
+            Payload::RestoreStarted => "restore.started",
+            Payload::RestoreFinished => "restore.finished",
         }
     }
 
     fn snapshot(state: &State) -> Self {
         Payload::Snapshot {
             focused: state.focused.clone(),
+            restoring: state.restoring,
             spaces: state.list.spaces.clone(),
         }
     }
@@ -403,6 +421,9 @@ fn diff(prev: &State, next: &State) -> Vec<Payload> {
         return Vec::new();
     }
     let mut out = Vec::new();
+    if !prev.restoring && next.restoring {
+        out.push(Payload::RestoreStarted);
+    }
 
     let prev_spaces: BTreeMap<&str, &Space> = prev
         .list
@@ -476,6 +497,10 @@ fn diff(prev: &State, next: &State) -> Vec<Payload> {
         diff_statuses(&next_space.id, prev_space, next_space, &mut out);
     }
 
+    // Last, so it comes after the windows the restore opened.
+    if prev.restoring && !next.restoring {
+        out.push(Payload::RestoreFinished);
+    }
     out
 }
 
@@ -504,6 +529,9 @@ fn space_changed_fields(prev: &Space, next: &Space) -> Vec<&'static str> {
     }
     if prev.left_at != next.left_at {
         changed.push("left_at");
+    }
+    if prev.terminals != next.terminals {
+        changed.push("terminals");
     }
     changed
 }
@@ -635,6 +663,7 @@ mod tests {
             program: Some("claude".into()),
             label: "claude".into(),
             status,
+            session: None,
         }
     }
 
@@ -661,6 +690,7 @@ mod tests {
                 space: Some(focused_space.into()),
                 tab: Some(focused_tab.into()),
             },
+            restoring: false,
             list: List {
                 version: list::VERSION,
                 monitors: None,
@@ -716,7 +746,7 @@ mod tests {
         let Payload::SpaceChanged { changed, .. } = &events[0] else {
             panic!("expected space.changed");
         };
-        assert_eq!(changed, &["meta", "status"]);
+        assert_eq!(changed, &["meta", "status", "terminals"]);
 
         let Payload::StatusChanged {
             status, previous, ..
@@ -725,6 +755,59 @@ mod tests {
             panic!("expected status.changed");
         };
         assert_eq!((*previous, *status), (None, Some(Status::Waiting)));
+    }
+
+    #[test]
+    fn says_when_a_restore_starts_and_finishes() {
+        let idle = state("home", "home:1", vec![space("home", "home", true)]);
+        let mut restoring = idle.clone();
+        restoring.restoring = true;
+        let kinds = |events: Vec<Payload>| -> Vec<&'static str> {
+            events.iter().map(Payload::kind).collect()
+        };
+        assert_eq!(kinds(diff(&idle, &restoring)), ["restore.started"]);
+        assert_eq!(kinds(diff(&restoring, &restoring)), Vec::<&str>::new());
+
+        // The windows it opened come before it says it's done.
+        let done = state(
+            "home",
+            "home:1",
+            vec![space("home", "home", true), space("s1", "app", false)],
+        );
+        assert_eq!(
+            kinds(diff(&restoring, &done)),
+            ["space.created", "restore.finished"]
+        );
+
+        // A subscriber that joins midway reads it in the snapshot.
+        let snapshot = serde_json::to_value(Payload::snapshot(&restoring)).unwrap();
+        assert_eq!(snapshot["restoring"], true);
+        let line = serde_json::to_value(Payload::RestoreFinished).unwrap();
+        assert_eq!(line, serde_json::json!({"type": "restore.finished"}));
+    }
+
+    #[test]
+    fn emits_terminals_changed_when_session_changes() {
+        let before = state("s1", "s1:1", vec![space("s1", "app", true)]);
+        let mut s1 = space("s1", "app", true);
+        s1.terminals[0].session = Some(space_session::Handle {
+            provider: "rex".into(),
+            token: "t1".into(),
+        });
+        let after = state("s1", "s1:1", vec![s1]);
+        let events = diff(&before, &after);
+        assert_eq!(events.len(), 1);
+        let Payload::SpaceChanged { changed, space } = &events[0] else {
+            panic!("expected space.changed");
+        };
+        assert_eq!(changed, &["terminals"]);
+        assert_eq!(
+            space.terminals[0]
+                .session
+                .as_ref()
+                .map(|h| h.token.as_str()),
+            Some("t1")
+        );
     }
 
     #[test]

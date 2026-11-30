@@ -30,6 +30,7 @@ pub struct NewOptions {
     pub name: Option<String>,
     pub silent: bool,
     pub json: bool,
+    pub exec: bool,
     pub command: Vec<String>,
 }
 
@@ -50,10 +51,14 @@ pub fn new(opts: NewOptions) -> Result<()> {
         Some(raw) => spaces::clean_name(&raw)?,
         None => None,
     };
+    if opts.exec && opts.command.is_empty() {
+        bail!("--exec requires a command after --");
+    }
     if !opts.command.is_empty() {
         crate::shell::encode_run(&opts.command)?;
     }
     let hypr = Hypr::from_env()?;
+    let explicit_dir = opts.dir.is_some();
     let dir = match opts.dir {
         Some(dir) => resolve_dir(dir)?,
         None => live::caller_folder(&hypr)?.0,
@@ -64,18 +69,32 @@ pub fn new(opts: NewOptions) -> Result<()> {
     let id = fresh_space(&hypr, first, None)?;
     let workspace = name::workspace_name(&id, first);
     let env = [(context::SPACE_ID_ENV, id.as_str())];
-    let window = open_terminal_then(&hypr, &dir, &workspace, &env, &opts.command, || {
-        if opts.silent {
-            Ok(())
-        } else {
-            switch(&hypr, &id)
-        }
-    })?;
+    let window = open_terminal_then(
+        &hypr,
+        &dir,
+        &workspace,
+        &env,
+        &opts.command,
+        opts.exec,
+        || {
+            if opts.silent {
+                Ok(())
+            } else {
+                switch(&hypr, &id)
+            }
+        },
+    )?;
 
     // The watcher may have seen the space by now, and made its entry.
+    // Don't pre-stamp a guessed local folder onto `--exec` spaces without an
+    // explicit `dir`, so a companion adopting a remote session isn't pinned to
+    // whatever unrelated space happened to be focused before its attach client
+    // reports in.
     let mut store = Store::lock(&paths::state_dir())?;
     let entry = store.entry(&id);
-    entry.folder.get_or_insert(Folder::here(&dir));
+    if explicit_dir || !opts.exec {
+        entry.folder.get_or_insert(Folder::here(&dir));
+    }
     if let Some(name) = custom_name {
         entry.name = Some(name);
     }
