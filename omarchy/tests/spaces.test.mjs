@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 
-import { schemaPages, currentPage, pageAfter, atTop, LONG_CHOICE, readCounts, parseSchema, schemaValues, settingsItems, sameItems, isOn, nextFocus, firstFocus, leadIn, moveCursor, optionAt, cellLabel, gridColumns, toggled, settingArg, NONE, cursorIndex, EMPTY, fileUrl, filterIcons, gridMove, isGlyph, isImageIcon, isVersionError, needsUpdate, parseEmojis, parseGlyphs, parseManifestVersion, badgeColor, parseBarEntry, pluginSettings, sidebarSlot, widgetWidths, tabsSlot, expandPath, customModuleUrl, headerOnBar, numeralFor, publicSpace, publicSpaceRow, publicTab, publicTerminal, closeTabWarning, fairCap, barLook, DEFAULT_PALETTE, monogram, themePalette, ease, filterRows, windowRows, searchRows, combinesSearch, windowDetail, parseFlag, sameRows, gapLeft, parseWindows, windowsOf, findTab, focusedMonitor, initialIndex, monitorNamed, nameInput, ordered, orderSettled, parseState, recessAlpha, renameCommand, rowActions, browserProfileChoices, profileChoicesError, profileActions, profileCommand, score, stepAction, statusColors, tabActions, windowMotion, startsDrag, dropIndex, dragShift, moveRow, tabDragOffset, tabDropIndex, reorderTabs, sameTabs, tabCells, tabGaps, tabShifts } from "../Spaces.mjs"
+import { schemaPages, currentPage, pageAfter, atTop, LONG_CHOICE, readCounts, parseSchema, schemaValues, settingsItems, sameItems, isOn, nextFocus, firstFocus, leadIn, moveCursor, optionAt, cellLabel, gridColumns, toggled, settingArg, NONE, cursorIndex, EMPTY, fileUrl, filterIcons, gridMove, isGlyph, isImageIcon, isVersionError, needsUpdate, parseEmojis, parseGlyphs, parseManifestVersion, badgeColor, parseBarEntry, pluginSettings, sidebarSlot, widgetWidths, tabsSlot, expandPath, customModuleUrl, headerOnBar, numeralFor, publicSpace, publicSpaceRow, publicTab, publicTerminal, closeTabWarning, fairCap, barLook, DEFAULT_PALETTE, monogram, themePalette, ease, filterRows, windowRows, searchRows, combinesSearch, windowDetail, parseFlag, sameRows, gapLeft, parseWindows, changesWindows, sameWindows, windowsOf, findTab, focusedMonitor, initialIndex, monitorNamed, nameInput, ordered, orderSettled, parseState, recessAlpha, renameCommand, rowActions, browserProfileChoices, profileChoicesError, profileActions, profileCommand, score, stepAction, statusColors, tabActions, windowMotion, startsDrag, dropIndex, dragShift, moveRow, tabDragOffset, tabDropIndex, reorderTabs, sameTabs, tabCells, tabGaps, tabShifts } from "../Spaces.mjs"
 
 // A line of `space watch`, with a tab on each of two monitors.
 const line = (spaces, more) => JSON.stringify({ version: 2, space: "0.1.0", focused: "eDP-1", monitors: [
@@ -1112,4 +1112,21 @@ test("sets a space's profile by its folder, or the default with none", () => {
   const unknown = profileCommand("s2", "Default", "")
   assert.deepEqual(unknown.slice(3), ["sh", "s2", "Default"], "the folder, not the word, and no browser to record")
   assert.match(unknown[2], /meta rm .*browser\.profile_browser; .*meta set .*browser\.profile "\$2"/)
+})
+
+test("only window and workspace events call for a read of the windows", () => {
+  for (const name of ["openwindow", "closewindow", "movewindow", "movewindowv2", "windowtitle", "windowtitlev2", "renameworkspace", "createworkspace", "destroyworkspacev2"]) {
+    assert.equal(changesWindows(name), true, name)
+  }
+  for (const name of ["activewindow", "workspace", "focusedmon", "urgent", "toString", "", undefined, null]) {
+    assert.equal(changesWindows(name), false, String(name))
+  }
+})
+
+test("a read that found the same windows is the same list", () => {
+  const w = (title) => ({ address: "0x1", space: "s1", spaceLabel: "one", tab: "s1:1", slot: 1, class: "foot", title })
+  assert.equal(sameWindows([w("a")], [w("a")]), true)
+  assert.equal(sameWindows([w("a")], [w("b")]), false)
+  assert.equal(sameWindows([w("a")], []), false)
+  assert.equal(sameWindows([], []), true)
 })

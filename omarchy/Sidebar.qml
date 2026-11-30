@@ -54,10 +54,10 @@ Item {
   readonly property bool combinedSearch: Spaces.combinesSearch(root.searching, root.windowSearch, !!root.controller && root.controller.searchWindows)
   readonly property bool listsWindows: root.windowSearch || root.combinedSearch
   // Every window, as `space window ls --json` lists them (Spaces.parseWindows),
-  // read while a search lists windows and refreshed every couple of seconds
-  // for as long as it stays open.
+  // kept warm: read at start and again, after a short wait, whenever a window
+  // opens, closes, moves or is retitled (Hyprland's events) or `space watch`
+  // prints, so a search opens on a list that is already current. Nothing polls.
   property var windows: []
-  readonly property bool readsWindows: root.searching && root.listsWindows
   // The screen it expands on, or last expanded on.
   property var screen: null
   // Hyprland's window motion, read from `hyprctl animations -j`.
@@ -341,6 +341,7 @@ Item {
   }
 
   onNowChanged: {
+    root.queueWindowsRead()
     if (root.pendingOrder && Spaces.orderSettled(root.now.spaces, root.pendingOrder)) root.settleOrder()
     // An Enter pressed before there was a list, once all that follows from it
     // is in place.
@@ -374,26 +375,41 @@ Item {
     windowsProc.running = true
   }
 
-  // What was read stays after the search, so the list doesn't empty as the
-  // sidebar slides shut; the next search reads it afresh.
-  onReadsWindowsChanged: if (root.readsWindows) root.readWindows()
-
-  // Windows come, go and are retitled while you search: read them again.
+  // Asks for a read: it waits a moment, so a burst of events costs one. The
+  // wait isn't restarted by the events that come in it, so a title that
+  // changes without pause still reads about every wait.
+  function queueWindowsRead() {
+    if (!windowsWait.running) windowsWait.start()
+  }
   Timer {
-    interval: 2000
-    repeat: true
-    running: root.readsWindows
+    id: windowsWait
+    interval: 120
     onTriggered: root.readWindows()
   }
+
+  // Hyprland says when a window comes, goes, moves or is retitled, and when a
+  // workspace is renamed, made or removed (Spaces.changesWindows). `space
+  // watch` is the other trigger (onNowChanged).
+  Connections {
+    target: Hyprland
+    function onRawEvent(event) {
+      if (Spaces.changesWindows(event.name)) root.queueWindowsRead()
+    }
+  }
+
+  // A search opening reads once more, as a safety net: what shows is the warm
+  // list until it is in.
+  property bool readsWindows: root.searching && root.listsWindows
+  onReadsWindowsChanged: if (root.readsWindows) root.readWindows()
 
   Process {
     id: windowsProc
     command: ["space", "window", "ls", "--json"]
     stdout: StdioCollector {
       onStreamFinished: {
-        if (!root.readsWindows) return
         try {
-          root.windows = Spaces.parseWindows(text)
+          var next = Spaces.parseWindows(text)
+          if (!Spaces.sameWindows(root.windows, next)) root.windows = next
         } catch (e) {
           // What it says stands until the next read.
         }
@@ -402,7 +418,7 @@ Item {
     onExited: {
       if (!root.windowsReadAgain) return
       root.windowsReadAgain = false
-      if (root.readsWindows) windowsProc.running = true
+      windowsProc.running = true
     }
   }
 
@@ -524,6 +540,7 @@ Item {
 
   Component.onCompleted: {
     root.refreshShown()
+    root.queueWindowsRead()
     motionProc.running = true
     gapsProc.running = true
   }
