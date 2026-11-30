@@ -1109,5 +1109,7 @@ test("sets a space's profile by its folder, or the default with none", () => {
   assert.deepEqual(profileCommand("s1", "Profile 3", "google-chrome").slice(3), ["sh", "s1", "Profile 3", "google-chrome"])
   assert.match(profileCommand("s1", "Profile 3", "google-chrome")[2], /meta set .*browser\.profile_browser .*meta set .*browser\.profile "\$2"/)
   assert.match(profileCommand("s1", "", "x")[2], /meta rm .*browser\.profile; .*meta rm .*browser\.profile_browser/)
-  assert.deepEqual(profileCommand("s2", "Default", "").slice(5), ["Default", ""], "the folder, not the word")
+  const unknown = profileCommand("s2", "Default", "")
+  assert.deepEqual(unknown.slice(3), ["sh", "s2", "Default"], "the folder, not the word, and no browser to record")
+  assert.match(unknown[2], /meta rm .*browser\.profile_browser; .*meta set .*browser\.profile "\$2"/)
 })

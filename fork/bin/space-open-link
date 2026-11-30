@@ -113,6 +113,48 @@ def run(argv, env=None, timeout=10):
     return done.stdout if done.returncode == 0 else None
 
 
+def run_detached(argv, env=None, cwd=None, timeout=30):
+    """Runs a command with none of this process's ancestry: `space` tells where
+    a caller is by the terminal shell or window anywhere up its ancestors, which
+    for an app started from a terminal in one space and moved to another is the
+    wrong one. A double fork leaves it a child of init, so `SPACE_ID` is what
+    tells. Returns (exit code, stdout, stderr), or None."""
+    read, write = os.pipe()
+    middle = os.fork()
+    if middle == 0:
+        try:
+            os.close(read)
+            if os.fork() == 0:
+                os.setsid()
+                # Until the middle process is gone this is still its child.
+                for _ in range(500):
+                    if os.getppid() != middle:
+                        break
+                    time.sleep(0.01)
+                result = None
+                try:
+                    done = subprocess.run(
+                        argv, capture_output=True, text=True, timeout=timeout,
+                        env=env, cwd=cwd, stdin=subprocess.DEVNULL,
+                    )
+                    result = [done.returncode, done.stdout, done.stderr]
+                except (OSError, subprocess.SubprocessError):
+                    pass
+                with os.fdopen(write, "w") as f:
+                    f.write(json.dumps(result))
+                os._exit(0)
+        finally:
+            os._exit(0)
+    os.close(write)
+    os.waitpid(middle, 0)
+    with os.fdopen(read) as f:
+        text = f.read()
+    try:
+        return json.loads(text)
+    except ValueError:
+        return None
+
+
 def run_json(argv, env=None):
     out = run(argv, env)
     if out is None:
@@ -191,7 +233,11 @@ def caller_space(clients, window_space):
         if space:
             return space
     env = {k: v for k, v in os.environ.items() if k != "SPACE_ID"}
-    current = run_json(["space", "current", "--json"], env)
+    done = run_detached(["space", "current", "--json"], env)
+    try:
+        current = json.loads(done[1]) if done and done[0] == 0 else None
+    except ValueError:
+        current = None
     if isinstance(current, dict) and isinstance(current.get("space"), str):
         return current["space"]
     return None
@@ -795,21 +841,12 @@ def delegate(space, url, directory):
     and profile the space last had, else Omarchy's default browser."""
     argv = ["space", "browser"] + (["--", url] if url is not None else [])
     env = dict(os.environ, SPACE_ID=space)
-    try:
-        done = subprocess.run(
-            argv,
-            cwd=directory,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            timeout=30,
-        )
-        if done.returncode == 0:
-            return 0
-        sys.stderr.write(done.stderr.decode(errors="replace"))
-    except (OSError, subprocess.SubprocessError) as e:
-        sys.stderr.write(f"space-open-link: {e}\n")
+    # Detached, so `space browser` goes by SPACE_ID and not by the terminal
+    # this app was started from.
+    done = run_detached(argv, env, directory)
+    if done and done[0] == 0:
+        return 0
+    sys.stderr.write(done[2] if done else "space-open-link: can't run space browser\n")
     return omarchy_fallback(url, directory)
 
 

@@ -94,6 +94,15 @@ class Env:
             "space",
             f"""
 echo "space $* SPACE_ID=$SPACE_ID" >> {self.log}
+case "$1" in current|browser) (
+  p=$$; chain=""
+  while [ "$p" -gt 1 ]; do
+    chain="$chain $p"
+    stat=$(cat /proc/$p/stat) || break
+    rest=${{stat##*) }}; set -- $rest; p=$2
+  done
+  echo "chain:$chain" >> {self.log}-chain ) ;;
+esac
 case "$1 $2" in
   "window ls") cat {t}/windows.json ;;
   "current --json") cat {t}/current.json ;;
@@ -347,6 +356,30 @@ class Links(Base):
         e.run("https://example.com/")
         # s2 has no browser window: left to `space browser`, in s2.
         self.assertIn("space browser -- https://example.com/ SPACE_ID=s2", e.read("calls"))
+
+
+class Ancestry(Base):
+    def test_space_is_asked_from_outside_the_callers_ancestry(self):
+        e = self.env
+        # No window of the caller's own to go by, and no browser window:
+        # `space current` and `space browser` are asked, and must not have
+        # this app, nor the script, above them: a terminal up there would
+        # tell the space the app was started in, not the one it is in.
+        e.json("clients", [])
+        e.json("windows", {"windows": []})
+        e.json("current", {"space": "s2"})
+        e.json("ls", {"spaces": [{"id": "s2", "folder": e.home}]})
+        r = e.run("https://example.com/")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        calls = e.read("calls")
+        self.assertIn("space browser -- https://example.com/ SPACE_ID=s2", calls)
+        chains = [l for l in e.read("calls-chain").splitlines() if l]
+        self.assertEqual(len(chains), 2, chains)
+        for line in chains:
+            pids = [int(p) for p in line.split(":", 1)[1].split()]
+            self.assertNotIn(os.getpid(), pids, line)
+        # `space current` ran with the stale SPACE_ID taken off.
+        self.assertIn("space current --json SPACE_ID=\n", calls)
 
 
 class Hook(Base):

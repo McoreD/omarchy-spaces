@@ -86,6 +86,7 @@ main() {
   if [[ -f $state/omarchy-browser.desktop.orig || -f $state/omarchy-browser.desktop.none ]]; then
     local opener
     opener=$(command -v space-open-link || true)
+    [[ -n $opener ]] || { [[ -x $plugin/fork/bin/space-open-link ]] && opener=$plugin/fork/bin/space-open-link; }
     if [[ -z $opener ]] || ! "$opener" --unhook; then
       keep_state=1
     fi

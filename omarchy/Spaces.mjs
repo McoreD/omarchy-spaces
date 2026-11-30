@@ -419,7 +419,11 @@ export function profileCommand(space, folder, browser) {
   if (folder === "") {
     return ["sh", "-c", 'space meta rm --space "$1" browser.profile; space meta rm --space "$1" browser.profile_browser', "sh", space]
   }
-  return ["sh", "-c", 'space meta set --space "$1" browser.profile_browser "$3" && space meta set --space "$1" browser.profile "$2"', "sh", space, folder, browser || ""]
+  // With no browser known, none is recorded: the key goes, as it did before.
+  if (!browser) {
+    return ["sh", "-c", 'space meta rm --space "$1" browser.profile_browser; space meta set --space "$1" browser.profile "$2"', "sh", space, folder]
+  }
+  return ["sh", "-c", 'space meta set --space "$1" browser.profile_browser "$3" && space meta set --space "$1" browser.profile "$2"', "sh", space, folder, browser]
 }
 
 // A tab's right-click menu on the bar, of its monitor (`model`): name it, as
