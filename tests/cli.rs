@@ -5846,15 +5846,24 @@ fn a_new_space_runs_the_command_from_the_config_in_its_folder() {
     let here = alex.display();
     assert_eq!(hook_lines(&env, 1), [format!("s1|{here}|s1:1|{here}")]);
 
-    // You went to the new space, which is empty until the command opens a
-    // window, and no terminal was opened in its place.
+    // You went to the new space first, and no terminal was opened in its
+    // place. Hyprland ran the command, with its windows placed there.
     assert_eq!(env.active(), "s1:1");
     assert_eq!(env.launched(0), Vec::<String>::new());
+    let dispatched = env.dispatched();
+    let ran = dispatched
+        .iter()
+        .position(|d| d.contains("exec_cmd"))
+        .unwrap();
+    assert_eq!(
+        dispatched[ran - 1],
+        r#"hl.dsp.focus({ workspace = "name:s1:1" })"#
+    );
+    assert!(dispatched[ran].contains(r#"workspace = "name:s1:1 silent""#));
     let rows = env.ls_json();
     assert_eq!(rows[1]["id"], "s1");
     assert_eq!(rows[1]["active"], true);
     assert_eq!(rows[1]["folder"], here.to_string());
-    assert!(env.dispatched().iter().all(|d| !d.contains("exec_cmd")));
 }
 
 #[test]
@@ -5888,6 +5897,7 @@ fn a_command_after_new_wins_over_the_config_and_so_does_silent() {
     env.ok(&["new", alex.to_str().unwrap(), "--exec", "--", "htop"]);
     env.ok(&["new", alex.to_str().unwrap(), "--silent"]);
     assert_eq!(env.launched(3).len(), 3, "each opened its terminal");
+    thread::sleep(Duration::from_millis(300));
     assert_eq!(hook_lines(&env, 0), Vec::<String>::new());
 }
 
@@ -5915,13 +5925,14 @@ fn a_new_tab_runs_the_command_from_the_config_with_its_own_id() {
     assert_eq!(hook_lines(&env, 1), [format!("s1|{here}|s1:2|{here}")]);
     assert_eq!(env.active(), "s1:2");
     assert_eq!(env.launched(0), Vec::<String>::new());
-    assert_eq!(env.windows(), ["s1:1"], "empty until the command opens one");
 
-    // Its folder can be another's, and a command after it is the one that runs.
+    // Its folder can be another's, and a command after it is the one that
+    // runs: the hook doesn't run again.
     let other = env.dir("Projects/other");
     env.ok(&["tab", "new", "--dir", other.to_str().unwrap(), "--", "htop"]);
     assert_eq!(env.launched(1), [other.display().to_string()]);
-    assert_eq!(hook_lines(&env, 1).len(), 1);
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(hook_lines(&env, 0).len(), 1, "only the first ran the hook");
 }
 
 #[test]

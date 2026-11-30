@@ -210,6 +210,12 @@ pub fn new_tab_cmd(opts: NewTabOptions) -> Result<()> {
             remember(here.space(), left_at);
         }
         focus(&hypr, &space, key)?;
+        // Released as soon as it's live, though no window is on it yet. Two
+        // quick presses of new tab can then pick the same empty tab: the second
+        // reuses it (`allow_reuse_active`) and runs the command there again.
+        // That is what a second press does with an empty tab already, and
+        // keeping the tab reserved until a window shows up would hold up
+        // every tab after an empty one, so it is accepted.
         reserve::release(&paths::reserved_dir(), &workspace);
         None
     } else {
@@ -243,7 +249,14 @@ pub fn new_tab_cmd(opts: NewTabOptions) -> Result<()> {
         store.save()?;
     }
     if let Some(command) = &on_new {
-        run_on_new(command, &dir, &space, &name::tab_id(&space, key))?;
+        run_on_new(
+            &hypr,
+            command,
+            &dir,
+            &workspace,
+            &space,
+            &name::tab_id(&space, key),
+        )?;
     }
     if opts.json {
         let workspaces = hypr.workspaces().unwrap_or_default();

@@ -318,11 +318,23 @@ pub(super) fn opens_with(
     configured.filter(|_| given.is_empty() && !silent)
 }
 
-/// Runs what a new space or tab opens with, on its own, in the space's folder
-/// with `SPACE_ID`, `SPACE_DIR` and `SPACE_TAB` set. An empty command opens
-/// nothing: it is for an empty space or tab. The windows it opens show up
-/// where you are, which is the space or tab, as you went there first.
-pub(super) fn run_on_new(command: &str, dir: &Path, space: &str, tab: &str) -> Result<()> {
+/// Runs what a new space or tab opens with, in the space's folder with
+/// `SPACE_ID`, `SPACE_DIR` (the folder it opens in) and `SPACE_TAB` set. An
+/// empty command opens nothing: it is for an empty space or tab.
+///
+/// You are on `workspace` by now, so it is live and saved. Hyprland runs the
+/// command, with an exec rule that places the windows it starts itself on
+/// `workspace`, even if you leave at once, and it is the command's parent, so
+/// nothing waits for its output. Without exec rules, it is run on its own, and
+/// its windows open where you are.
+pub(super) fn run_on_new(
+    hypr: &Hypr,
+    command: &str,
+    dir: &Path,
+    workspace: &str,
+    space: &str,
+    tab: &str,
+) -> Result<()> {
     if command.trim().is_empty() {
         return Ok(());
     }
@@ -332,7 +344,21 @@ pub(super) fn run_on_new(command: &str, dir: &Path, space: &str, tab: &str) -> R
         (context::SPACE_DIR_ENV, here.as_ref()),
         (context::SPACE_TAB_ENV, tab),
     ];
-    terminal::launch_env(command, dir, &env)
+    // A shell of its own, so that a `&` in the command doesn't leave the
+    // folder and the variables behind.
+    let run = terminal::command_in(
+        &format!("exec sh -c {}", terminal::shell_quote(command)),
+        dir,
+        &env,
+    );
+    let on = hypr::selector_for(&hypr.workspaces().unwrap_or_default(), workspace);
+    if hypr
+        .dispatch(&hypr::exec_on(&run, &format!("{on} silent")))
+        .is_err()
+    {
+        terminal::launch_env(command, dir, &env)?;
+    }
+    Ok(())
 }
 
 /// Opens a terminal in `dir` on `workspace` (a space's tab) while you stay

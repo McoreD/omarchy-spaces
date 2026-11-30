@@ -125,7 +125,14 @@ pub fn new(opts: NewOptions) -> Result<()> {
     store.save()?;
     drop(store);
     if let Some(command) = &on_new {
-        run_on_new(command, &dir, &id, &name::tab_id(&id, first))?;
+        run_on_new(
+            &hypr,
+            command,
+            &dir,
+            &workspace,
+            &id,
+            &name::tab_id(&id, first),
+        )?;
     }
     if opts.json {
         let mut out = std::io::stdout().lock();
