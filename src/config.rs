@@ -23,6 +23,23 @@ pub struct Config {
     pub restore: Restore,
     /// The sounds when an agent needs you (`sound.rs`).
     pub sounds: Sounds,
+    /// What a new space opens with (`space new`).
+    pub new_space: OnNew,
+    /// What a new tab opens with (`space tab new`).
+    pub new_tab: OnNew,
+    #[serde(flatten)]
+    unknown: Unknown,
+}
+
+/// `[new_space]` and `[new_tab]`: a command to run in place of the terminal
+/// that a new space or tab opens with.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct OnNew {
+    /// `None` opens the terminal as always. A command is run by `sh -c` in the
+    /// space's folder, with `SPACE_ID`, `SPACE_DIR` and `SPACE_TAB` set, and
+    /// `""` opens nothing at all, an empty space or tab.
+    pub command: Option<String>,
     #[serde(flatten)]
     unknown: Unknown,
 }
@@ -106,6 +123,8 @@ impl Config {
             ("", &self.unknown),
             ("restore.", &self.restore.unknown),
             ("sounds.", &self.sounds.unknown),
+            ("new_space.", &self.new_space.unknown),
+            ("new_tab.", &self.new_tab.unknown),
         ]
         .into_iter()
         .flat_map(|(table, unknown)| unknown.keys().map(move |key| format!("{table}{key}")))
@@ -152,6 +171,33 @@ mod tests {
         assert!(sounds.enabled);
         assert_eq!(sounds.done.as_deref(), Some("~/ding.oga"));
         assert_eq!(sounds.waiting, None);
+    }
+
+    #[test]
+    fn reads_what_a_new_space_or_tab_opens_with() {
+        let config = read("").unwrap();
+        assert_eq!(config.new_space.command, None, "unset opens the terminal");
+        assert_eq!(config.new_tab.command, None);
+
+        let config = read(
+            "[new_space]\ncommand = \"space terminal -- claude\"\n\
+             [new_tab]\ncommand = \"\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            config.new_space.command.as_deref(),
+            Some("space terminal -- claude")
+        );
+        assert_eq!(
+            config.new_tab.command.as_deref(),
+            Some(""),
+            "empty is not unset"
+        );
+
+        let config = read("[new_tab]\ncmd = \"x\"\n").unwrap();
+        assert_eq!(config.new_tab.command, None);
+        assert_eq!(config.unknown(), ["new_tab.cmd"]);
+        assert!(read("[new_space]\ncommand = 3\n").is_err());
     }
 
     #[test]

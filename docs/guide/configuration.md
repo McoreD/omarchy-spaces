@@ -12,11 +12,42 @@ browsers = true   # with your browser's windows; false also stops saving the pag
 enabled = false   # play a sound when an agent starts waiting for you, or finishes while you aren't looking
 # done = "~/ding.oga"      # your own sounds, in place of the ones it comes with;
 # waiting = "~/dong.oga"   # a relative path is from the config's folder
+
+# [new_space]
+# command = "..."   # what a new space opens with, in place of its terminal; see below
+
+# [new_tab]
+# command = "..."   # the same for a new tab
 ```
 
 Changes count at once. A setting Spaces doesn't know gets a warning, and the others still count.
 
 See [Restoring your spaces](restore.md) and [Agent status](agent-status.md) for what these do.
+
+## What a new space or tab opens with
+
+A new space opens with a terminal in its folder, and so does a new tab. To open something else, give the command to run in `[new_space]` and `[new_tab]`:
+
+```toml
+[new_space]
+command = "space terminal -- claude"
+# command = ""                                              # an empty space
+# command = "uwsm-app -- folio \"$SPACE_DIR\" & space terminal -- claude"
+# command = "~/.config/omarchy-spaces/new-space.sh"         # a layout for each project
+
+[new_tab]
+command = "~/.config/omarchy-spaces/new-tab.sh"
+```
+
+Spaces goes to the new space or tab first, then runs the command with `sh -c`, on its own, so that the key you pressed isn't held up by it. It runs in the space's folder with these set:
+
+- `SPACE_ID`: the space, as `space ls` shows it
+- `SPACE_DIR`: its folder
+- `SPACE_TAB`: the new tab's id, such as `s1:2`
+
+What the command opens shows up where you are, which is the new space or tab, so it can be made of the other `space` commands, such as `space terminal`, `space tab new` and `space meta set`. `""` runs nothing and leaves the space or tab empty: it stays for as long as you are on it, and goes when you leave without opening a window in it.
+
+A setting you leave out keeps the terminal. A command of your own, as in `space new -- htop`, wins over the setting, and so does `--silent`: a space or tab with no window in it can't be opened in the background. Home's tabs stay as they are, empty.
 
 ## Terminal
 

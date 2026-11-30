@@ -11,9 +11,10 @@ use serde::Serialize;
 use super::space::{neighbour, switch};
 use super::{
     SpaceTarget, focus, focus_with, forget, fresh_key, hold_tabs, live_selector, moved,
-    open_terminal_then, remember, resolve_dir, session_selector, session_workspace, take_turn,
-    target_space,
+    open_terminal_then, opens_with, remember, resolve_dir, run_on_new, session_selector,
+    session_workspace, take_turn, target_space,
 };
+use crate::config::Config;
 use crate::context;
 use crate::hypr::{self, Hypr};
 use crate::layout;
@@ -195,26 +196,44 @@ pub fn new_tab_cmd(opts: NewTabOptions) -> Result<()> {
         Ok((space.clone(), new_tab_in(&strip, taken)?))
     })?;
     let workspace = name::workspace_name(&space, key);
-    let env = [(context::SPACE_ID_ENV, space.as_str())];
-    let window = open_terminal_then(
-        &hypr,
-        &dir,
-        &workspace,
-        &env,
+    // `[new_tab]`: a command in place of the terminal. Nothing opens a window
+    // until it does, so you go to the tab first, empty until then.
+    let on_new = opens_with(
+        Config::load_or_default().new_tab.command,
         &opts.command,
-        opts.exec,
-        || {
-            if opts.silent {
-                return Ok(());
-            }
-            if here.space() != space
-                && let Some(left_at) = here.key()
-            {
-                remember(here.space(), left_at);
-            }
-            focus(&hypr, &space, key)
-        },
-    )?;
+        opts.silent,
+    );
+    let window = if on_new.is_some() {
+        if here.space() != space
+            && let Some(left_at) = here.key()
+        {
+            remember(here.space(), left_at);
+        }
+        focus(&hypr, &space, key)?;
+        reserve::release(&paths::reserved_dir(), &workspace);
+        None
+    } else {
+        let env = [(context::SPACE_ID_ENV, space.as_str())];
+        open_terminal_then(
+            &hypr,
+            &dir,
+            &workspace,
+            &env,
+            &opts.command,
+            opts.exec,
+            || {
+                if opts.silent {
+                    return Ok(());
+                }
+                if here.space() != space
+                    && let Some(left_at) = here.key()
+                {
+                    remember(here.space(), left_at);
+                }
+                focus(&hypr, &space, key)
+            },
+        )?
+    };
     if !opts.silent {
         remember(&space, key);
     }
@@ -222,6 +241,9 @@ pub fn new_tab_cmd(opts: NewTabOptions) -> Result<()> {
         let mut store = Store::lock(&paths::state_dir())?;
         store.entry(&space).tabs.insert(key, name);
         store.save()?;
+    }
+    if let Some(command) = &on_new {
+        run_on_new(command, &dir, &space, &name::tab_id(&space, key))?;
     }
     if opts.json {
         let workspaces = hypr.workspaces().unwrap_or_default();

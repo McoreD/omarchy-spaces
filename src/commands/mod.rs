@@ -306,6 +306,35 @@ pub(crate) fn fresh_space(hypr: &Hypr, key: u8, had: Option<&str>) -> Result<Str
     Ok(id)
 }
 
+/// The command from `[new_space]` or `[new_tab]` to open a new space or tab
+/// with, in place of the terminal. A command of your own (`-- <cmd...>`, so
+/// `--exec` too) wins over it, and so does `--silent`: a space or tab with no
+/// window yet only lasts while you are on it, so it has to be gone to.
+pub(super) fn opens_with(
+    configured: Option<String>,
+    given: &[String],
+    silent: bool,
+) -> Option<String> {
+    configured.filter(|_| given.is_empty() && !silent)
+}
+
+/// Runs what a new space or tab opens with, on its own, in the space's folder
+/// with `SPACE_ID`, `SPACE_DIR` and `SPACE_TAB` set. An empty command opens
+/// nothing: it is for an empty space or tab. The windows it opens show up
+/// where you are, which is the space or tab, as you went there first.
+pub(super) fn run_on_new(command: &str, dir: &Path, space: &str, tab: &str) -> Result<()> {
+    if command.trim().is_empty() {
+        return Ok(());
+    }
+    let here = dir.to_string_lossy();
+    let env = [
+        (context::SPACE_ID_ENV, space),
+        (context::SPACE_DIR_ENV, here.as_ref()),
+        (context::SPACE_TAB_ENV, tab),
+    ];
+    terminal::launch_env(command, dir, &env)
+}
+
 /// Opens a terminal in `dir` on `workspace` (a space's tab) while you stay
 /// where you are, then goes there with `arrive` once its window is up, so you
 /// never see the tab empty. Hyprland places it by an exec rule, which follows

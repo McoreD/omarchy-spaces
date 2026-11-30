@@ -23,6 +23,8 @@ A space left out is the one the command is run from (see [Where a command acts](
 
 `space new` takes `--name <name>` to name the space right away, `--silent` to open it without going there, `--json` to print its id, and `-- <cmd...>` to run a command in its terminal (returning to your shell when it exits, or closing the terminal on exit when `--exec` is also set).
 
+Given no `-- <cmd...>` and not `--silent`, `space new` runs the `[new_space]` command from the [config](configuration.md#what-a-new-space-or-tab-opens-with) in place of the terminal, if you set one. `space tab new` does the same with `[new_tab]`. The command has `SPACE_ID`, `SPACE_DIR` and `SPACE_TAB` set.
+
 ## Tabs
 
 ```sh
