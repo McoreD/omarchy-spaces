@@ -18,10 +18,9 @@ const NO_MONITOR = { name: "", space: "", tab: "", style: "browser", refresh: 0,
 //             bar does: [{ id, slot, label, named,
 //             status, windows, active }], slot 0 for no number
 //   spaces:   the rows, in the sidebar's order, each with whether it is kept
-//             when it's empty (`kept`, with `tabs.style` "omarchy"), and the
-//             windows it has:
-//             clients: [{ address, tab, slot, class, title }], tab "" and slot
-//             0 for a workspace without a number
+//             when it's empty (`kept`, with `tabs.style` "omarchy"). Their
+//             windows are not in it: the searches read them from
+//             `space window ls --json` (`parseWindows`)
 export function parseState(text) {
   let state
   try {
@@ -78,7 +77,6 @@ export function parseState(text) {
         leftAt: number(row.left_at),
         status: status(row.status),
         terminals: parseTerminals(row.terminals),
-        clients: parseClients(row.clients),
       })),
   }
 }
@@ -101,17 +99,38 @@ function parseTerminals(list) {
     }))
 }
 
-function parseClients(list) {
-  if (!Array.isArray(list)) return []
-  return list
-    .filter((c) => c && typeof c.address === "string" && c.address !== "")
-    .map((c) => ({
-      address: c.address,
-      tab: typeof c.tab === "string" ? c.tab : "",
-      slot: number(c.slot),
-      class: typeof c.class === "string" ? c.class : "",
-      title: typeof c.title === "string" ? c.title : "",
-    }))
+// The windows `space window ls --json` printed, as the searches use them:
+// [{ address, space, spaceLabel, tab, slot, class, title }], tab "" and slot 0
+// for a window on a workspace without a number, in the order it gave (the
+// spaces', then each space's windows). Throws on something else.
+export function parseWindows(text) {
+  let data
+  try {
+    data = JSON.parse(String(text || ""))
+  } catch (e) {
+    throw new Error("space window ls printed something unexpected")
+  }
+  if (!data || typeof data !== "object" || !Array.isArray(data.windows)) {
+    throw new Error("space window ls printed something unexpected")
+  }
+  return data.windows
+    .filter(function(w) { return w && typeof w.address === "string" && w.address !== "" && typeof w.space === "string" })
+    .map(function(w) {
+      return {
+        address: w.address,
+        space: w.space,
+        spaceLabel: typeof w.space_label === "string" ? w.space_label : w.space,
+        tab: typeof w.tab === "string" ? w.tab : "",
+        slot: number(w.slot),
+        class: typeof w.class === "string" ? w.class : "",
+        title: typeof w.title === "string" ? w.title : "",
+      }
+    })
+}
+
+// The windows (`parseWindows`) that are in a space, in their order.
+export function windowsOf(windows, space) {
+  return (Array.isArray(windows) ? windows : []).filter(function(w) { return w.space === space })
 }
 
 function versionError(message) {
@@ -223,12 +242,11 @@ export function filterRows(rows, query) {
 // which space it is in. Its id is made of its address alone: a title that
 // changes (browsers retitle all the time) is the same item, so the cursor
 // stays on it. With no query, every window, in that order.
-export function windowRows(rows, query) {
+export function windowRows(rows, windows, query) {
   const q = String(query || "").trim()
   const found = []
   rows.forEach((row, index) => {
-    const clients = Array.isArray(row.clients) ? row.clients : []
-    clients.forEach((client, at) => {
+    windowsOf(windows, row.id).forEach((client, at) => {
       const matched = q ? Math.max(score(q, client.title), score(q, client.class)) : 0
       if (matched < 0) return
       found.push({ row, client, index, at, matched })
@@ -282,19 +300,19 @@ export function windowDetail(item, withSpace) {
 // of the spaces. A space whose name doesn't match is listed for its windows
 // alone. Windows are items as in `windowRows`. With no query, the rows as
 // `filterRows` has them, and no windows.
-export function searchRows(rows, query) {
+export function searchRows(rows, windows, query) {
   const q = String(query || "").trim()
   if (!q) return rows.slice()
   const named = []
   const viaWindow = []
   rows.forEach((row, index) => {
-    const windows = (Array.isArray(row.clients) ? row.clients : [])
+    const matching = windowsOf(windows, row.id)
       .map((client, at) => ({ client, at, score: Math.max(score(q, client.title), score(q, client.class)) }))
       .filter((entry) => entry.score >= 0)
       .sort((a, b) => b.score - a.score || a.at - b.at)
     const byName = score(q, row.label)
-    if (byName >= 0) named.push({ row, index, best: byName, windows })
-    else if (windows.length > 0) viaWindow.push({ row, index, best: windows[0].score, windows })
+    if (byName >= 0) named.push({ row, index, best: byName, windows: matching })
+    else if (matching.length > 0) viaWindow.push({ row, index, best: matching[0].score, windows: matching })
   })
   const order = (a, b) => b.best - a.best || a.index - b.index
   const out = []
@@ -305,18 +323,9 @@ export function searchRows(rows, query) {
   return out
 }
 
-// Whether two lists of what the sidebar shows would look the same. A row's
-// windows are left out: they matter only once a window search lists them, and
-// then they are items of their own. So a window retitled while you search
-// spaces, or aren't searching, leaves the list as it is.
+// Whether two lists of what the sidebar shows would look the same.
 export function sameRows(a, b) {
-  // Only the rows' own `clients`: a key of that name in their metadata is theirs.
-  const plain = (items) => JSON.stringify(items.map((item) => {
-    const copy = Object.assign({}, item)
-    delete copy.clients
-    return copy
-  }))
-  return plain(a) === plain(b)
+  return JSON.stringify(a) === JSON.stringify(b)
 }
 
 // A row's right-click menu: which actions apply, and why not when one

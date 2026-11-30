@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 
-import { schemaPages, currentPage, pageAfter, atTop, LONG_CHOICE, readCounts, parseSchema, schemaValues, settingsItems, sameItems, isOn, nextFocus, firstFocus, leadIn, moveCursor, optionAt, cellLabel, gridColumns, toggled, settingArg, NONE, cursorIndex, EMPTY, fileUrl, filterIcons, gridMove, isGlyph, isImageIcon, isVersionError, needsUpdate, parseEmojis, parseGlyphs, parseManifestVersion, badgeColor, parseBarEntry, pluginSettings, sidebarSlot, widgetWidths, tabsSlot, expandPath, customModuleUrl, headerOnBar, numeralFor, publicSpace, publicSpaceRow, publicTab, publicTerminal, closeTabWarning, fairCap, barLook, DEFAULT_PALETTE, monogram, themePalette, ease, filterRows, windowRows, searchRows, combinesSearch, windowDetail, parseFlag, sameRows, gapLeft, findTab, focusedMonitor, initialIndex, monitorNamed, nameInput, ordered, orderSettled, parseState, recessAlpha, renameCommand, rowActions, browserProfileChoices, profileChoicesError, profileActions, profileCommand, score, stepAction, statusColors, tabActions, windowMotion, startsDrag, dropIndex, dragShift, moveRow, tabDragOffset, tabDropIndex, reorderTabs, sameTabs, tabCells, tabGaps, tabShifts } from "../Spaces.mjs"
+import { schemaPages, currentPage, pageAfter, atTop, LONG_CHOICE, readCounts, parseSchema, schemaValues, settingsItems, sameItems, isOn, nextFocus, firstFocus, leadIn, moveCursor, optionAt, cellLabel, gridColumns, toggled, settingArg, NONE, cursorIndex, EMPTY, fileUrl, filterIcons, gridMove, isGlyph, isImageIcon, isVersionError, needsUpdate, parseEmojis, parseGlyphs, parseManifestVersion, badgeColor, parseBarEntry, pluginSettings, sidebarSlot, widgetWidths, tabsSlot, expandPath, customModuleUrl, headerOnBar, numeralFor, publicSpace, publicSpaceRow, publicTab, publicTerminal, closeTabWarning, fairCap, barLook, DEFAULT_PALETTE, monogram, themePalette, ease, filterRows, windowRows, searchRows, combinesSearch, windowDetail, parseFlag, sameRows, gapLeft, parseWindows, windowsOf, findTab, focusedMonitor, initialIndex, monitorNamed, nameInput, ordered, orderSettled, parseState, recessAlpha, renameCommand, rowActions, browserProfileChoices, profileChoicesError, profileActions, profileCommand, score, stepAction, statusColors, tabActions, windowMotion, startsDrag, dropIndex, dragShift, moveRow, tabDragOffset, tabDropIndex, reorderTabs, sameTabs, tabCells, tabGaps, tabShifts } from "../Spaces.mjs"
 
 // A line of `space watch`, with a tab on each of two monitors.
 const line = (spaces, more) => JSON.stringify({ version: 2, space: "0.1.0", focused: "eDP-1", monitors: [
@@ -30,7 +30,7 @@ test("parses a line of space watch", () => {
   assert.deepEqual(state.monitors.map((m) => [m.name, m.space, m.tab, m.refresh, m.tiled]), [["eDP-1", "s1", "s1:2", 120, true], ["DP-1", "s1", "s1:11", 60, false]])
   const rows = state.spaces
   assert.equal(rows.length, 4)
-  assert.deepEqual(rows[0], { id: "home", label: "home", named: false, icon: "", browserProfile: "", browserProfileBrowser: "", folder: "", meta: {}, active: false, windows: 4, kept: false, leftAt: 1000, status: "", terminals: [], clients: [] })
+  assert.deepEqual(rows[0], { id: "home", label: "home", named: false, icon: "", browserProfile: "", browserProfileBrowser: "", folder: "", meta: {}, active: false, windows: 4, kept: false, leftAt: 1000, status: "", terminals: [] })
   assert.equal(rows[3].windows, -1, "no count without Hyprland")
   assert.equal(rows[3].named, true)
   assert.deepEqual(rowsOf([{ label: "x" }]), [], "rows without an id are dropped")
@@ -116,37 +116,39 @@ test("filters and ranks, keeping the list order with no query", () => {
   assert.deepEqual(names("qq"), [])
 })
 
-const withWindows = () => {
-  const windows = {
-    home: [{ address: "0x1", tab: "home:2", slot: 2, class: "obsidian", title: "Notes" }],
-    s1: [
-      { address: "0x2", tab: "s1:1", slot: 1, class: "foot", title: "build log" },
-      { address: "0x3", tab: "s1:2", slot: 2, class: "antigravity", title: "Antigravity - plan" },
-    ],
-    s2: [{ address: "0x4", class: "firefox", title: "antigravity docs" }],
-    s3: [{ address: "0x5", tab: "s3:1", slot: 1, class: "foot", title: "zsh" }],
-  }
-  const spaces = ["home", "s1", "s2", "s3"].map((id) => ({ id, label: { home: "home", s1: "ren", s2: "Mail", s3: "antigravity-fork" }[id], clients: windows[id] }))
-  return rowsOf(spaces)
-}
+// A window as `space window ls --json` prints it.
+const upstream = (space, label, address, cls, title, tab, slot) => ({
+  address, space, space_label: label, tab: tab || null, slot: slot || null, monitor: "eDP-1", class: cls, title, focused: false,
+})
+const listing = (windows) => JSON.stringify({ version: 2, windows })
+const windowsFrom = (windows) => parseWindows(listing(windows))
 
-test("reads each space's windows, ignoring what isn't one", () => {
-  const rows = rowsOf([
-    { id: "s1", clients: [{ address: "0x2", tab: "s1:1", slot: 1, class: "foot", title: "x" }, { title: "no address" }, null, { address: "0x3" }] },
-    { id: "s2", clients: "nope" },
-    { id: "s3" },
-  ])
-  assert.deepEqual(rows[0].clients, [
-    { address: "0x2", tab: "s1:1", slot: 1, class: "foot", title: "x" },
-    { address: "0x3", tab: "", slot: 0, class: "", title: "" },
-  ])
-  assert.deepEqual(rows[1].clients, [])
-  assert.deepEqual(rows[2].clients, [])
+const withWindows = () => rowsOf(["home", "s1", "s2", "s3"].map((id) => ({ id, label: { home: "home", s1: "ren", s2: "Mail", s3: "antigravity-fork" }[id] })))
+const WINDOWS = windowsFrom([
+  upstream("home", "home", "0x1", "obsidian", "Notes", "home:2", 2),
+  upstream("s1", "ren", "0x2", "foot", "build log", "s1:1", 1),
+  upstream("s1", "ren", "0x3", "antigravity", "Antigravity - plan", "s1:2", 2),
+  upstream("s2", "Mail", "0x4", "firefox", "antigravity docs"),
+  upstream("s3", "antigravity-fork", "0x5", "foot", "zsh", "s3:1", 1),
+])
+
+test("maps space window ls --json to the windows the search uses", () => {
+  assert.deepEqual(WINDOWS[2], { address: "0x3", space: "s1", spaceLabel: "ren", tab: "s1:2", slot: 2, class: "antigravity", title: "Antigravity - plan" })
+  assert.deepEqual(WINDOWS[3], { address: "0x4", space: "s2", spaceLabel: "Mail", tab: "", slot: 0, class: "firefox", title: "antigravity docs" }, "no tab: none, slot 0")
+  const odd = parseWindows(listing([{ address: "0x2", space: "s1", tab: "s1:1", slot: 1, class: "foot", title: "x" }, { title: "no address" }, null, { address: "0x3" }, { address: "0x4", space: "s1" }]))
+  assert.deepEqual(odd.map((w) => w.address), ["0x2", "0x4"], "what isn't a window is dropped")
+  assert.equal(odd[0].spaceLabel, "s1", "no label: the id")
+  assert.deepEqual(windowsOf(WINDOWS, "s1").map((w) => w.address), ["0x2", "0x3"])
+  assert.deepEqual(windowsOf(null, "s1"), [])
+  assert.throws(() => parseWindows("nope"))
+  assert.throws(() => parseWindows("[]"))
+  assert.throws(() => parseWindows(""))
+  assert.deepEqual(parseWindows(listing([])), [])
 })
 
 test("a window search lists the windows whose title or app matches, not spaces", () => {
   const rows = withWindows()
-  const shown = (query) => windowRows(rows, query).map((item) => item.title)
+  const shown = (query) => windowRows(rows, WINDOWS, query).map((item) => item.title)
   // By title, case-insensitively, and by app.
   assert.deepEqual(shown("build"), ["build log"])
   assert.deepEqual(shown("OBSIDIAN"), ["Notes"])
@@ -155,48 +157,42 @@ test("a window search lists the windows whose title or app matches, not spaces",
   // A space's own name is no match: its windows have to say it.
   assert.deepEqual(shown("ren"), [])
   assert.deepEqual(shown("fork"), [])
-  assert.ok(windowRows(rows, "antigravity").every((item) => item.window === true))
+  assert.ok(windowRows(rows, WINDOWS, "antigravity").every((item) => item.window === true))
 })
 
 test("a window search with nothing typed lists every window, in the spaces' order", () => {
   const rows = withWindows()
   const all = ["Notes", "build log", "Antigravity - plan", "antigravity docs", "zsh"]
-  assert.deepEqual(windowRows(rows, "").map((item) => item.title), all)
-  assert.deepEqual(windowRows(rows, "  ").map((item) => item.title), all)
-  assert.deepEqual(windowRows([], "x"), [])
+  assert.deepEqual(windowRows(rows, WINDOWS, "").map((item) => item.title), all)
+  assert.deepEqual(windowRows(rows, WINDOWS, "  ").map((item) => item.title), all)
+  assert.deepEqual(windowRows([], [], "x"), [])
 })
 
 test("windows are ordered by their own score, then by their space and their place in it", () => {
   const rows = withWindows()
   // An app that starts with the query beats a title that has it later; the
   // two that score the same stay in the spaces' order.
-  assert.deepEqual(windowRows(rows, "antigravity").map((item) => item.address), ["0x3", "0x4"])
-  const two = rowsOf([
-    { id: "s1", label: "x", clients: [
-      { address: "0xa", class: "foot", title: "a build log" },
-      { address: "0xb", class: "foot", title: "build" },
-      { address: "0xc", class: "foot", title: "my build" },
-    ] },
-    { id: "s2", label: "y", clients: [{ address: "0xd", class: "foot", title: "build" }] },
+  assert.deepEqual(windowRows(rows, WINDOWS, "antigravity").map((item) => item.address), ["0x3", "0x4"])
+  const two = rowsOf([{ id: "s1", label: "x" }, { id: "s2", label: "y" }])
+  const twoWindows = windowsFrom([
+    upstream("s1", "x", "0xa", "foot", "a build log"),
+    upstream("s1", "x", "0xb", "foot", "build"),
+    upstream("s1", "x", "0xc", "foot", "my build"),
+    upstream("s2", "y", "0xd", "foot", "build"),
   ])
   // A prefix first (the shorter first: the better match), then the earlier
   // substring; of two alike the earlier space's.
-  assert.deepEqual(windowRows(two, "build").map((item) => item.address), ["0xb", "0xd", "0xa", "0xc"])
+  assert.deepEqual(windowRows(two, twoWindows, "build").map((item) => item.address), ["0xb", "0xd", "0xa", "0xc"])
   // The window that matches better beats a window of an earlier space.
-  const later = rowsOf([
-    { id: "s1", label: "x", clients: [{ address: "0x1", class: "foot", title: "my build" }] },
-    { id: "s2", label: "y", clients: [{ address: "0x2", class: "foot", title: "build" }] },
-  ])
-  assert.deepEqual(windowRows(later, "build").map((item) => item.address), ["0x2", "0x1"])
+  const laterWindows = windowsFrom([upstream("s1", "x", "0x1", "foot", "my build"), upstream("s2", "y", "0x2", "foot", "build")])
+  assert.deepEqual(windowRows(two, laterWindows, "build").map((item) => item.address), ["0x2", "0x1"])
 })
 
 test("a window is an item by its address, so a new title keeps the cursor on it", () => {
   const rows = withWindows()
-  const before = windowRows(rows, "antigravity")
-  const retitled = rows.map((row) => row.id === "s1"
-    ? { ...row, clients: row.clients.map((c) => c.address === "0x3" ? { ...c, title: "Antigravity - review" } : c) }
-    : row)
-  const after = windowRows(retitled, "antigravity")
+  const before = windowRows(rows, WINDOWS, "antigravity")
+  const retitled = WINDOWS.map((c) => c.address === "0x3" ? { ...c, title: "Antigravity - review" } : c)
+  const after = windowRows(rows, retitled, "antigravity")
   const item = (items) => items.find((i) => i.address === "0x3")
   assert.equal(item(before).id, "window:0x3")
   assert.equal(item(after).id, "window:0x3")
@@ -207,17 +203,17 @@ test("a window is an item by its address, so a new title keeps the cursor on it"
   // The picked window goes when it stops matching: the cursor starts over.
   assert.equal(cursorIndex(after.filter((i) => i.id !== picked), "antigravity", picked), 0)
   // With nothing typed it starts on the first window, none having been left.
-  assert.equal(cursorIndex(windowRows(rows, ""), "", ""), 0)
+  assert.equal(cursorIndex(windowRows(rows, WINDOWS, ""), "", ""), 0)
 })
 
 test("a window carries what the list shows, and where to focus it", () => {
-  const item = windowRows(withWindows(), "plan")[0]
+  const item = windowRows(withWindows(), WINDOWS, "plan")[0]
   assert.deepEqual(item, {
     id: "window:0x3", window: true, space: "s1", spaceLabel: "ren", address: "0x3", tab: "s1:2", slot: 2,
     title: "Antigravity - plan", app: "antigravity", label: "Antigravity - plan", icon: "", active: false, leftAt: 0, status: "",
   })
   // Without a title, its app is what it is called; without a tab, it has none.
-  const bare = windowRows(rowsOf([{ id: "home", label: "home", clients: [{ address: "0x9", class: "chat", title: "" }] }]), "chat")[0]
+  const bare = windowRows(rowsOf([{ id: "home", label: "home" }]), windowsFrom([upstream("home", "home", "0x9", "chat", "")]), "chat")[0]
   assert.equal(bare.label, "chat")
   assert.equal(bare.tab, "")
   assert.equal(bare.slot, 0)
@@ -226,44 +222,38 @@ test("a window carries what the list shows, and where to focus it", () => {
 
 test("the list only changes when what it shows does", () => {
   const rows = withWindows()
-  const retitled = rows.map((row) => ({ ...row, clients: row.clients.map((c) => ({ ...c, title: c.title + "!" })) }))
-  assert.equal(sameRows(filterRows(rows, ""), filterRows(retitled, "")), true, "a space search doesn't list windows")
-  assert.equal(sameRows(windowRows(rows, "antigravity"), windowRows(retitled, "antigravity")), false)
+  const retitled = WINDOWS.map((c) => ({ ...c, title: c.title + "!" }))
+  assert.equal(sameRows(filterRows(rows, ""), filterRows(rows, "")), true, "a space search doesn't list windows")
+  assert.equal(sameRows(windowRows(rows, WINDOWS, "antigravity"), windowRows(rows, retitled, "antigravity")), false)
   assert.equal(sameRows(filterRows(rows, ""), filterRows(rows.map((r) => ({ ...r, label: r.label + "2" })), "")), false)
-  // A `clients` key in a space's own metadata is its own, and does show.
-  const meta = (value) => rows.map((r) => ({ ...r, meta: { clients: value } }))
-  assert.equal(sameRows(filterRows(meta(1), ""), filterRows(meta(1), "")), true)
-  assert.equal(sameRows(filterRows(meta(1), ""), filterRows(meta(2), "")), false)
 })
 
 test("a combined search puts spaces whose name matches above those matched only by a window", () => {
   const rows = withWindows()
   // s3's name matches; s1 and s2 only have windows that do. The window of s1
   // is an app match (a prefix), better than s2's title, but the name wins.
-  const shown = searchRows(rows, "antigravity")
+  const shown = searchRows(rows, WINDOWS, "antigravity")
   assert.deepEqual(shown.map((item) => item.id), ["s3", "s1", "window:0x3", "s2", "window:0x4"])
   assert.equal(shown[0].window, undefined, "a space is a row of its own")
   assert.equal(shown[2].window, true)
   assert.equal(shown[2].space, "s1")
   // A weak name match (letters in order) still beats a perfect window match.
-  const weak = rowsOf([
-    { id: "a", label: "x", clients: [{ address: "0x1", class: "foot", title: "build" }] },
-    { id: "b", label: "bxuxild", clients: [] },
-  ])
-  assert.deepEqual(searchRows(weak, "build").map((item) => item.id), ["b", "a", "window:0x1"])
+  const weak = rowsOf([{ id: "a", label: "x" }, { id: "b", label: "bxuxild" }])
+  assert.deepEqual(searchRows(weak, windowsFrom([upstream("a", "x", "0x1", "foot", "build")]), "build").map((item) => item.id), ["b", "a", "window:0x1"])
   // A space whose name matches also lists its matching windows, best first.
-  const both = rowsOf([{ id: "s1", label: "build", clients: [
-    { address: "0x1", class: "foot", title: "my build" },
-    { address: "0x2", class: "foot", title: "build log" },
-    { address: "0x3", class: "foot", title: "zsh" },
-  ] }])
-  assert.deepEqual(searchRows(both, "build").map((item) => item.id), ["s1", "window:0x2", "window:0x1"])
+  const both = rowsOf([{ id: "s1", label: "build" }])
+  const bothWindows = windowsFrom([
+    upstream("s1", "build", "0x1", "foot", "my build"),
+    upstream("s1", "build", "0x2", "foot", "build log"),
+    upstream("s1", "build", "0x3", "foot", "zsh"),
+  ])
+  assert.deepEqual(searchRows(both, bothWindows, "build").map((item) => item.id), ["s1", "window:0x2", "window:0x1"])
   // Windows carry the same fields as in a window search.
-  assert.deepEqual(searchRows(rows, "plan")[1], windowRows(rows, "plan")[0])
+  assert.deepEqual(searchRows(rows, WINDOWS, "plan")[1], windowRows(rows, WINDOWS, "plan")[0])
   // Nothing matches, nothing is listed; no query is the plain rows.
-  assert.deepEqual(searchRows(rows, "zzzz"), [])
-  assert.deepEqual(searchRows(rows, "  ").map((r) => r.id), filterRows(rows, "").map((r) => r.id))
-  assert.ok(searchRows(rows, "").every((r) => r.window === undefined))
+  assert.deepEqual(searchRows(rows, WINDOWS, "zzzz"), [])
+  assert.deepEqual(searchRows(rows, WINDOWS, "  ").map((r) => r.id), filterRows(rows, "").map((r) => r.id))
+  assert.ok(searchRows(rows, WINDOWS, "").every((r) => r.window === undefined))
   // The cursor starts on the best: the space you named.
   assert.equal(cursorIndex(shown, "antigravity", ""), 0)
 })
@@ -272,15 +262,15 @@ test("the setting only changes what a space search lists", () => {
   const rows = withWindows()
   // Off, the sidebar lists filterRows: names only, no windows.
   assert.deepEqual(filterRows(rows, "plan").map((r) => r.id), [])
-  assert.deepEqual(searchRows(rows, "plan").map((r) => r.id), ["s1", "window:0x3"])
+  assert.deepEqual(searchRows(rows, WINDOWS, "plan").map((r) => r.id), ["s1", "window:0x3"])
   // Windows are the same items as the window search's, so Enter focuses them.
-  assert.equal(searchRows(rows, "plan")[1].address, "0x3")
+  assert.equal(searchRows(rows, WINDOWS, "plan")[1].address, "0x3")
   // Turning it on or off changes the list; a retitled window only matters on.
-  assert.equal(sameRows(filterRows(rows, "ren"), searchRows(rows, "ren")), true, "a name with no window match lists alike")
-  assert.equal(sameRows(filterRows(rows, "antigravity"), searchRows(rows, "antigravity")), false)
-  const retitled = rows.map((row) => ({ ...row, clients: row.clients.map((c) => ({ ...c, title: c.title + "!" })) }))
-  assert.equal(sameRows(searchRows(rows, "antigravity"), searchRows(retitled, "antigravity")), false)
-  assert.equal(sameRows(filterRows(rows, "antigravity"), filterRows(retitled, "antigravity")), true)
+  assert.equal(sameRows(filterRows(rows, "ren"), searchRows(rows, WINDOWS, "ren")), true, "a name with no window match lists alike")
+  assert.equal(sameRows(filterRows(rows, "antigravity"), searchRows(rows, WINDOWS, "antigravity")), false)
+  const retitled = WINDOWS.map((c) => ({ ...c, title: c.title + "!" }))
+  assert.equal(sameRows(searchRows(rows, WINDOWS, "antigravity"), searchRows(rows, retitled, "antigravity")), false)
+  assert.equal(sameRows(filterRows(rows, "antigravity"), filterRows(rows, "antigravity")), true)
 })
 
 test("reads a switch from space config get", () => {
@@ -297,7 +287,7 @@ test("the combined search exists only while a search of the spaces is open", () 
   assert.equal(combinesSearch(true, true, true), false, "a window search is its own")
   assert.equal(combinesSearch(true, false, false), false, "setting off")
   assert.equal(combinesSearch(true, false, undefined), false)
-  const item = windowRows(withWindows(), "plan")[0]
+  const item = windowRows(withWindows(), WINDOWS, "plan")[0]
   assert.equal(windowDetail(item, true), "antigravity · ren · tab 2")
   assert.equal(windowDetail(item, false), "antigravity · tab 2", "the space is just above it")
 })

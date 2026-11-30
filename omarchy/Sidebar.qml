@@ -53,6 +53,11 @@ Item {
   // (`search.windows`, Spaces.searchRows). A window search always lists them.
   readonly property bool combinedSearch: Spaces.combinesSearch(root.searching, root.windowSearch, !!root.controller && root.controller.searchWindows)
   readonly property bool listsWindows: root.windowSearch || root.combinedSearch
+  // Every window, as `space window ls --json` lists them (Spaces.parseWindows),
+  // read while a search lists windows and refreshed every couple of seconds
+  // for as long as it stays open.
+  property var windows: []
+  readonly property bool readsWindows: root.searching && root.listsWindows
   // The screen it expands on, or last expanded on.
   property var screen: null
   // Hyprland's window motion, read from `hyprctl animations -j`.
@@ -347,16 +352,59 @@ Item {
   }
 
   function refreshShown() {
-    var next = root.windowSearch ? Spaces.windowRows(root.rows, root.filterText)
-      : root.combinedSearch ? Spaces.searchRows(root.rows, root.filterText)
+    var next = root.windowSearch ? Spaces.windowRows(root.rows, root.windows, root.filterText)
+      : root.combinedSearch ? Spaces.searchRows(root.rows, root.windows, root.filterText)
       : Spaces.filterRows(root.rows, root.filterText)
     if (!Spaces.sameRows(root.shownRows, next)) root.shownRows = next
   }
 
   onRowsChanged: root.refreshShown()
+  onWindowsChanged: root.refreshShown()
   onFilterTextChanged: root.refreshShown()
   onWindowSearchChanged: root.refreshShown()
   onCombinedSearchChanged: root.refreshShown()
+
+  // Reads the windows once more, or once this read is over if one is running.
+  property bool windowsReadAgain: false
+  function readWindows() {
+    if (windowsProc.running) {
+      root.windowsReadAgain = true
+      return
+    }
+    windowsProc.running = true
+  }
+
+  // What was read stays after the search, so the list doesn't empty as the
+  // sidebar slides shut; the next search reads it afresh.
+  onReadsWindowsChanged: if (root.readsWindows) root.readWindows()
+
+  // Windows come, go and are retitled while you search: read them again.
+  Timer {
+    interval: 2000
+    repeat: true
+    running: root.readsWindows
+    onTriggered: root.readWindows()
+  }
+
+  Process {
+    id: windowsProc
+    command: ["space", "window", "ls", "--json"]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        if (!root.readsWindows) return
+        try {
+          root.windows = Spaces.parseWindows(text)
+        } catch (e) {
+          // What it says stands until the next read.
+        }
+      }
+    }
+    onExited: {
+      if (!root.windowsReadAgain) return
+      root.windowsReadAgain = false
+      if (root.readsWindows) windowsProc.running = true
+    }
+  }
 
   function setFilter(next) {
     root.filterText = next
