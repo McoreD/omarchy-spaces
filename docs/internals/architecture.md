@@ -70,7 +70,7 @@ With `tabs.style = "omarchy"` an empty space is kept until it is closed, and the
 - Going back to `browser` (chosen) prunes every empty entry at the next reading; `space watch` also forgets where they were left (`ended_kept`).
 - Known gap: `space status set --space <kept space>` reports are dropped while the space has no workspace (`apply_reports` prunes reports for spaces that aren't live).
 
-What a new space opens with is read from the config as it opens (`[new_space] command`, `[new_tab] command`). The fork's Settings screen has its own backend, the separate `space-settings` tool ([fork/README.md](../../fork/README.md#space-settings)); `space` itself only reads the config.
+What a new space opens with is read from the config as it opens (`[new_space] command`, `[new_tab] command`). The fork's Settings screen has its own backend, the separate `space-settings` tool ([fork/README.md](../../fork/README.md#space-settings-the-settings-screens-backend)); `space` itself only reads the config.
 
 ## State
 
