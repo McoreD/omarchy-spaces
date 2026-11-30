@@ -275,6 +275,14 @@ impl Hypr {
             bail!("Hyprland refused `{expression}`: {reply}")
         }
     }
+
+    /// Runs a Lua dispatch expression with `cursor.no_warps` on, so the
+    /// pointer stays where it is: for a click, where the pointer jumping to
+    /// the window would be in the way.
+    pub fn dispatch_no_warp(&self, expression: &str) -> Result<()> {
+        self.eval(&without_warps(expression))
+            .with_context(|| format!("Hyprland refused `{expression}`"))
+    }
 }
 
 /// A Lua string literal.
@@ -321,11 +329,15 @@ pub fn focus_workspace(selector: &str) -> String {
     format!("hl.dsp.focus({{ workspace = {} }})", lua_string(selector))
 }
 
-/// Focus a window by its address, going to its workspace if it's on another.
-pub fn focus_window(address: &str) -> String {
+/// Lua that dispatches `expression` with `cursor.no_warps` on, so the pointer
+/// stays where it is, and then puts it back as it was.
+fn without_warps(expression: &str) -> String {
     format!(
-        "hl.dsp.focus({{ window = {} }})",
-        lua_string(&format!("address:{address}"))
+        "local no_warps = hl.get_config(\"cursor.no_warps\")\n\
+         hl.config({{ cursor = {{ no_warps = true }} }})\n\
+         local ok, err = pcall(function() hl.dispatch({expression}) end)\n\
+         hl.config({{ cursor = {{ no_warps = no_warps }} }})\n\
+         if not ok then error(err) end"
     )
 }
 
@@ -342,12 +354,11 @@ pub fn move_window(address: Option<&str>, selector: &str, follow: bool) -> Strin
     )
 }
 
-/// Move the window at `address` to a workspace by selector, whether or not it
-/// has focus, and go along with it when `follow`.
-pub fn move_window_of(address: &str, selector: &str, follow: bool) -> String {
+/// Focus the window at `address`. Hyprland shows its workspace first, on the
+/// monitor that has it, and the monitor takes the focus.
+pub fn focus_window(address: &str) -> String {
     format!(
-        "hl.dsp.window.move({{ workspace = {}, follow = {follow}, window = {} }})",
-        lua_string(selector),
+        "hl.dsp.focus({{ window = {} }})",
         lua_string(&format!("address:{address}"))
     )
 }
@@ -453,6 +464,17 @@ fn current_uid() -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dispatches_without_warps_and_puts_them_back() {
+        let lua = without_warps(&focus_workspace("name:ren:1"));
+        assert!(lua.starts_with("local no_warps = hl.get_config(\"cursor.no_warps\")\n"));
+        assert!(lua.contains(
+            r#"pcall(function() hl.dispatch(hl.dsp.focus({ workspace = "name:ren:1" })) end)"#
+        ));
+        assert!(lua.contains("hl.config({ cursor = { no_warps = no_warps } })"));
+        assert!(lua.ends_with("if not ok then error(err) end"));
+    }
 
     #[test]
     fn builds_dispatch_expressions() {

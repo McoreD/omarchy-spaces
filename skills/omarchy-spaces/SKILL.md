@@ -91,7 +91,7 @@ end
 ```
 
 Available helpers on `require("hypr.omarchy-spaces")`:
-- **Spaces**: `toggle_sidebar()`, `toggle_rail()`, `find_space()`, `find_window()`, `new_space()`, `next_space()`, `prev_space()`, `rename_space()`.
+- **Spaces**: `toggle_sidebar()`, `toggle_rail()`, `find_space()`, `find_window()`, `new_space()`, `next_space()`, `prev_space()`, `go_to_space(n)`, `rename_space()`.
 - **Tabs**: `bind_tab_keys()`, `new_tab()`, `go_to_tab(n)`, `next_tab()`, `prev_tab()`, `rename_tab()`, `send_tab([target])`.
 - **Windows**: `terminal()`, `move_window_to_tab(n[, follow])`, `send_window([target[, follow]])`.
 
@@ -102,21 +102,23 @@ A command given no space or tab acts on the one it's run from (the window it run
 ```bash
 space ls --json                 # spaces, tabs, data and agent status
 space current [--json]          # the space and tab a command run here acts on
-space new [dir] --silent --json [-- <cmd...>] # open a space without going there; prints its id; optionally runs a command. Opens a terminal, whatever the user's [new_space] setting, unless you pass --open
+space new [dir] --silent --json [--exec] [-- <cmd...>] # open a space without going there; prints its id; optionally runs a command. Opens a terminal, whatever the user's [new_space] setting, unless you pass --open
 space new [dir] --open <what>   # terminal, files, an Omarchy agent's id, comma-separated, or none (an empty space, only with you on it, unless tabs.style is omarchy, which keeps it)
 space config get|set|unset <key> [value]   # restore.*, sounds.enabled, new_space.open (e.g. files,claude|none); leave them to the user unless asked
 space config schema --json                 # every setting with its options and value (the Settings screen's source)
-space tab new --silent --json [-- <cmd...>]   # the same for a tab; -s <space> for another space
-space terminal [-s <space>] [-- <cmd...>]     # open a terminal in a space's folder, optionally running a command
+space tab new --silent --json [--exec] [-- <cmd...>]   # the same for a tab; -s <space> for another space
+space terminal [-s <space> | --beside <window>] [--silent] [--json] [--exec] [-- <cmd...>] # open a terminal in a space's folder or on a window's tab
 space go <space>                # go to a space
+space go --nth <n>              # the space n places down the sidebar, home being 0
 space rename [space] <name>     # "" for its folder's name
 space icon [space] <icon>       # a glyph, emoji or image path; "" for its letters
 space meta get|set|rm <key>     # data of your own on a space; set takes a value, and --json
 space status set|clear <state>  # external status (working, waiting/blocked/error, done, idle, clear); takes -s, -w, or --pid
 space events                    # a line of JSON per change
 space tab go <n|id> | next | prev | rename [tab] <name> | send [tab] <space> | close [tab]
+space window ls [--json]
+space window go <address>
 space window send <space|next|prev> [--silent]
-space window focus <address>
 omarchy-shell shell call com.t4t5.spaces toggleSidebar ''
 omarchy-shell shell call com.t4t5.spaces toggleRail ''
 ```

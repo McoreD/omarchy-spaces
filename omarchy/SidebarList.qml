@@ -780,7 +780,7 @@ Item {
               if (rowItem.renaming || rowMouse.wasDrag) return
               if (mouse.button !== Qt.RightButton) {
                 if (root.otherRail) root.sidebar.goTo(rowItem.modelData.id)
-                else root.sidebar.activate(rowItem.index)
+                else root.sidebar.click(rowItem.index)
               } else if (root.controller && !rowItem.isWindow && Spaces.rowActions(rowItem.modelData).length > 0) {
                 // The base covers the screen, so its coordinates are the
                 // screen's, which the menu's surface shares.

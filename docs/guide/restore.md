@@ -5,7 +5,7 @@ After you log out or restart, your spaces open again by themselves, `home` inclu
 ## What comes back
 
 - **Spaces and tabs**: their ids, names, icons, metadata and tab names.
-- **Terminals**: each in its folder and arranged as it was (splits and their sizes, groups, floating and fullscreen windows, monitors).
+- **Terminals**: each in its folder and arranged as it was (splits and their sizes, groups, floating and fullscreen windows, monitors). Attached companion terminals that declare a `restore` command in `$XDG_RUNTIME_DIR/omarchy-spaces/attached/<pid>.json` are replayed under `space shell --exec` in their saved position (see [Session companions](../internals/session-providers.md)).
 - **Agents**: a terminal that was running [one Spaces knows](agent-status.md#which-agents-show) picks its conversation up again, or starts a new one if there was nothing in it yet.
 - **Browser windows and web apps** of Chromium, Chrome, Brave and Edge, with their tabs, each in the browser it was in. The tab you were on comes first, and the tabs load anew, without their history, groups or pins.
 - **Firefox windows**, each in its profile, in its tab and tile. If Firefox is set to open your previous windows and tabs, Spaces starts it and puts the windows it opens where they were, out of sight until then, with their tabs and history. It starts from Spaces' own copy of its session, kept as your spaces were saved, so windows Omarchy closed one by one before the restart come back too. When it isn't set to, each window opens anew on the page it showed.

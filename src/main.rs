@@ -36,8 +36,12 @@ enum Cmd {
         /// side on its first tab; `none` for an empty space.
         #[arg(long, value_name = "WHAT")]
         open: Option<String>,
+        /// Exit the terminal when the command finishes instead of dropping
+        /// into your shell (requires `-- <CMD>`).
+        #[arg(long)]
+        exec: bool,
         /// Run a command in the new terminal (returns to your shell when it
-        /// exits). A terminal is opened for it if what opens has none.
+        /// exits unless `--exec` is set).
         #[arg(last = true, value_name = "CMD")]
         command: Vec<String>,
     },
@@ -51,7 +55,16 @@ enum Cmd {
     /// Go to a space where you left it.
     Go {
         /// What it's called, or its id; 'home' for the plain workspaces.
-        space: String,
+        #[arg(required_unless_present = "nth")]
+        space: Option<String>,
+        /// The space N places down the sidebar instead, `home` being 0. Past
+        /// the last one, nothing happens.
+        #[arg(long, value_name = "N", conflicts_with = "space")]
+        nth: Option<usize>,
+        /// Leave the pointer where it is, rather than move it to the window
+        /// you land on, as Omarchy has Hyprland do: for a click on the sidebar.
+        #[arg(long)]
+        no_warp: bool,
     },
     /// Go to the next space down the sidebar, wrapping around to `home`.
     Next,
@@ -111,9 +124,24 @@ enum Cmd {
     /// Open a terminal in the folder you are in, or the target space's.
     Terminal {
         /// Open in this space's folder (defaults to caller's or active space).
-        #[arg(short, long)]
+        #[arg(short, long, conflicts_with = "beside")]
         space: Option<String>,
-        /// Run a command in the new terminal (returns to your shell when it exits).
+        /// Open on this window's tab (as `hyprctl clients` shows it), next to
+        /// it when its tab is on screen.
+        #[arg(long, value_name = "WINDOW", value_parser = window_address, conflicts_with = "space")]
+        beside: Option<String>,
+        /// Open the terminal in the background without switching focus to it.
+        #[arg(long)]
+        silent: bool,
+        /// Print the opened terminal as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Exit the terminal when the command finishes instead of dropping
+        /// into your shell (requires `-- <CMD>`).
+        #[arg(long)]
+        exec: bool,
+        /// Run a command in the new terminal (returns to your shell when it
+        /// exits unless `--exec` is set).
         #[arg(last = true, value_name = "CMD")]
         command: Vec<String>,
     },
@@ -172,7 +200,12 @@ enum Cmd {
     /// Run as the program of a terminal that's restored: your own shell, in
     /// the conversation that was in it.
     #[command(hide = true)]
-    Shell,
+    Shell {
+        /// Run `SPACES_RUN` directly inside the PTY proxy and exit when it
+        /// finishes instead of dropping into `$SHELL`.
+        #[arg(long)]
+        exec: bool,
+    },
     /// Run by Hyprland as a workspace comes or goes: number each space's tabs
     /// 1, 2, 3, ... again, closing the gap one that ended left.
     #[command(hide = true)]
@@ -181,7 +214,7 @@ enum Cmd {
     /// id, as `space ls --json` shows it.
     #[command(subcommand)]
     Tab(TabCmd),
-    /// Move the focused window to another space or tab.
+    /// List, go to, and move windows across spaces and tabs.
     #[command(subcommand)]
     Window(WindowCmd),
 }
@@ -311,7 +344,12 @@ enum TabCmd {
         /// Print the created tab as JSON.
         #[arg(long)]
         json: bool,
-        /// Run a command in the new terminal (returns to your shell when it exits).
+        /// Exit the terminal when the command finishes instead of dropping
+        /// into your shell (requires `-- <CMD>`).
+        #[arg(long)]
+        exec: bool,
+        /// Run a command in the new terminal (returns to your shell when it
+        /// exits unless `--exec` is set).
         #[arg(last = true, value_name = "CMD")]
         command: Vec<String>,
     },
@@ -319,6 +357,10 @@ enum TabCmd {
     Go {
         #[arg(value_name = "N", value_parser = tab)]
         tab: String,
+        /// Leave the pointer where it is, rather than move it to the window
+        /// you land on, as Omarchy has Hyprland do: for a click on the bar.
+        #[arg(long)]
+        no_warp: bool,
     },
     /// Go to the active space's next tab, wrapping around.
     Next,
@@ -357,6 +399,12 @@ enum TabCmd {
 
 #[derive(Subcommand)]
 enum WindowCmd {
+    /// List every window across spaces, the focused one marked.
+    Ls {
+        /// Print JSON, for scripts.
+        #[arg(long)]
+        json: bool,
+    },
     /// Send the focused window to another space, on the tab you'd land on
     /// going there, and go with it.
     Send {
@@ -376,7 +424,7 @@ enum WindowCmd {
     },
     /// Go to a window by its address: its space and its tab, on whichever
     /// monitor it is, and focus it. It does nothing if the window is gone.
-    Focus {
+    Go {
         /// The window's address, as `hyprctl clients` shows it.
         #[arg(value_parser = window_address)]
         window: String,
@@ -442,6 +490,7 @@ fn run_tab(command: TabCmd) -> anyhow::Result<()> {
             name,
             silent,
             json,
+            exec,
             command,
         } => commands::new_tab_cmd(commands::NewTabOptions {
             space,
@@ -449,14 +498,15 @@ fn run_tab(command: TabCmd) -> anyhow::Result<()> {
             name,
             silent,
             json,
+            exec,
             command,
         }),
-        TabCmd::Go { tab } => match name::parse_slot(&tab) {
-            Some(n) => commands::go_to_tab(commands::Target::Slot(n)),
-            None => commands::go_to_named_tab(tab),
+        TabCmd::Go { tab, no_warp } => match name::parse_slot(&tab) {
+            Some(n) => commands::go_to_tab(commands::Target::Slot(n), no_warp),
+            None => commands::go_to_named_tab(tab, no_warp),
         },
-        TabCmd::Next => commands::go_to_tab(commands::Target::Next),
-        TabCmd::Prev => commands::go_to_tab(commands::Target::Prev),
+        TabCmd::Next => commands::go_to_tab(commands::Target::Next, false),
+        TabCmd::Prev => commands::go_to_tab(commands::Target::Prev, false),
         TabCmd::Rename { first, second } => match second {
             Some(new_name) => commands::rename_tab(Some(first), new_name),
             None => commands::rename_tab(None, first),
@@ -488,7 +538,7 @@ fn main() -> ExitCode {
             | Cmd::Config(_)
             | Cmd::Status(..)
             | Cmd::Watch { .. }
-            | Cmd::Shell
+            | Cmd::Shell { .. }
             | Cmd::Renumber
     ) && !std::io::stderr().is_terminal();
 
@@ -499,18 +549,27 @@ fn main() -> ExitCode {
             silent,
             json,
             open,
+            exec,
             command,
         } => commands::new(commands::NewOptions {
             dir,
             name,
             silent,
             json,
+            exec,
             command,
             open,
         }),
         Cmd::Config(command) => run_config(command),
         Cmd::Current { json } => commands::current(json),
-        Cmd::Go { space } => commands::go(space),
+        Cmd::Go {
+            space,
+            nth,
+            no_warp,
+        } => match nth {
+            Some(n) => commands::go_nth(n, no_warp),
+            None => commands::go(space.unwrap_or_default(), no_warp),
+        },
         Cmd::Next => commands::step(true),
         Cmd::Prev => commands::step(false),
         Cmd::Ls { json } => commands::ls(json),
@@ -542,7 +601,6 @@ fn main() -> ExitCode {
         Cmd::Reorder { space, position } => commands::reorder(space, position),
         Cmd::Close { space } => commands::close(space),
         Cmd::Restore { file, auto } => commands::restore(file, auto),
-        Cmd::Terminal { space, command } => commands::open_terminal(space, command),
         Cmd::Browser {
             profile: Some(profile),
             space,
@@ -551,17 +609,33 @@ fn main() -> ExitCode {
         Cmd::Browser { hook: true, .. } => commands::hook_browser(),
         Cmd::Browser { unhook: true, .. } => commands::unhook_browser(),
         Cmd::Browser { url, .. } => commands::open_browser(url),
+        Cmd::Terminal {
+            space,
+            beside,
+            silent,
+            json,
+            exec,
+            command,
+        } => commands::open_terminal(commands::TerminalOptions {
+            space,
+            beside,
+            silent,
+            json,
+            exec,
+            command,
+        }),
         Cmd::Events { types, no_snapshot } => events::events(types, no_snapshot),
         Cmd::Watch { sounds } => watch::watch(sounds),
-        Cmd::Shell => shell::shell(),
+        Cmd::Shell { exec } => shell::shell(exec),
         Cmd::Renumber => commands::renumber(),
         Cmd::Tab(command) => run_tab(command),
+        Cmd::Window(WindowCmd::Ls { json }) => commands::list_windows(json),
         Cmd::Window(WindowCmd::Send {
             space,
             silent,
             window,
         }) => commands::send_window(space, silent, window.as_deref()),
-        Cmd::Window(WindowCmd::Focus { window }) => commands::focus_window(&window),
+        Cmd::Window(WindowCmd::Go { window }) => commands::go_to_window(&window),
         Cmd::Window(WindowCmd::Tab { n, silent, window }) => {
             commands::window_to_tab(n, silent, window.as_deref())
         }

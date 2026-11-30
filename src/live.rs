@@ -167,6 +167,9 @@ impl Live {
         for list in self.terminals.values() {
             for t in list {
                 by_shell_pid.insert(t.shell.pid, t.address.clone());
+                if let Some(inner) = t.shell.inner_pid {
+                    by_shell_pid.insert(inner, t.address.clone());
+                }
             }
         }
         let mut by_client_pid: HashMap<u32, String> = HashMap::new();
@@ -589,6 +592,8 @@ pub struct TerminalRow {
     pub label: String,
     /// What the agent in it is doing, if one reports it and isn't idle.
     pub status: Option<Status>,
+    /// The opaque session handle reported by this terminal, if attached.
+    pub session: Option<space_session::Handle>,
 }
 
 impl TerminalRow {
@@ -600,14 +605,20 @@ impl TerminalRow {
             program: t.shell.program.clone(),
             label: t.shell.label(),
             status: live.statuses.get(&t.address).copied(),
+            session: t.shell.session.clone(),
         }
     }
 }
 
 /// Brings what the store knows about a space up to date with its terminals,
 /// and says what to call it and where it is. A space follows one terminal,
-/// its first, for as long as that window lives, then the next oldest; with
-/// none left it keeps the last folder it saw.
+/// its first, for as long as that window lives, then the next oldest, and is
+/// named after it; with none left it keeps the last folder it saw.
+///
+/// Its folder is where its new local terminals open, so a remote session's
+/// folder never replaces one on this computer: the followed terminal's folder
+/// counts when it's local, else the first local terminal's. A remote folder
+/// fills in only while the space has no local one, to keep its name.
 fn describe(
     id: &str,
     entry: &mut spaces::Entry,
@@ -618,19 +629,60 @@ fn describe(
         .as_ref()
         .and_then(|anchor| terminals.iter().find(|t| &t.address == anchor))
         .or_else(|| terminals.first());
-    if let Some(terminal) = followed {
-        entry.anchor = Some(terminal.address.clone());
-        entry.folder = Some(terminal.shell.folder.clone());
-    } else {
-        entry.anchor = None;
-    }
-    let folder = entry.folder.as_ref().map(Folder::checkout);
-    let label = match (&entry.name, &folder) {
+    entry.anchor = followed.map(|t| t.address.clone());
+    let local = followed
+        .filter(|t| is_local(t))
+        .or_else(|| terminals.iter().find(|t| is_local(t)));
+    let remote = followed
+        .filter(|t| t.shell.folder_source == terminal::FolderSource::Remote)
+        .or_else(|| {
+            terminals
+                .iter()
+                .find(|t| t.shell.folder_source == terminal::FolderSource::Remote)
+        });
+    let folder = match (local, remote) {
+        (Some(local), _) => {
+            entry.folder = Some(local.shell.folder.clone());
+            Some(named_after(local))
+        }
+        (None, Some(remote)) if !entry.folder.as_ref().is_some_and(|f| f.path().is_dir()) => {
+            let named = named_after(remote);
+            entry.folder = Some(named.clone());
+            Some(named)
+        }
+        _ => entry.folder.as_ref().map(Folder::checkout),
+    };
+    let label_folder = followed
+        .filter(|t| t.shell.folder_source != terminal::FolderSource::Fallback)
+        .map(named_after)
+        .or_else(|| folder.clone())
+        .or_else(|| {
+            followed
+                .filter(|t| t.shell.session.is_none())
+                .map(named_after)
+        });
+    let label = match (&entry.name, label_folder) {
         (Some(name), _) => name.clone(),
         (None, Some(folder)) => folder.name(),
         (None, None) => id.to_string(),
     };
     (label, folder)
+}
+
+/// Whether a terminal's folder is a real local directory on this computer
+/// (not a remote path or a fallback launch cwd while a companion starts up).
+fn is_local(terminal: &Terminal) -> bool {
+    terminal.shell.folder_source == terminal::FolderSource::Local
+}
+
+/// The folder a terminal names its space after: the checkout it reports, else
+/// the checkout its folder is in.
+fn named_after(terminal: &Terminal) -> Folder {
+    terminal
+        .shell
+        .checkout
+        .clone()
+        .unwrap_or_else(|| terminal.shell.folder.checkout())
 }
 
 /// Every space: `home` first, then the rest in the order they were made.
@@ -857,6 +909,7 @@ pub(crate) fn here_folder(hypr: &Hypr) -> Result<PathBuf> {
     if let Some(address) = hypr.active_window_address()?
         && let Some(place) = terminal::places(&hypr.clients()?).get(&address)
         && let Some(folder) = terminal::shell_folder(*place)
+        && folder.path().is_dir()
     {
         return Ok(folder.path().to_path_buf());
     }
@@ -899,8 +952,7 @@ fn caller_folder_in(hypr: &Hypr, from_env: bool) -> Result<(PathBuf, Option<Stri
                 .terminals
                 .get(&caller.space)
                 .and_then(|list| list.iter().find(|t| &t.address == window))
-                .map(|t| t.shell.folder.path())
-                .filter(|dir| dir.is_dir())
+                .and_then(|t| t.shell.launch_folder())
         {
             return Ok((dir.to_path_buf(), Some(caller.space)));
         }
@@ -937,10 +989,15 @@ mod tests {
             pid,
             shell: terminal::Shell {
                 pid: 1,
+                inner_pid: None,
+                session: None,
                 folder: Folder::here(cwd),
+                folder_source: terminal::FolderSource::Local,
+                checkout: None,
                 program: None,
                 agent: None,
                 conversation: None,
+                restore: None,
             },
         }
     }
@@ -994,6 +1051,73 @@ mod tests {
         // A name you give wins over the folder.
         entry.name = Some("Japanese".into());
         assert_eq!(describe("s1", &mut entry, &terminals).0, "Japanese");
+
+        // A self-reported checkout root names a remote space without probing local `.git`.
+        let mut remote_entry = spaces::Entry::default();
+        let mut remote = terminal("0xr", 1, 30, "/srv/remote-api/src");
+        remote.shell.session = Some(space_session::Handle {
+            provider: "rex".into(),
+            token: "hal-1:t1".into(),
+        });
+        remote.shell.folder_source = terminal::FolderSource::Remote;
+        remote.shell.checkout = Some(Folder::here("/srv/remote-api"));
+        let (label, folder) = describe("s2", &mut remote_entry, std::slice::from_ref(&remote));
+        assert_eq!(label, "remote-api");
+        assert_eq!(folder, Some(Folder::here("/srv/remote-api")));
+        assert_eq!(remote_entry.folder, Some(Folder::here("/srv/remote-api")));
+        // With its window closed, it keeps that name.
+        assert_eq!(describe("s2", &mut remote_entry, &[]).0, "remote-api");
+
+        // While reconnecting (no `folder`/`checkout` reported yet, fallback cwd
+        // is an existing local dir), a restoring remote space keeps its saved
+        // remote folder and name instead of getting overwritten by `$HOME` or
+        // the launch dir.
+        let mut connecting = terminal("0xr", 1, 30, notes_s);
+        connecting.shell.session = remote.shell.session.clone();
+        connecting.shell.folder_source = terminal::FolderSource::Fallback;
+        let (label, folder) = describe("s2", &mut remote_entry, std::slice::from_ref(&connecting));
+        assert_eq!(label, "remote-api");
+        assert_eq!(folder, Some(Folder::here("/srv/remote-api")));
+        assert_eq!(remote_entry.folder, Some(Folder::here("/srv/remote-api")));
+
+        // On a brand-new `--exec` space, neither an unattached direct-exec
+        // process nor an attached startup state with `folder: None` stamps its
+        // local launch cwd onto `entry.folder`, so the remote folder takes over
+        // cleanly as soon as the companion reports it.
+        let mut fresh_remote = spaces::Entry::default();
+        let mut pre_attach = terminal("0xp", 1, 31, notes_s);
+        pre_attach.shell.folder_source = terminal::FolderSource::Fallback;
+        let (label, folder) = describe("s3", &mut fresh_remote, std::slice::from_ref(&pre_attach));
+        assert_eq!(label, "notes");
+        assert_eq!(folder, None);
+        assert_eq!(fresh_remote.folder, None);
+
+        let (label, folder) = describe("s3", &mut fresh_remote, std::slice::from_ref(&connecting));
+        assert_eq!(label, "s3");
+        assert_eq!(folder, None);
+        assert_eq!(fresh_remote.folder, None);
+
+        let (label, folder) = describe("s3", &mut fresh_remote, std::slice::from_ref(&remote));
+        assert_eq!(label, "remote-api");
+        assert_eq!(folder, Some(Folder::here("/srv/remote-api")));
+        assert_eq!(fresh_remote.folder, Some(Folder::here("/srv/remote-api")));
+
+        // A local terminal added later takes over the folder, so new local
+        // terminals open there, while the remote session it follows still
+        // names it.
+        let local = terminal("0xl", 2, 40, notes_s);
+        let (label, folder) = describe("s2", &mut remote_entry, &[remote.clone(), local]);
+        assert_eq!(label, "remote-api");
+        assert_eq!(folder, Some(Folder::here(notes_s)));
+        assert_eq!(remote_entry.folder, Some(Folder::here(notes_s)));
+        assert_eq!(remote_entry.anchor.as_deref(), Some("0xr"));
+
+        // Once the space has a local folder, a remote session alone no longer
+        // replaces it.
+        let (label, folder) = describe("s2", &mut remote_entry, &[remote]);
+        assert_eq!(label, "remote-api");
+        assert_eq!(folder, Some(Folder::here(notes_s)));
+        assert_eq!(remote_entry.folder, Some(Folder::here(notes_s)));
     }
 
     /// Hyprland with the tabs of `style`, having these spaces' workspaces.

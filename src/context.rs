@@ -95,7 +95,10 @@ pub(crate) fn from_ancestors(
     if let Some(live) = live {
         for &pid in chain {
             for (space, terminals) in &live.terminals {
-                if let Some(terminal) = terminals.iter().find(|t| t.shell.pid == pid) {
+                if let Some(terminal) = terminals
+                    .iter()
+                    .find(|t| t.shell.pid == pid || t.shell.inner_pid == Some(pid))
+                {
                     return Some(Caller {
                         space: space.clone(),
                         tab_key: (terminal.tab > 0).then_some(terminal.tab),
@@ -245,10 +248,15 @@ mod tests {
                 pid: 400,
                 shell: Shell {
                     pid: 450,
+                    inner_pid: Some(7777),
+                    session: None,
                     folder: Folder::here("/p"),
+                    folder_source: crate::terminal::FolderSource::Local,
+                    checkout: None,
                     program: None,
                     agent: None,
                     conversation: None,
+                    restore: None,
                 },
             }],
         );
@@ -265,6 +273,12 @@ mod tests {
         assert_eq!(shared.space, "s4");
         assert_eq!(shared.tab_key, Some(2));
         assert_eq!(shared.window.as_deref(), Some("0x4"));
+
+        // Attached companion inner shell PID matches via `inner_pid`.
+        let attached_child = from_ancestors(&[8888, 7777, 1], &snapshot, Some(&live)).unwrap();
+        assert_eq!(attached_child.space, "s4");
+        assert_eq!(attached_child.tab_key, Some(2));
+        assert_eq!(attached_child.window.as_deref(), Some("0x4"));
 
         // Multi-window server without a matching shell PID doesn't guess.
         assert_eq!(from_ancestors(&[999, 400], &snapshot, Some(&live)), None);
@@ -297,10 +311,15 @@ mod tests {
                 pid: 500,
                 shell: Shell {
                     pid: 450,
+                    inner_pid: None,
+                    session: None,
                     folder: Folder::here("/p"),
+                    folder_source: crate::terminal::FolderSource::Local,
+                    checkout: None,
                     program: None,
                     agent: None,
                     conversation: None,
+                    restore: None,
                 },
             }],
         );

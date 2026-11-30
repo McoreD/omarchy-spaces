@@ -323,18 +323,30 @@ impl Hyprland {
                         } else {
                             // Windows moved and workspaces renamed or gone
                             // to by a script, one to a line.
+                            let mut reply = String::from("ok");
                             for line in script.lines() {
-                                let moved = line.strip_prefix("hl.dispatch(").filter(|l| {
+                                let trimmed = line.trim();
+                                let inner = trimmed
+                                    .strip_prefix("local ok, err = pcall(function() ")
+                                    .and_then(|l| l.strip_suffix(" end)"))
+                                    .unwrap_or(trimmed);
+                                let moved = inner.strip_prefix("hl.dispatch(").filter(|l| {
                                     l.starts_with("hl.dsp.window.move(")
                                         || l.starts_with("hl.dsp.workspace.rename(")
                                         || l.starts_with("hl.dsp.focus({ workspace")
+                                        || l.starts_with("o.workspaces.focus(")
                                 });
                                 if let Some(moved) = moved {
-                                    self.dispatch(moved);
+                                    let moved = moved.strip_suffix(')').unwrap_or(moved);
+                                    let res = self.dispatch(moved);
+                                    if res != "ok" {
+                                        reply = res;
+                                    }
                                 }
                             }
                             self.tidy();
                             self.evaluated.push(script.to_string());
+                            return reply;
                         }
                         "ok".into()
                     }
@@ -409,6 +421,7 @@ impl Hyprland {
                 .env_clear()
                 .env("PATH", safe_path(&self.home))
                 .env("HOME", &self.home)
+                .env("XDG_RUNTIME_DIR", self.home.parent().unwrap().join("run"))
                 .status()
                 .unwrap();
             self.next_address += 1;
@@ -859,6 +872,10 @@ impl Env {
         std::mem::take(&mut self.hypr.lock().unwrap().dispatched)
     }
 
+    fn evaluated(&self) -> Vec<String> {
+        std::mem::take(&mut self.hypr.lock().unwrap().evaluated)
+    }
+
     fn write_config(&self, text: &str) {
         let dir = self.home().join(".config/omarchy-spaces");
         fs::create_dir_all(&dir).unwrap();
@@ -910,6 +927,74 @@ fn tab_go_stays_inside_the_space() {
 
     let last = fs::read_to_string(env.state().join("last")).unwrap();
     assert!(last.starts_with("s1\t3\t"), "{last}");
+}
+
+#[test]
+fn go_and_tab_go_no_warp_toggle_cursor_no_warps() {
+    let env = Env::new();
+    env.add_window("s1:1");
+    env.add_window("s1:2");
+
+    // `space go --no-warp` evaluates with cursor.no_warps on, rather than a
+    // plain dispatch.
+    env.ok(&["go", "--no-warp", "s1"]);
+    assert_eq!(env.active(), "s1:1");
+    assert!(env.dispatched().is_empty());
+    let evals = env.evaluated();
+    assert_eq!(evals.len(), 1);
+    assert!(
+        evals[0].contains("cursor = { no_warps = true }"),
+        "{}",
+        evals[0]
+    );
+    assert!(
+        evals[0].contains(r#"hl.dsp.focus({ workspace = "name:s1:1" })"#),
+        "{}",
+        evals[0]
+    );
+    assert!(
+        evals[0].contains("cursor = { no_warps = no_warps }"),
+        "{}",
+        evals[0]
+    );
+
+    // `space tab go --no-warp <n>` and `<id>` both keep the pointer still.
+    env.ok(&["tab", "go", "--no-warp", "2"]);
+    assert_eq!(env.active(), "s1:2");
+    assert!(env.dispatched().is_empty());
+    let evals = env.evaluated();
+    assert_eq!(evals.len(), 1);
+    assert!(
+        evals[0].contains(r#"hl.dsp.focus({ workspace = "name:s1:2" })"#),
+        "{}",
+        evals[0]
+    );
+
+    env.ok(&["tab", "go", "--no-warp", "s1:1"]);
+    assert_eq!(env.active(), "s1:1");
+    assert!(env.dispatched().is_empty());
+    let evals = env.evaluated();
+    assert_eq!(evals.len(), 1);
+    assert!(
+        evals[0].contains(r#"hl.dsp.focus({ workspace = "name:s1:1" })"#),
+        "{}",
+        evals[0]
+    );
+
+    // Going to `home` without Omarchy falls back to the plain workspace,
+    // still without warping.
+    env.hypr.lock().unwrap().omarchy = false;
+    env.ok(&["go", "--no-warp", "home"]);
+    assert_eq!(env.active(), "1");
+    assert!(env.dispatched().is_empty());
+    let evals = env.evaluated();
+    assert_eq!(evals.len(), 2);
+    assert!(evals[0].contains("o.workspaces.focus(1)"), "{}", evals[0]);
+    assert!(
+        evals[1].contains(r#"hl.dsp.focus({ workspace = "1" })"#),
+        "{}",
+        evals[1]
+    );
 }
 
 #[test]
@@ -1542,6 +1627,13 @@ fn restore_opens_the_last_sessions_spaces_once() {
         env.hypr.lock().unwrap().windows,
         ["s1:1", "s2:1", "s2:2", "s3:3"]
     );
+    // Once it's done, it no longer says it's restoring.
+    assert!(
+        !env.root
+            .path()
+            .join("run/omarchy-spaces/restoring")
+            .exists()
+    );
     let mail = mail.display().to_string();
     assert_eq!(
         env.launched(3),
@@ -2040,6 +2132,37 @@ fn go_finds_spaces_by_id_or_by_what_they_are_called() {
         err.contains("2 spaces are called 'ren'; pick one by id: s1, s3"),
         "{err}"
     );
+}
+
+#[test]
+fn go_nth_picks_spaces_in_sidebar_order() {
+    let env = Env::new();
+    env.add_terminal("s1:1", &env.dir("ren"));
+    env.add_terminal("s2:3", &env.dir("mail"));
+    env.set_active("1");
+
+    env.ok(&["go", "--nth", "2"]);
+    assert_eq!(env.active(), "s2:3");
+    env.ok(&["go", "--nth", "1"]);
+    assert_eq!(env.active(), "s1:1");
+    env.ok(&["go", "--nth", "0"]);
+    assert_eq!(env.active(), "1");
+
+    // Past the last space, nothing happens.
+    env.ok(&["go", "--nth", "9"]);
+    assert_eq!(env.active(), "1");
+
+    // `--no-warp` applies to `--nth` as well.
+    let _ = env.dispatched();
+    let _ = env.evaluated();
+    env.ok(&["go", "--nth", "1", "--no-warp"]);
+    assert_eq!(env.active(), "s1:1");
+    assert!(env.dispatched().is_empty());
+    assert_eq!(env.evaluated().len(), 1);
+
+    // `--nth` and a space name rule each other out, and one of them is required.
+    env.fails(&["go", "s1", "--nth", "1"]);
+    env.fails(&["go"]);
 }
 
 #[test]
@@ -4459,6 +4582,207 @@ fn watch_exposes_folder_meta_and_terminals_for_widgets() {
 }
 
 #[test]
+fn window_ls_lists_windows_across_spaces() {
+    let env = Env::new();
+    let notes = env.dir("notes");
+    let first = env.add_terminal("s1:1", &notes);
+    let second = env.add_window("s1:2");
+    let other = env.add_window("s1:12");
+    let home = env.add_window("3");
+    let scratch = env.add_window("special:scratch");
+    let bare = env.add_window("-5");
+    env.set_active("s1:1");
+    env.title_window(&first, "foot", "zz-first");
+    env.title_window(&second, "antigravity", "Antigravity - plan");
+    env.title_window(&other, "firefox", "Docs");
+    env.title_window(&home, "obsidian", "Notes");
+    env.title_window(&scratch, "foot", "scratchpad console");
+    env.title_window(&bare, "chat", "Chat");
+
+    let listed: Value = serde_json::from_str(&env.ok(&["window", "ls", "--json"])).unwrap();
+    assert_eq!(listed["version"], 1);
+    assert_eq!(
+        listed["windows"],
+        json!([
+            { "address": bare, "space": "home", "space_label": "home", "tab": null, "slot": null, "monitor": null, "class": "chat", "title": "Chat", "focused": false },
+            { "address": home, "space": "home", "space_label": "home", "tab": "home:3", "slot": 3, "monitor": "eDP-1", "class": "obsidian", "title": "Notes", "focused": false },
+            { "address": first, "space": "s1", "space_label": "notes", "tab": "s1:1", "slot": 1, "monitor": "eDP-1", "class": "foot", "title": "zz-first", "focused": true },
+            { "address": second, "space": "s1", "space_label": "notes", "tab": "s1:2", "slot": 2, "monitor": "eDP-1", "class": "antigravity", "title": "Antigravity - plan", "focused": false },
+            { "address": other, "space": "s1", "space_label": "notes", "tab": "s1:12", "slot": 2, "monitor": "DP-1", "class": "firefox", "title": "Docs", "focused": false },
+        ])
+    );
+    let all = serde_json::to_string(&listed).unwrap();
+    assert!(!all.contains("scratchpad console"), "{all}");
+
+    // `space ls --json` stays focused on spaces and doesn't carry `clients`.
+    for row in env.ls_json() {
+        assert!(row.get("clients").is_none(), "{row}");
+    }
+
+    // Human-readable output marks the focused window with `*`.
+    let plain = env.ok(&["window", "ls"]);
+    let lines: Vec<&str> = plain.lines().collect();
+    assert_eq!(lines.len(), 5, "{plain}");
+    assert!(lines[0].starts_with("  ") && lines[0].contains(&bare) && lines[0].contains("Chat"));
+    assert!(
+        lines[2].starts_with("* ")
+            && lines[2].contains(&first)
+            && lines[2].contains("tab 1")
+            && lines[2].contains("zz-first"),
+        "{}",
+        lines[2]
+    );
+}
+
+#[test]
+fn window_ls_lists_a_window_on_a_renamed_tab_by_the_tab_it_shows_as() {
+    let env = Env::new();
+    let first = env.add_window("s1:1");
+    let second = env.add_window("s1:2");
+    env.set_active("s1:2");
+    env.title_window(&second, "foot", "kept");
+    // The first tab ends and the second becomes the first: its workspace is
+    // renamed, so its address is still `s1:2`.
+    env.close_window(&first);
+    env.ok(&["renumber"]);
+    assert_eq!(env.active(), "s1:1");
+
+    let listed: Value = serde_json::from_str(&env.ok(&["window", "ls", "--json"])).unwrap();
+    assert_eq!(
+        listed["windows"],
+        json!([{
+            "address": second,
+            "space": "s1",
+            "space_label": "s1",
+            "tab": "s1:1",
+            "slot": 1,
+            "monitor": "eDP-1",
+            "class": "foot",
+            "title": "kept",
+            "focused": true,
+        }])
+    );
+}
+
+#[test]
+fn window_go_goes_to_the_windows_own_tab_not_the_one_last_left() {
+    let env = Env::new();
+    let one = env.add_terminal("s1:1", &env.dir("ren"));
+    let two = env.add_window("s1:2");
+    env.add_window("s2:1");
+    env.set_active("s2:1");
+    env.ok(&["ls"]);
+    env.dispatched();
+
+    // A space that isn't active, on a tab that isn't the one it was left on.
+    env.ok(&["tab", "go", "s1:1"]);
+    env.ok(&["tab", "go", "s2:1"]);
+    env.dispatched();
+    env.ok(&["window", "go", &two]);
+    assert_eq!(env.active(), "s1:2");
+    assert_eq!(
+        env.dispatched(),
+        [format!(r#"hl.dsp.focus({{ window = "address:{two}" }})"#)]
+    );
+
+    // It is the tab the space is now on, so going back to the space lands there.
+    env.ok(&["go", "s2"]);
+    assert_eq!(env.active(), "s2:1");
+    env.ok(&["go", "s1"]);
+    assert_eq!(env.active(), "s1:2");
+
+    // And again, to the other tab, by its address.
+    env.ok(&["window", "go", &one]);
+    assert_eq!(env.active(), "s1:1");
+    env.ok(&["go", "s2"]);
+    env.ok(&["go", "s1"]);
+    assert_eq!(env.active(), "s1:1");
+}
+
+#[test]
+fn window_go_reaches_a_window_on_another_monitor_and_in_home() {
+    let env = Env::new();
+    let here = env.add_window("s1:1");
+    let there = env.add_window("s1:11");
+    let plain = env.add_window("3");
+    env.plug_in("s1:11");
+    env.set_active("s1:1");
+    env.ok(&["ls"]);
+
+    env.ok(&["window", "go", &there]);
+    assert_eq!(env.active(), "s1:11");
+    env.ok(&["window", "go", &plain]);
+    assert_eq!(env.active(), "3");
+    env.ok(&["window", "go", &here]);
+    assert_eq!(env.active(), "s1:1");
+}
+
+#[test]
+fn window_go_finds_a_window_on_a_renamed_tab() {
+    let env = Env::new();
+    let first = env.add_window("s1:1");
+    let second = env.add_window("s1:2");
+    env.add_window("s2:1");
+    env.set_active("s1:2");
+    // The first tab ends and the second becomes the first: its workspace is
+    // renamed, so its address is still `s1:2`.
+    env.close_window(&first);
+    env.ok(&["renumber"]);
+    env.ok(&["go", "s2"]);
+    assert_eq!(env.active(), "s2:1");
+
+    env.ok(&["window", "go", &second]);
+    assert_eq!(env.active(), "s1:1");
+    assert_eq!(
+        env.dispatched().last().unwrap(),
+        &format!(r#"hl.dsp.focus({{ window = "address:{second}" }})"#)
+    );
+}
+
+#[test]
+fn window_go_takes_a_scratchpad_window_without_recording_a_tab() {
+    let env = Env::new();
+    env.add_window("s1:1");
+    env.add_window("s1:2");
+    env.add_window("s2:1");
+    let scratch = env.add_window("special:scratch");
+    env.set_active("s1:2");
+    env.ok(&["ls"]);
+    // s1 was left on its second tab.
+    env.ok(&["go", "s2"]);
+    env.dispatched();
+
+    // It is in no space: it is only focused, and nothing is remembered.
+    env.ok(&["window", "go", &scratch]);
+    assert_eq!(
+        env.dispatched(),
+        [format!(
+            r#"hl.dsp.focus({{ window = "address:{scratch}" }})"#
+        )]
+    );
+    env.set_active("s2:1");
+    env.ok(&["go", "s1"]);
+    assert_eq!(env.active(), "s1:2");
+}
+
+#[test]
+fn window_go_does_nothing_for_a_window_that_is_gone() {
+    let env = Env::new();
+    let window = env.add_window("s1:1");
+    env.add_window("s2:1");
+    env.set_active("s2:1");
+    env.ok(&["ls"]);
+    env.close_window(&window);
+    env.dispatched();
+
+    env.ok(&["window", "go", &window]);
+    assert_eq!(env.active(), "s2:1");
+    assert!(env.dispatched().is_empty());
+    // Not an address at all.
+    env.fails(&["window", "go", "nope"]);
+}
+
+#[test]
 fn watch_and_ls_list_each_spaces_windows_for_the_search() {
     use std::time::Duration;
 
@@ -4504,19 +4828,6 @@ fn watch_and_ls_list_each_spaces_windows_for_the_search() {
     let all = serde_json::to_string(&state).unwrap();
     assert!(!all.contains("scratchpad console"), "{all}");
     assert_eq!(state["version"], 2, "a new field, no new version");
-
-    // `space ls --json` says the same, by tab ids.
-    let rows = env.ls_json();
-    let ls = |id: &str| rows.iter().find(|row| row["id"] == id).unwrap()["clients"].clone();
-    assert_eq!(
-        ls("s1"),
-        json!([
-            { "address": first, "tab": "s1:1", "class": "foot", "title": "zz-first" },
-            { "address": second, "tab": "s1:2", "class": "antigravity", "title": "Antigravity - plan" },
-            { "address": other, "tab": "s1:12", "class": "firefox", "title": "Docs" },
-        ])
-    );
-    assert_eq!(ls("home").as_array().unwrap().len(), 2);
 }
 
 #[test]
@@ -5481,7 +5792,7 @@ fn a_tab_named_as_it_opens_keeps_its_name_while_the_tabs_are_renumbered() {
 }
 
 impl Env {
-    fn evaluated(&self) -> usize {
+    fn evaluated_count(&self) -> usize {
         self.hypr.lock().unwrap().evaluated.len()
     }
 }
@@ -5491,9 +5802,9 @@ fn renumbering_in_the_omarchy_style_never_moves_windows() {
     let env = Env::new();
     browser_era_tabs(&env);
     env.write_config(OMARCHY_TABS);
-    let before = env.evaluated();
+    let before = env.evaluated_count();
     env.ok(&["renumber"]);
-    assert_eq!(env.evaluated(), before, "nothing run");
+    assert_eq!(env.evaluated_count(), before, "nothing run");
     assert!(
         env.has_address("s1:3"),
         "left as it was, for the commands that ask"
@@ -5506,10 +5817,10 @@ fn the_omarchy_tab_style_refuses_to_reorder_while_a_tab_has_an_old_address() {
     let (a, b, c) = browser_era_tabs(&env);
     env.write_config(OMARCHY_TABS);
     env.set_active("s1:1");
-    let evaluated = env.evaluated();
+    let evaluated = env.evaluated_count();
     let err = env.fails(&["tab", "reorder", "s1:1", "2"]);
     assert!(err.contains("can't reorder"), "{err}");
-    assert_eq!(env.evaluated(), evaluated, "nothing ran");
+    assert_eq!(env.evaluated_count(), evaluated, "nothing ran");
     assert!(env.dispatched().iter().all(|d| !d.contains("window.move")));
     assert_eq!(env.window_place(&a), "s1:1");
     assert_eq!(env.window_place(&b), "s1:2");
@@ -5564,124 +5875,6 @@ fn a_reorder_on_the_second_monitor_lands_there_with_the_cursor_left_be() {
     let after_moves = at("end)\n");
     assert!(no_warps < there && there < moves && moves < after_moves);
     assert!(after_moves < back && back < restored);
-}
-
-#[test]
-fn window_focus_goes_to_the_windows_own_tab_not_the_one_last_left() {
-    let env = Env::new();
-    let one = env.add_terminal("s1:1", &env.dir("ren"));
-    let two = env.add_window("s1:2");
-    env.add_window("s2:1");
-    env.set_active("s2:1");
-    env.ok(&["ls"]);
-    env.dispatched();
-
-    // A space that isn't active, on a tab that isn't the one it was left on.
-    env.ok(&["tab", "go", "s1:1"]);
-    env.ok(&["tab", "go", "s2:1"]);
-    env.dispatched();
-    env.ok(&["window", "focus", &two]);
-    assert_eq!(env.active(), "s1:2");
-    assert_eq!(
-        env.dispatched(),
-        [format!(r#"hl.dsp.focus({{ window = "address:{two}" }})"#)]
-    );
-
-    // It is the tab the space is now on, so going back to the space lands there.
-    env.ok(&["go", "s2"]);
-    assert_eq!(env.active(), "s2:1");
-    env.ok(&["go", "s1"]);
-    assert_eq!(env.active(), "s1:2");
-
-    // And again, to the other tab, by its address.
-    env.ok(&["window", "focus", &one]);
-    assert_eq!(env.active(), "s1:1");
-    env.ok(&["go", "s2"]);
-    env.ok(&["go", "s1"]);
-    assert_eq!(env.active(), "s1:1");
-}
-
-#[test]
-fn window_focus_reaches_a_window_on_another_monitor_and_in_home() {
-    let env = Env::new();
-    let here = env.add_window("s1:1");
-    let there = env.add_window("s1:11");
-    let plain = env.add_window("3");
-    env.plug_in("s1:11");
-    env.set_active("s1:1");
-    env.ok(&["ls"]);
-
-    env.ok(&["window", "focus", &there]);
-    assert_eq!(env.active(), "s1:11");
-    env.ok(&["window", "focus", &plain]);
-    assert_eq!(env.active(), "3");
-    env.ok(&["window", "focus", &here]);
-    assert_eq!(env.active(), "s1:1");
-}
-
-#[test]
-fn window_focus_finds_a_window_on_a_renamed_tab() {
-    let env = Env::new();
-    let first = env.add_window("s1:1");
-    let second = env.add_window("s1:2");
-    env.add_window("s2:1");
-    env.set_active("s1:2");
-    // The first tab ends and the second becomes the first: its workspace is
-    // renamed, so its address is still `s1:2`.
-    env.close_window(&first);
-    env.ok(&["renumber"]);
-    env.ok(&["go", "s2"]);
-    assert_eq!(env.active(), "s2:1");
-
-    env.ok(&["window", "focus", &second]);
-    assert_eq!(env.active(), "s1:1");
-    assert_eq!(
-        env.dispatched().last().unwrap(),
-        &format!(r#"hl.dsp.focus({{ window = "address:{second}" }})"#)
-    );
-}
-
-#[test]
-fn window_focus_takes_a_scratchpad_window_without_recording_a_tab() {
-    let env = Env::new();
-    env.add_window("s1:1");
-    env.add_window("s1:2");
-    env.add_window("s2:1");
-    let scratch = env.add_window("special:scratch");
-    env.set_active("s1:2");
-    env.ok(&["ls"]);
-    // s1 was left on its second tab.
-    env.ok(&["go", "s2"]);
-    env.dispatched();
-
-    // It is in no space: it is only focused, and nothing is remembered.
-    env.ok(&["window", "focus", &scratch]);
-    assert_eq!(
-        env.dispatched(),
-        [format!(
-            r#"hl.dsp.focus({{ window = "address:{scratch}" }})"#
-        )]
-    );
-    env.set_active("s2:1");
-    env.ok(&["go", "s1"]);
-    assert_eq!(env.active(), "s1:2");
-}
-
-#[test]
-fn window_focus_does_nothing_for_a_window_that_is_gone() {
-    let env = Env::new();
-    let window = env.add_window("s1:1");
-    env.add_window("s2:1");
-    env.set_active("s2:1");
-    env.ok(&["ls"]);
-    env.close_window(&window);
-    env.dispatched();
-
-    env.ok(&["window", "focus", &window]);
-    assert_eq!(env.active(), "s2:1");
-    assert!(env.dispatched().is_empty());
-    // Not an address at all.
-    env.fails(&["window", "focus", "nope"]);
 }
 
 #[test]
@@ -7271,4 +7464,641 @@ fn non_table_browser_in_config_does_not_fail_other_settings() {
             _ => assert!(setting.get("problem").is_none(), "{setting}"),
         }
     }
+}
+
+#[test]
+fn space_shell_exec_proxies_osc_7501_exits_directly_and_signals_restore() {
+    use std::io::Read;
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Stdio;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let run_dir = tmp.path().join("run");
+    let status_dir = run_dir.join("omarchy-spaces/status");
+    let restore_dir = run_dir.join("omarchy-spaces/restore");
+    fs::create_dir_all(&restore_dir).unwrap();
+    let waiting_marker = restore_dir.join("999-s1-0");
+    fs::write(&waiting_marker, "").unwrap();
+    let seen_file = tmp.path().join("seen.json");
+
+    // Companion command run via `--exec`: emits OSC 7501 and exits with code 7.
+    let cmd_script = tmp.path().join("fake-attach");
+    fs::write(
+        &cmd_script,
+        format!(
+            r#"#!/bin/sh
+printf '\033]7501;state=working:app=rex\033\\'
+sleep 0.15
+cp "{}/pid-$$.json" '{}' 2>/dev/null || true
+exit 7
+"#,
+            status_dir.display(),
+            seen_file.display(),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&cmd_script, fs::Permissions::from_mode(0o755)).unwrap();
+
+    // Poison SHELL so we prove `--exec` never invokes or falls back to `$SHELL`.
+    let poison_shell = tmp.path().join("poison-shell");
+    fs::write(&poison_shell, "#!/bin/sh\necho POISON >&2\nexit 99\n").unwrap();
+    fs::set_permissions(&poison_shell, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut master_fd = -1;
+    let mut slave_fd = -1;
+    assert_eq!(
+        unsafe {
+            libc::openpty(
+                &mut master_fd,
+                &mut slave_fd,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        },
+        0
+    );
+    let master = unsafe { OwnedFd::from_raw_fd(master_fd) };
+    let slave = unsafe { OwnedFd::from_raw_fd(slave_fd) };
+    let dup = |fd| unsafe { OwnedFd::from_raw_fd(libc::dup(fd)) };
+
+    let run_json = serde_json::to_string(&vec![cmd_script.to_string_lossy().to_string()]).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_space"))
+        .args(["shell", "--exec"])
+        .env("SHELL", &poison_shell)
+        .env("XDG_RUNTIME_DIR", &run_dir)
+        .env("SPACES_RUN", &run_json)
+        .env("SPACES_RESTORE", "999-s1-0")
+        .env_remove("SPACES_PTY")
+        .stdin(Stdio::from(dup(slave.as_raw_fd())))
+        .stdout(Stdio::from(dup(slave.as_raw_fd())))
+        .stderr(Stdio::from(dup(slave.as_raw_fd())))
+        .spawn()
+        .unwrap();
+    drop(slave);
+
+    let mut outer_file = std::fs::File::from(master);
+    let mut outer_output = Vec::new();
+    let _ = outer_file.read_to_end(&mut outer_output);
+
+    let exit = child.wait().unwrap();
+    assert_eq!(
+        exit.code(),
+        Some(7),
+        "expected child's exit code without invoking $SHELL"
+    );
+    let parsed: Value = serde_json::from_str(&fs::read_to_string(&seen_file).unwrap()).unwrap();
+    assert_eq!(parsed["word"], "working");
+    assert!(
+        !waiting_marker.exists(),
+        "space shell --exec should remove the restore waiting marker on exit"
+    );
+}
+
+#[test]
+fn exec_flag_and_terminal_beside_silent_json() {
+    let env = Env::new();
+    let app = env.dir("app");
+    let other = env.dir("other");
+    let w1 = env.add_terminal("s1:1", &app);
+    let _w2 = env.add_terminal("s2:1", &other);
+    env.set_active("s2:1");
+
+    // `--exec` without a command is rejected on all three entry points.
+    assert!(env.fails(&["new", "--exec"]).contains("--exec requires"));
+    assert!(
+        env.fails(&["tab", "new", "--exec"])
+            .contains("--exec requires")
+    );
+    assert!(
+        env.fails(&["terminal", "--exec"])
+            .contains("--exec requires")
+    );
+
+    // `space terminal --beside <window> --silent --json --exec -- <cmd...>`
+    // opens on `w1`'s workspace (`s1:1`) without stealing focus from `s2:1`.
+    let out: Value = serde_json::from_str(&env.ok(&[
+        "terminal",
+        "--beside",
+        &w1,
+        "--silent",
+        "--json",
+        "--exec",
+        "--",
+        "space-rex",
+        "attach",
+        "hal-1:pane-2",
+    ]))
+    .unwrap();
+    assert_eq!(out["version"], 1);
+    assert_eq!(out["space"], "s1");
+    assert_eq!(out["tab"], "s1:1");
+    assert_eq!(out["dir"], app.to_string_lossy().as_ref());
+    let opened = out["window"].as_str().expect("window address");
+    assert_eq!(env.window_place(opened), "s1:1");
+    assert_eq!(env.active(), "s2:1", "--silent must not steal focus");
+
+    // Verify `space shell --exec` and JSON `SPACES_RUN` were passed.
+    let ran = fs::read_to_string(env.home().join("ran")).unwrap();
+    assert!(
+        ran.lines().last().unwrap().ends_with(" shell --exec"),
+        "expected shell --exec, got: {ran}"
+    );
+    let runs = fs::read_to_string(env.home().join("runs")).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(runs.lines().last().unwrap()).unwrap(),
+        json!(["space-rex", "attach", "hal-1:pane-2"])
+    );
+
+    // `space new --silent --exec -- ...` and `space tab new --silent --exec -- ...`
+    // also invoke `space shell --exec`.
+    env.ok(&[
+        "tab", "new", "-s", "s1", "--silent", "--exec", "--", "ssh", "hal-1",
+    ]);
+    let ran = fs::read_to_string(env.home().join("ran")).unwrap();
+    assert!(
+        ran.lines().last().unwrap().ends_with(" shell --exec"),
+        "expected shell --exec for tab new, got: {ran}"
+    );
+
+    // Unknown window address fails cleanly.
+    assert!(
+        env.fails(&["terminal", "--beside", "0xdeadbeef", "--silent"])
+            .contains("no window")
+    );
+}
+
+#[test]
+fn attached_session_surfaces_in_ls_window_events_and_restores_via_exec() {
+    let env = Env::new();
+    let w1 = env.add_window("s1:1");
+    let pid1 = 1000 + u32::from_str_radix(w1.trim_start_matches("0x"), 16).unwrap();
+
+    // Write fake attached state with remote folder/checkout, session handle, and restore argv.
+    fs::write(
+        env.cwds().join(format!("{pid1}.attached")),
+        json!({
+            "session": { "provider": "rex", "token": "hal-1:pane-1" },
+            "folder": "/nonexistent-remote/srv/api/src",
+            "checkout": "/nonexistent-remote/srv/api",
+            "program": "claude",
+            "restore": ["space-rex", "attach", "hal-1:pane-1"]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    // 1. `space ls --json` exposes `session` and names the space after `checkout`.
+    let rows = env.ls_json();
+    let s1 = rows.iter().find(|r| r["id"] == "s1").unwrap();
+    assert_eq!(s1["label"], "api");
+    assert_eq!(s1["folder"], "/nonexistent-remote/srv/api");
+    assert_eq!(
+        s1["terminals"][0]["session"],
+        json!({ "provider": "rex", "token": "hal-1:pane-1" })
+    );
+    assert_eq!(s1["terminals"][0]["label"], "claude");
+
+    // 2. `space window ls --json` exposes `session` on the attached window.
+    let win_list: Value = serde_json::from_str(&env.ok(&["window", "ls", "--json"])).unwrap();
+    let win = win_list["windows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["address"] == w1)
+        .unwrap();
+    assert_eq!(
+        win["session"],
+        json!({ "provider": "rex", "token": "hal-1:pane-1" })
+    );
+
+    // 3. `space events` emits `space.changed` with `"terminals"` when `session` changes
+    //    even while window count stays 1.
+    let watch = Watch::start(&env);
+    let stream = Watch::run(env.command(&["events"]));
+    let snap = stream.next_state(Duration::from_secs(3));
+    assert_eq!(snap["type"], "snapshot");
+
+    fs::write(
+        env.cwds().join(format!("{pid1}.attached")),
+        json!({
+            "session": { "provider": "rex", "token": "hal-1:pane-2" },
+            "folder": "/nonexistent-remote/srv/api/src",
+            "checkout": "/nonexistent-remote/srv/api",
+            "program": "claude",
+            "restore": ["space-rex", "attach", "hal-1:pane-2"]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let left = deadline
+            .checked_duration_since(Instant::now())
+            .expect("never saw space.changed with terminals");
+        let ev = stream.next_state(left);
+        if ev["type"] == "space.changed"
+            && ev["space"]["id"] == "s1"
+            && ev["changed"]
+                .as_array()
+                .is_some_and(|arr| arr.iter().any(|f| f == "terminals"))
+        {
+            assert_eq!(
+                ev["space"]["terminals"][0]["session"],
+                json!({ "provider": "rex", "token": "hal-1:pane-2" })
+            );
+            break;
+        }
+    }
+
+    // Wait for `session.json` to settle with the updated `restore` argv.
+    let session_path = env.state().join("session.json");
+    let want_restore = json!(["space-rex", "attach", "hal-1:pane-2"]);
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        if let Ok(text) = fs::read_to_string(&session_path)
+            && let Ok(val) = serde_json::from_str::<Value>(&text)
+            && val["spaces"].as_array().is_some_and(|spaces| {
+                spaces.iter().any(|s| {
+                    s["id"] == "s1" && s["windows"][0]["terminal"]["restore"] == want_restore
+                })
+            })
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "session.json never settled with updated restore argv: {}",
+            fs::read_to_string(&session_path).unwrap_or_default()
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+
+    drop(stream);
+    drop(watch);
+
+    // 4. Simulate a Hyprland restart and run `space restore`: it launches
+    //    `space shell --exec` in `$HOME` (since remote dir doesn't exist locally)
+    //    with `SPACES_RUN` set to the saved `restore` argv.
+    env.close_window(&w1);
+    let mut prev: Value =
+        serde_json::from_str(&fs::read_to_string(&session_path).unwrap()).unwrap();
+    prev["instance"] = json!("older-hypr");
+    fs::write(&session_path, serde_json::to_string_pretty(&prev).unwrap()).unwrap();
+
+    let restored_out = env.ok(&["restore"]);
+    assert!(restored_out.contains("Restored 1 space"), "{restored_out}");
+
+    let launched = env.launched(1);
+    assert_eq!(
+        launched.last().unwrap(),
+        &env.home().to_string_lossy().to_string(),
+        "remote restore should launch in $HOME"
+    );
+    let ran = fs::read_to_string(env.home().join("ran")).unwrap();
+    assert!(
+        ran.lines().last().unwrap().ends_with(" shell --exec"),
+        "expected shell --exec on restore, got: {ran}"
+    );
+    let runs = fs::read_to_string(env.home().join("runs")).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(runs.lines().last().unwrap()).unwrap(),
+        json!(["space-rex", "attach", "hal-1:pane-2"])
+    );
+}
+
+#[test]
+fn restore_fast_exit_returns_immediately_instead_of_timing_out() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let env = Env::new();
+    // Simulate a terminal whose `space shell --exec` command exits immediately
+    // before Hyprland maps a window: run the actual `space shell --exec` passed
+    // to `xdg-terminal-exec` so it clears the waiting marker itself.
+    env.hypr.lock().unwrap().terminal_start = Duration::from_secs(30);
+    let stub = env.home().join("stubs/xdg-terminal-exec");
+    fs::write(&stub, "#!/bin/sh\nshift\nexec \"$@\"\n").unwrap();
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+
+    fs::create_dir_all(env.state()).unwrap();
+    fs::write(
+        env.state().join("session.json"),
+        json!({
+            "version": 1,
+            "instance": "older-hypr",
+            "spaces": [{
+                "id": "s1",
+                "windows": [{
+                    "tab": 1,
+                    "terminal": {
+                        "folder": "/nonexistent-remote/srv/gone",
+                        "restore": ["/bin/sh", "-c", "exit 0"]
+                    },
+                    "address": "0x1"
+                }]
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let started = Instant::now();
+    let out = env.ok(&["restore"]);
+    let elapsed = started.elapsed();
+    assert!(out.contains("Restored 1 space"), "{out}");
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "expected early exit without 10s RESTORE_TIMEOUT stall, took {elapsed:?}"
+    );
+    // Reservation should have been cleaned up since no window opened.
+    let reserved = env.root.path().join("run/omarchy-spaces/reserved/s1:1");
+    assert!(
+        !reserved.exists(),
+        "reservation should be released on early exit"
+    );
+}
+
+#[test]
+fn new_exec_without_dir_does_not_stamp_focused_local_folder_onto_remote_space() {
+    let env = Env::new();
+    let local_app = env.dir("local-app");
+    env.add_terminal("s1:1", &local_app);
+    env.set_active("s1:1");
+
+    // A background companion opens a remote space while `s1` (`local-app`) is focused.
+    let created: Value = serde_json::from_str(&env.ok(&[
+        "new",
+        "--silent",
+        "--json",
+        "--exec",
+        "--",
+        "space-rex",
+        "attach",
+        "hal-1:pane-1",
+    ]))
+    .unwrap();
+    let id = created["id"].as_str().unwrap();
+    let win = created["window"].as_str().unwrap();
+    let pid = 1000 + u32::from_str_radix(win.trim_start_matches("0x"), 16).unwrap();
+
+    fs::write(
+        env.cwds().join(format!("{pid}.attached")),
+        json!({
+            "session": { "provider": "rex", "token": "hal-1:pane-1" },
+            "folder": "/nonexistent-remote/srv/api/src",
+            "checkout": "/nonexistent-remote/srv/api",
+            "program": "claude",
+            "restore": ["/usr/bin/space-rex", "attach", "hal-1:pane-1"]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let rows = env.ls_json();
+    let remote = rows.iter().find(|r| r["id"] == id).unwrap();
+    assert_eq!(remote["label"], "api");
+    assert_eq!(remote["folder"], "/nonexistent-remote/srv/api");
+
+    // Passing an explicit local dir still keeps that local folder for the space.
+    let pinned_dir = env.dir("pinned-local");
+    let created_explicit: Value = serde_json::from_str(&env.ok(&[
+        "new",
+        pinned_dir.to_str().unwrap(),
+        "--silent",
+        "--json",
+        "--exec",
+        "--",
+        "space-rex",
+        "attach",
+        "hal-1:pane-2",
+    ]))
+    .unwrap();
+    let id2 = created_explicit["id"].as_str().unwrap();
+    let win2 = created_explicit["window"].as_str().unwrap();
+    let pid2 = 1000 + u32::from_str_radix(win2.trim_start_matches("0x"), 16).unwrap();
+
+    fs::write(
+        env.cwds().join(format!("{pid2}.attached")),
+        json!({
+            "session": { "provider": "rex", "token": "hal-1:pane-2" },
+            "folder": "/nonexistent-remote/srv/api/src",
+            "checkout": "/nonexistent-remote/srv/api",
+            "program": "claude",
+            "restore": ["/usr/bin/space-rex", "attach", "hal-1:pane-2"]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let rows = env.ls_json();
+    let pinned = rows.iter().find(|r| r["id"] == id2).unwrap();
+    assert_eq!(pinned["label"], "api");
+    assert_eq!(pinned["folder"], pinned_dir.to_str().unwrap());
+
+    // Writing `attached/<pid>.json` at startup with `folder: None` (before
+    // connecting, while the process's cwd is an existing local dir) must not
+    // lock the space's folder to that local dir once the remote folder arrives.
+    let created_connecting: Value = serde_json::from_str(&env.ok(&[
+        "new",
+        "--silent",
+        "--json",
+        "--exec",
+        "--",
+        "space-rex",
+        "attach",
+        "hal-1:pane-3",
+    ]))
+    .unwrap();
+    let id3 = created_connecting["id"].as_str().unwrap();
+    let win3 = created_connecting["window"].as_str().unwrap();
+    let pid3 = 1000 + u32::from_str_radix(win3.trim_start_matches("0x"), 16).unwrap();
+
+    // Process's own cwd is the focused local folder, and startup attached state
+    // only reports `session` before connecting.
+    std::os::unix::fs::symlink(&local_app, env.cwds().join(pid3.to_string())).unwrap();
+    fs::write(
+        env.cwds().join(format!("{pid3}.attached")),
+        json!({
+            "session": { "provider": "rex", "token": "hal-1:pane-3" }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let rows = env.ls_json();
+    let connecting = rows.iter().find(|r| r["id"] == id3).unwrap();
+    assert_eq!(connecting["label"], id3);
+    assert!(connecting["folder"].is_null());
+
+    // Once connected, the remote checkout cleanly becomes the space's folder.
+    fs::write(
+        env.cwds().join(format!("{pid3}.attached")),
+        json!({
+            "session": { "provider": "rex", "token": "hal-1:pane-3" },
+            "folder": "/nonexistent-remote/srv/api/src",
+            "checkout": "/nonexistent-remote/srv/api",
+            "program": "claude",
+            "restore": ["/usr/bin/space-rex", "attach", "hal-1:pane-3"]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let rows = env.ls_json();
+    let connected = rows.iter().find(|r| r["id"] == id3).unwrap();
+    assert_eq!(connected["label"], "api");
+    assert_eq!(connected["folder"], "/nonexistent-remote/srv/api");
+}
+
+#[test]
+fn restore_finished_refreshes_background_space_sessions_before_firing() {
+    let env = Env::new();
+    let app = env.dir("app");
+    env.add_terminal("s1:1", &app);
+    let bg = env.add_terminal("s2:1", &app);
+    let bg_pid = 1000 + u32::from_str_radix(bg.trim_start_matches("0x"), 16).unwrap();
+    env.set_active("s1:1");
+
+    // Simulate a restore in progress where the background space's attach client
+    // hasn't written `attached/<pid>.json` yet when `watch` first starts.
+    let restoring = env.root.path().join("run/omarchy-spaces/restoring");
+    fs::create_dir_all(restoring.parent().unwrap()).unwrap();
+    let pid = std::process::id();
+    let started = space_session::process_started(pid).unwrap();
+    fs::write(&restoring, format!("{pid} {started}\n")).unwrap();
+
+    let watch = Watch::start(&env);
+    let stream = Watch::run(env.command(&["events"]));
+    let snap = stream.next_state(Duration::from_secs(3));
+    assert_eq!(snap["type"], "snapshot");
+    assert_eq!(snap["restoring"], true);
+    let s2 = snap["spaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == "s2")
+        .unwrap();
+    assert!(s2["terminals"][0].get("session").is_none());
+
+    // Now the background attach client reports its session and restore ends —
+    // with no Hyprland events and well before `watch`'s 2s `SLOW` tick.
+    fs::write(
+        env.cwds().join(format!("{bg_pid}.attached")),
+        json!({
+            "session": { "provider": "rex", "token": "hal-1:bg" },
+            "folder": "/nonexistent-remote/srv/bg",
+            "program": "claude",
+            "restore": ["/usr/bin/space-rex", "attach", "hal-1:bg"]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::remove_file(&restoring).unwrap();
+
+    let deadline = Instant::now() + Duration::from_millis(1500);
+    let mut saw_bg_session = false;
+    loop {
+        let left = deadline
+            .checked_duration_since(Instant::now())
+            .expect("never saw restore.finished before SLOW tick");
+        let ev = stream.next_state(left);
+        if ev["type"] == "space.changed"
+            && ev["space"]["id"] == "s2"
+            && ev["space"]["terminals"][0]["session"]
+                == json!({ "provider": "rex", "token": "hal-1:bg" })
+        {
+            saw_bg_session = true;
+        } else if ev["type"] == "restore.finished" {
+            assert!(
+                saw_bg_session,
+                "background space's session should be published before restore.finished"
+            );
+            break;
+        }
+    }
+
+    drop(stream);
+    drop(watch);
+}
+
+#[test]
+fn events_reports_restoring_at_login_before_auto_restore_starts() {
+    let env = Env::new();
+    let app = env.dir("app");
+    let state = env.home().join(".local/state/omarchy-spaces");
+    fs::create_dir_all(&state).unwrap();
+    let saved = json!({
+        "instance": "before",
+        "spaces": [{
+            "name": "Work",
+            "windows": [{ "tab": 1, "terminal": { "folder": app } }]
+        }]
+    });
+    fs::write(state.join("session.json"), saved.to_string()).unwrap();
+
+    // `space watch` starts before `space restore --auto` has launched: its
+    // initial `space events` snapshot already reports `restoring: true`.
+    let watch = Watch::start(&env);
+    let stream = Watch::run(env.command(&["events"]));
+    let snap = stream.next_state(Duration::from_secs(3));
+    assert_eq!(snap["type"], "snapshot");
+    assert_eq!(snap["restoring"], true);
+
+    // Once `space restore --auto` runs and finishes, the restored space appears
+    // and `restore.finished` fires without any premature gap.
+    env.ok(&["restore", "--auto"]);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut saw_work = false;
+    loop {
+        let left = deadline
+            .checked_duration_since(Instant::now())
+            .expect("never saw restore.finished after auto-restore");
+        let ev = stream.next_state(left);
+        assert_ne!(
+            ev["type"], "restore.started",
+            "should stay restoring continuously from startup until restore.finished"
+        );
+        if (ev["type"] == "space.created" || ev["type"] == "space.changed")
+            && ev["space"]["label"] == "Work"
+        {
+            saw_work = true;
+        } else if ev["type"] == "restore.finished" {
+            assert!(
+                saw_work,
+                "restored space should arrive before restore.finished"
+            );
+            break;
+        }
+    }
+    drop(stream);
+    drop(watch);
+
+    // With `[restore] auto = false`, a waiting session does not hold `restoring`.
+    let env_off = Env::new();
+    let app_off = env_off.dir("app");
+    let state_off = env_off.home().join(".local/state/omarchy-spaces");
+    fs::create_dir_all(&state_off).unwrap();
+    fs::write(
+        state_off.join("session.json"),
+        json!({
+            "instance": "before",
+            "spaces": [{
+                "name": "Work",
+                "windows": [{ "tab": 1, "terminal": { "folder": app_off } }]
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    env_off.write_config("[restore]\nauto = false\n");
+
+    let watch_off = Watch::start(&env_off);
+    let stream_off = Watch::run(env_off.command(&["events"]));
+    let snap_off = stream_off.next_state(Duration::from_secs(3));
+    assert_eq!(snap_off["type"], "snapshot");
+    assert_eq!(snap_off["restoring"], false);
+    drop(stream_off);
+    drop(watch_off);
 }

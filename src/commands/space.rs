@@ -9,7 +9,7 @@ use anyhow::{Result, bail};
 use serde::Serialize;
 
 use super::{
-    focus, forget, forget_ended, fresh_space, keeps_empty, moved, open_items_then, remember,
+    focus_with, forget, forget_ended, fresh_space, keeps_empty, moved, open_items_then, remember,
     resolve_dir, take_turn, target_space,
 };
 use crate::context;
@@ -31,6 +31,7 @@ pub struct NewOptions {
     pub name: Option<String>,
     pub silent: bool,
     pub json: bool,
+    pub exec: bool,
     pub command: Vec<String>,
     /// What to open, in place of the `[new_space]` setting: `--open`'s words.
     pub open: Option<String>,
@@ -59,6 +60,9 @@ pub fn new(opts: NewOptions) -> Result<()> {
         Some(raw) => spaces::clean_name(&raw)?,
         None => None,
     };
+    if opts.exec && opts.command.is_empty() {
+        bail!("--exec requires a command after --");
+    }
     if !opts.command.is_empty() {
         crate::shell::encode_run(&opts.command)?;
     }
@@ -73,6 +77,7 @@ pub fn new(opts: NewOptions) -> Result<()> {
         );
     }
     let hypr = Hypr::from_env()?;
+    let explicit_dir = opts.dir.is_some();
     let dir = match opts.dir {
         Some(dir) => resolve_dir(dir)?,
         None => live::caller_folder(&hypr)?.0,
@@ -97,10 +102,23 @@ pub fn new(opts: NewOptions) -> Result<()> {
         reserve::release(&paths::reserved_dir(), &workspace);
         None
     } else {
-        open_items_then(&hypr, &dir, &workspace, &env, &items, &opts.command, arrive)?
+        open_items_then(
+            &hypr,
+            &dir,
+            &workspace,
+            &env,
+            &items,
+            &opts.command,
+            opts.exec,
+            arrive,
+        )?
     };
 
     // The watcher may have seen the space by now, and made its entry.
+    // Don't pre-stamp a guessed local folder onto `--exec` spaces without an
+    // explicit `dir`, so a companion adopting a remote session isn't pinned to
+    // whatever unrelated space happened to be focused before its attach client
+    // reports in.
     let mut store = Store::lock(&paths::state_dir())?;
     let entry = store.entry(&id);
     // Something was to open and nothing showed up: not a space to keep, unless
@@ -109,7 +127,9 @@ pub fn new(opts: NewOptions) -> Result<()> {
         entry.fresh = true;
         entry.kept = false;
     }
-    entry.folder.get_or_insert(Folder::here(&dir));
+    if explicit_dir || !opts.exec {
+        entry.folder.get_or_insert(Folder::here(&dir));
+    }
     if let Some(name) = custom_name {
         entry.name = Some(name);
     }
@@ -202,12 +222,25 @@ pub fn current(json: bool) -> Result<()> {
     Ok(())
 }
 
-/// `space go <space>`: the space's last-focused workspace, or its first.
-pub fn go(target: String) -> Result<()> {
+/// `space go <space>`: the space's last-focused workspace, or its first,
+/// leaving the pointer where it is when `no_warp`.
+pub fn go(target: String, no_warp: bool) -> Result<()> {
     let hypr = Hypr::from_env()?;
     let (rows, _) = live::load_rows(Some(&hypr))?;
     let id = live::resolve(&rows, &target)?;
-    switch(&hypr, &id)
+    switch_with(&hypr, &id, no_warp)
+}
+
+/// `space go --nth N`: the space N places down the sidebar, `home` being 0,
+/// where you left it. Past the last one, nothing happens, so a key for each
+/// place does nothing until there's a space there.
+pub fn go_nth(n: usize, no_warp: bool) -> Result<()> {
+    let hypr = Hypr::from_env()?;
+    let (rows, _) = live::load_rows(Some(&hypr))?;
+    match rows.get(n) {
+        Some(row) => switch_with(&hypr, &row.id, no_warp),
+        None => Ok(()),
+    }
 }
 
 /// `space next` / `space prev`: the space after or before the active one in
@@ -239,6 +272,10 @@ pub(super) fn neighbour(rows: &[Row], forward: bool) -> Option<String> {
 /// workspace. Remembered first, so that whoever is told of the switch
 /// (`watch.rs`) already finds what you left.
 pub(super) fn switch(hypr: &Hypr, target: &str) -> Result<()> {
+    switch_with(hypr, target, false)
+}
+
+fn switch_with(hypr: &Hypr, target: &str, no_warp: bool) -> Result<()> {
     let active = hypr.active_workspace()?;
     let here = name::locate(active.id, &active.name);
     if here.space() == target {
@@ -250,7 +287,7 @@ pub(super) fn switch(hypr: &Hypr, target: &str) -> Result<()> {
     if let Some(left_at) = here.key() {
         remember(here.space(), left_at);
     }
-    focus(hypr, target, key)?;
+    focus_with(hypr, target, key, no_warp)?;
     // A space left with nothing open is gone (see `new`), and with it where
     // you left it, unless it's kept.
     if active.windows == 0

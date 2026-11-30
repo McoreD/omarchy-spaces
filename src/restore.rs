@@ -9,6 +9,7 @@ use anyhow::Result;
 use crate::browser::{self, Browser, Browsers};
 use crate::commands::{
     fresh_space, live_selector, remember, session_selector, session_workspace, wait_for_window,
+    wait_for_window_or_abort,
 };
 use crate::config::Config;
 use crate::folder::Folder;
@@ -40,6 +41,49 @@ const BROWSER_SETTLE: std::time::Duration = std::time::Duration::from_millis(150
 /// Where the windows a browser opens again itself wait, out of sight, until
 /// each is told and moved to where it was.
 const HIDDEN: &str = "special:omarchy-spaces";
+
+/// Says a restore is running until dropped, by a file naming this process,
+/// for `space events`.
+struct Running(PathBuf);
+
+impl Running {
+    /// `None` when the file can't be written: the restore goes on without it.
+    fn mark(path: &Path) -> Option<Self> {
+        let pid = std::process::id();
+        let started = space_session::process_started(pid)?;
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).ok()?;
+        }
+        std::fs::write(path, format!("{pid} {started}\n")).ok()?;
+        Some(Self(path.to_path_buf()))
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Whether a `space restore` is opening a saved session now.
+pub(crate) fn running() -> bool {
+    running_at(&paths::restoring_file())
+}
+
+/// Whether the file at `path` names a live process. One a restore that was
+/// killed left behind names a process that's gone, or a newer one with the
+/// same id, which started later.
+fn running_at(path: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let mut parts = text.split_whitespace();
+    let (Some(pid), Some(started)) = (parts.next().and_then(|p| p.parse().ok()), parts.next())
+    else {
+        return false;
+    };
+    space_session::process_started(pid).as_deref() == Some(started)
+}
 
 /// The browser's windows in sessions, latest first, by address.
 pub(crate) fn known_browsers(sessions: &[&Session]) -> HashMap<String, Browser> {
@@ -74,7 +118,17 @@ pub(crate) fn session_of(
                         .space_windows
                         .iter()
                         .find(|w| w.address == t.address)?;
-                    let conversation = t.shell.conversation.clone();
+                    let restore = t
+                        .shell
+                        .restore
+                        .as_ref()
+                        .filter(|argv| argv.first().is_some_and(|arg| !arg.is_empty()))
+                        .cloned();
+                    let conversation = if restore.is_some() {
+                        None
+                    } else {
+                        t.shell.conversation.clone()
+                    };
                     let folder = match &conversation {
                         Some(conversation) => Folder::here(&conversation.folder),
                         None => t.shell.folder.clone(),
@@ -82,6 +136,7 @@ pub(crate) fn session_of(
                     let kind = session::WindowKind::Terminal(session::Terminal {
                         folder: Some(folder),
                         conversation,
+                        restore,
                     });
                     session_window(snapshot, window, kind, before)
                 })
@@ -274,6 +329,7 @@ pub fn restore(file: Option<PathBuf>, auto: bool) -> Result<()> {
         println!("Nothing to restore");
         return Ok(());
     };
+    let _running = Running::mark(&paths::restoring_file());
 
     let start = hypr.active_workspace()?;
     let mut opened: HashSet<String> = HashSet::new();
@@ -296,8 +352,14 @@ pub fn restore(file: Option<PathBuf>, auto: bool) -> Result<()> {
                 left.spaces.remove(0);
                 session::set_previous(&state_dir, &left)
             })?;
+            space.prune_closed(&hypr);
             if !space.has_browser(None) {
-                space.note_restored(&hypr, config.restore.browsers)?;
+                if space.addresses.iter().any(Option::is_some) {
+                    space.note_restored(&hypr, config.restore.browsers)?;
+                } else if !space.saved.home {
+                    let workspace = session_workspace(&space.id, space.saved.windows[0].tab);
+                    reserve::release(&paths::reserved_dir(), &workspace);
+                }
             }
             for key in space.tabs() {
                 if !space.has_browser(Some(key)) {
@@ -324,6 +386,7 @@ pub fn restore(file: Option<PathBuf>, auto: bool) -> Result<()> {
         if config.restore.browsers {
             space.open_browsers(&hypr, &mut opened, &mut broken);
         }
+        space.prune_closed(&hypr);
         space.note_restored(&hypr, config.restore.browsers)?;
         for key in space.tabs() {
             if space.has_browser(Some(key)) {
@@ -523,6 +586,26 @@ impl Restoring {
         session::add_restored(&paths::state_dir(), &hypr.instance, restored)
     }
 
+    /// Drops any restored window addresses that have already closed (such as
+    /// a self-restored attach command whose remote pane was closed while away),
+    /// so `arrange()` cleanly redistributes their room.
+    fn prune_closed(&mut self, hypr: &Hypr) {
+        if !self.addresses.iter().any(Option::is_some) {
+            return;
+        }
+        let Ok(clients) = hypr.clients() else {
+            return;
+        };
+        let live: HashSet<&str> = clients.iter().map(|c| c.address.as_str()).collect();
+        for address in &mut self.addresses {
+            if let Some(addr) = address.as_deref()
+                && !live.contains(addr)
+            {
+                *address = None;
+            }
+        }
+    }
+
     /// Arranges a tab's windows as they were.
     fn arrange(&self, hypr: &Hypr, key: u8) {
         // Everything is open; only where is off.
@@ -571,6 +654,40 @@ impl Restoring {
     }
 }
 
+/// Ephemeral marker created while waiting for a restored terminal window.
+/// `space shell --exec` removes it if the command exits before mapping a
+/// window, letting `wait_for_window_or_abort` stop immediately.
+struct RestoreWaitingGuard {
+    path: Option<PathBuf>,
+}
+
+impl RestoreWaitingGuard {
+    fn create(token: &str) -> Self {
+        let Some(path) = shell::restore_waiting_path(token) else {
+            return Self { path: None };
+        };
+        let created = path
+            .parent()
+            .is_none_or(|dir| std::fs::create_dir_all(dir).is_ok())
+            && std::fs::File::create(&path).is_ok();
+        Self {
+            path: created.then_some(path),
+        }
+    }
+
+    fn exited_early(&self) -> bool {
+        self.path.as_ref().is_some_and(|path| !path.exists())
+    }
+}
+
+impl Drop for RestoreWaitingGuard {
+    fn drop(&mut self) {
+        if let Some(path) = &self.path {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 /// Opens a saved terminal, calling `opening` once it's on its way, and
 /// returns its window once it's up. `token` tells its window from others.
 fn reopen_terminal(
@@ -584,6 +701,7 @@ fn reopen_terminal(
 ) -> Result<Option<String>> {
     let workspace = session_workspace(id, tab);
     let events = hypr.events()?;
+    let waiting = RestoreWaitingGuard::create(token);
     hypr.dispatch(&hypr::exec_on(
         &restored_command(config, id, terminal, token),
         &format!("{} silent", live_selector(hypr, id, tab)),
@@ -599,13 +717,16 @@ fn reopen_terminal(
                 .is_some_and(|pid| terminal::was_given(pid, shell::RESTORE, token))
         })
     };
-    let window = wait_for_window(&events, &workspace, RESTORE_TIMEOUT, ours);
+    let window = wait_for_window_or_abort(&events, &workspace, RESTORE_TIMEOUT, ours, || {
+        waiting.exited_early()
+    });
     match &window {
         Some(address) => {
             if let Err(e) = hypr.dispatch(&hypr::animate_again(address)) {
                 eprintln!("space: warning: {e:#}");
             }
         }
+        None if waiting.exited_early() => {}
         None => eprintln!("space: warning: no terminal yet on {workspace}"),
     }
     Ok(window)
@@ -822,27 +943,37 @@ fn restored_command(
     terminal: &session::Terminal,
     token: &str,
 ) -> String {
-    // A folder that's gone gives way to the nearest one still there.
-    let dir = terminal
-        .folder
+    let restore_argv = terminal
+        .restore
         .as_ref()
-        .map(Folder::path)
-        .and_then(|dir| dir.ancestors().find(|dir| dir.is_dir()))
-        .map_or_else(paths::home, Path::to_path_buf);
-    let resume = terminal
-        .conversation
-        .as_ref()
-        // Its conversations are by folder.
-        .filter(|c| config.restore.agents && dir == c.folder)
-        .filter(|c| c.command().is_some())
-        .map(|c| format!("{} {}", c.agent, c.id));
+        .filter(|argv| argv.first().is_some_and(|arg| !arg.is_empty()));
+    let dir = terminal::launch_dir(
+        terminal.folder.as_ref().map(Folder::path),
+        restore_argv.is_some(),
+    );
+    let encoded_run = restore_argv.and_then(|argv| shell::encode_run(argv).ok());
+    let resume = if encoded_run.is_none() {
+        terminal
+            .conversation
+            .as_ref()
+            // Its conversations are by folder.
+            .filter(|c| config.restore.agents && dir == c.folder)
+            .filter(|c| c.command().is_some())
+            .map(|c| format!("{} {}", c.agent, c.id))
+    } else {
+        None
+    };
     let mut env = vec![(shell::RESTORE, token), (crate::context::SPACE_ID_ENV, id)];
-    let command = match &resume {
-        Some(resume) => {
+    let command = match (&encoded_run, &resume) {
+        (Some(run), _) => {
+            env.push((shell::RUN, run));
+            launch::exec_terminal()
+        }
+        (None, Some(resume)) => {
             env.push((shell::RESUME, resume));
             launch::resuming_terminal()
         }
-        None => launch::terminal(),
+        (None, None) => launch::terminal(),
     };
     terminal::command_in(&command, &dir, &env)
 }
@@ -925,5 +1056,84 @@ fn on_monitor(rect: Rect, monitor: Option<&hypr::Monitor>) -> Rect {
         y: monitor.y + rect.y.clamp(0, high - h),
         w,
         h,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restored_command_uses_exec_and_home_for_remote_restore_argv() {
+        let config = Config::default();
+        let remote = session::Terminal {
+            folder: Some(Folder::here("/nonexistent-remote-host/srv/api")),
+            conversation: None,
+            restore: Some(vec![
+                "space-rex".into(),
+                "attach".into(),
+                "hal-1:pane-7".into(),
+            ]),
+        };
+        let cmd = restored_command(&config, "s1", &remote, "tok-1");
+        let home = paths::home();
+        assert!(
+            cmd.contains(&format!(
+                "cd -- {}",
+                terminal::shell_quote(&home.to_string_lossy())
+            )),
+            "remote restore should launch in $HOME: {cmd}"
+        );
+        assert!(cmd.contains("SPACES_RUN="), "{cmd}");
+        assert!(cmd.contains("space-rex"), "{cmd}");
+        assert!(cmd.contains("hal-1:pane-7"), "{cmd}");
+        assert!(cmd.contains(" shell --exec"), "{cmd}");
+
+        // Empty/blank restore argv falls back to a normal shell.
+        let empty = session::Terminal {
+            folder: Some(Folder::here("/nonexistent-remote-host/srv/api")),
+            conversation: None,
+            restore: Some(vec!["".into()]),
+        };
+        let fallback = restored_command(&config, "s1", &empty, "tok-2");
+        assert!(!fallback.contains("SPACES_RUN="), "{fallback}");
+        assert!(!fallback.contains(" shell --exec"), "{fallback}");
+    }
+
+    #[test]
+    fn says_a_restore_is_running_while_marked() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("restoring");
+        assert!(!running_at(&path));
+        let running = Running::mark(&path).unwrap();
+        assert!(running_at(&path));
+        drop(running);
+        assert!(!running_at(&path), "the mark goes when the restore ends");
+
+        // One left by a restore that was killed doesn't count.
+        let pid = std::process::id();
+        std::fs::write(&path, format!("{pid} 1\n")).unwrap();
+        assert!(!running_at(&path), "same pid, other start time");
+        std::fs::write(&path, "garbage").unwrap();
+        assert!(!running_at(&path));
+    }
+
+    #[test]
+    fn wait_for_window_aborts_immediately_when_signal_fires() {
+        let (_tx, rx) = std::sync::mpsc::channel::<String>();
+        let started = std::time::Instant::now();
+        let found = wait_for_window_or_abort(
+            &rx,
+            "s1:1",
+            std::time::Duration::from_secs(5),
+            |_| true,
+            || true,
+        );
+        assert_eq!(found, None);
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(500),
+            "expected immediate abort, took {:?}",
+            started.elapsed()
+        );
     }
 }

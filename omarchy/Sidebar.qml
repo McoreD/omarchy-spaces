@@ -374,7 +374,9 @@ Item {
     if (index >= 0 && index < root.shownRows.length) root.picked = root.shownRows[index].id
   }
 
-  function activate(index) {
+  // `noWarp` leaves the pointer where it is, rather than have it jump to the
+  // window you land on, so clicking from space to space keeps it on the sidebar.
+  function activate(index, noWarp) {
     if (root.searching && root.shownRows.length === 0 && !(root.watch && root.watch.ready)) {
       root.pending = true
       return
@@ -386,8 +388,12 @@ Item {
     // A window is focused, in its space and its tab, the space's own tab it
     // was left on aside. A window that has gone meanwhile is ignored; any other
     // failure is a notification.
-    if (row.window) Quickshell.execDetached(["space", "window", "focus", row.address])
-    else Quickshell.execDetached(["space", "go", row.id])
+    if (row.window) Quickshell.execDetached(["space", "window", "go", row.address])
+    else Quickshell.execDetached(noWarp ? ["space", "go", "--no-warp", row.id] : ["space", "go", row.id])
+  }
+
+  function click(index) {
+    root.activate(index, true)
   }
 
   // Goes to a space by its id, ending the search: a click on a space of
@@ -395,7 +401,7 @@ Item {
   function goTo(id) {
     if (root.controller) root.controller.closeMenu()
     root.endSearch()
-    Quickshell.execDetached(["space", "go", id])
+    Quickshell.execDetached(["space", "go", "--no-warp", id])
   }
 
   // Moves the space at `from` in the list to `to`, where a drag dropped it.

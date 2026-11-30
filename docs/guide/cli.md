@@ -7,6 +7,7 @@ Everything you can do with the `space` command. `space help` lists the commands 
 ```sh
 space new [dir]              # open a space in the folder you are in or dir, with what [new_space] says to open
 space go <space>             # go to a space where you left it
+space go --nth <n>           # the space n places down the sidebar, home being 0
 space next                   # the space below the active one, wrapping around
 space prev                   # the space above it
 space rename [space] <name>  # name a space; "" for its folder's name
@@ -18,7 +19,9 @@ space current                # the space a command run here acts on
 
 A space left out is the one the command is run from (see [Where a command acts](#where-a-command-acts)).
 
-`space new` takes `--name <name>` to name the space right away, `--silent` to open it without going there, `--json` to print its id (and its window; with no `--silent`, what `[new_space]` (or `--open`) opens decides it: it may be Files' window, or none if nothing opens), and `-- <cmd...>` to run a command in its terminal (returning to your shell when it exits).
+`space go` takes `--no-warp` to leave the pointer where it is, rather than move it to the window you land on, as Omarchy has Hyprland do. The sidebar uses it so clicking from space to space doesn't take the pointer away.
+
+`space new` takes `--name <name>` to name the space right away, `--silent` to open it without going there, `--json` to print its id (and its window; with no `--silent`, what `[new_space]` (or `--open`) opens decides it: it may be Files' window, or none if nothing opens), and `-- <cmd...>` to run a command in its terminal (returning to your shell when it exits, or closing the terminal on exit when `--exec` is also set).
 
 The config's [`[new_space] open`](configuration.md#what-a-new-space-opens) is for a space opened without `--silent` and without `-- <cmd...>`, as the sidebar's `+` and a key do. With either, so in a script, only a terminal opens, unless `--open` says otherwise.
 
@@ -39,17 +42,22 @@ space tab send [tab] <space|next|prev>  # a tab to another space
 
 A tab left out is the one the command is run from.
 
-`space tab new` takes `-s <space>` to open it in another space, `--dir <dir>` to open its terminal there, and `--name`, `--silent`, `--json` and `-- <cmd...>` as `space new` does.
+`space tab new` takes `-s <space>` to open it in another space, `--dir <dir>` to open its terminal there, and `--name`, `--silent`, `--json`, `--exec` and `-- <cmd...>` as `space new` does.
+
+`space tab go` takes `--no-warp` as `space go` does, which the bar uses when clicking tabs.
 
 ## Windows
 
 ```sh
+space window ls [--json]                                             # list windows across spaces, the focused one marked; --json for scripts
+space window go <address>                                            # go to a window, in its space and its tab, on its monitor, and focus it
 space window send <space|next|prev> [--silent] [--window <address>]  # the window to another space, on the tab you left it on
-space window focus <address>                                         # go to a window, in its space and its tab, on its monitor, and focus it
 space window tab <n> [--silent] [--window <address>]                 # the window to tab n of its space on this monitor
 ```
 
-`focus` goes to the window at the address, on the tab it is on and not the one you last left its space on, whichever monitor that is; going back to the space then lands on that tab. The rest take the focused window. `--window` names another, by the address `hyprctl clients` shows, so a script can say which window it means when focus may move before the command runs. The window's own space and tab are then where it moves from and what "the tab you left it on" means; `next` and `prev` still count from the space you are on. If the window is gone, nothing happens.
+`ls` lists every window across spaces (`home` included), ordered by space, tab and address; windows on special workspaces aren't listed. `--json` prints `{ version, windows }`, each with its `address`, `space` (the id), `space_label`, `tab` (the id, or `null` on a workspace without a number), `slot` (the tab number shown on its monitor, or `null`), `monitor` (or `null`), `class` (the app), `title`, `focused`, and, for attached companion terminals, `session` (`{ provider, token }`). `go` takes you to the window at the address, on the tab it is on and not the one you last left its space on, whichever monitor that is; going back to the space then lands on that tab. The rest take the focused window. `--window` names another, by the address `hyprctl clients` shows, so a script can say which window it means when focus may move before the command runs. The window's own space and tab are then where it moves from and what "the tab you left it on" means; `next` and `prev` still count from the space you are on. If the window is gone, nothing happens.
+
+Together, `ls --json` and `go` make a window finder: [`examples/space-find-window`](../../examples/space-find-window) lists every window in Omarchy's menu and goes to the one you pick.
 
 ## Data of your own
 
@@ -110,7 +118,7 @@ space ls [--json]            # list spaces with window counts; --json, for scrip
 space events                 # a line of JSON each time something changes, for scripts
 space restore                # open the spaces from before the last restart again
 space restore <file>         # or those of an earlier session
-space terminal [-s <space>] [-- <cmd...>]  # a terminal in the folder you are in, or a space's; optionally runs a command
+space terminal [-s <space> | --beside <window>] [--silent] [--json] [--exec] [-- <cmd...>]  # a terminal in the folder you are in, a space's, or on a window's tab; optionally runs a command
 space watch [--sounds]       # what the plugin runs, and for it alone; --sounds also rings for agents
 ```
 
@@ -135,8 +143,7 @@ A terminal that Spaces opens has `SPACE_ID` set to its space, for when there's n
 - `monitors` lists each monitor and the space it shows (`{ name, space }`), or `null` when Hyprland can't be reached.
 - A space has its `tabs`, each with its `id`, for commands, and its `slot`, the number it shows on its `monitor` (`null` for none). It has its `meta` too.
 - `browser_profile` is the folder of the browser profile its links open in, if you chose one for it (`space browser --profile`), else `null`.
-- A terminal's `tab` is its tab's id.
-- `clients` is every window a space has, `home`'s too, by tab and then address, each with its `address`, its `tab` (the id, `null` on a workspace without a number), its `class` (the app) and its `title`, as it is now. Windows on special workspaces aren't listed.
+- A terminal's `tab` is its tab's id. Attached companion terminals also include `session` (`{ provider, token }`).
 - `status` is `working`, `waiting` or `null`. Only `space watch`, which follows agents, can tell that one is done, so `space events` says so but `space ls` can't.
 - `version` goes up only when a change would break a script. New fields can come without.
 
@@ -144,13 +151,14 @@ Pass a tab's id as it is rather than reading or making one up: what it's made of
 
 ## Events
 
-`space events` prints a line of JSON each time something changes. The first is a `snapshot` of it all: where you are, as `focused`, and the `spaces`, as `space ls --json` prints them. Each line after it is one change, by its `type`:
+`space events` prints a line of JSON each time something changes. The first is a `snapshot` of it all: where you are, as `focused`, whether `space restore` is opening a saved session, as `restoring` (so a script can wait for it before opening windows of its own), and the `spaces`, as `space ls --json` prints them. Each line after it is one change, by its `type`:
 
 - `space.created`, `space.removed`
 - `space.focused`: you went to another space
-- `space.changed`, with what did, as `changed`: its `meta` or its `status`, say
+- `space.changed`, with what did, as `changed`: its `meta`, its `status`, or its `terminals`, say
 - `tab.created`, `tab.removed`, `tab.changed`
 - `status.changed`: an agent in a terminal is working, waiting or done, or no longer
+- `restore.started`, `restore.finished`: `space restore` began opening a saved session, or is done, after the changes for the windows it opened
 
 `--type status.changed,space.focused` prints only those, and `--no-snapshot` leaves the snapshot out.
 

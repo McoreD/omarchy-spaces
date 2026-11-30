@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use super::space::{neighbour, switch};
 use super::{
-    SpaceTarget, focus, forget_ended, fresh_key, hold_tabs, live_selector, moved,
+    SpaceTarget, focus, focus_with, forget_ended, fresh_key, hold_tabs, live_selector, moved,
     open_terminal_then, remember, resolve_dir, session_selector, session_workspace, take_turn,
     target_space,
 };
@@ -49,6 +49,7 @@ pub struct NewTabOptions {
     pub name: Option<String>,
     pub silent: bool,
     pub json: bool,
+    pub exec: bool,
     pub command: Vec<String>,
 }
 
@@ -73,6 +74,9 @@ pub fn new_tab_cmd(opts: NewTabOptions) -> Result<()> {
         Some(dir) => Some(resolve_dir(dir)?),
         None => None,
     };
+    if opts.exec && opts.command.is_empty() {
+        bail!("--exec requires a command after --");
+    }
     if !opts.command.is_empty() {
         crate::shell::encode_run(&opts.command)?;
     }
@@ -108,14 +112,21 @@ pub fn new_tab_cmd(opts: NewTabOptions) -> Result<()> {
                 None => live::here_folder(&hypr)?,
             };
             let env = [(context::SPACE_ID_ENV, HOME)];
-            let window =
-                open_terminal_then(&hypr, &dir, &key.to_string(), &env, &opts.command, || {
+            let window = open_terminal_then(
+                &hypr,
+                &dir,
+                &key.to_string(),
+                &env,
+                &opts.command,
+                opts.exec,
+                || {
                     if opts.silent {
                         Ok(())
                     } else {
                         focus(&hypr, HOME, key)
                     }
-                })?;
+                },
+            )?;
             (Some(dir), window)
         } else {
             if here.key() != Some(key) {
@@ -186,17 +197,25 @@ pub fn new_tab_cmd(opts: NewTabOptions) -> Result<()> {
     })?;
     let workspace = name::workspace_name(&space, key);
     let env = [(context::SPACE_ID_ENV, space.as_str())];
-    let window = open_terminal_then(&hypr, &dir, &workspace, &env, &opts.command, || {
-        if opts.silent {
-            return Ok(());
-        }
-        if here.space() != space
-            && let Some(left_at) = here.key()
-        {
-            remember(here.space(), left_at);
-        }
-        focus(&hypr, &space, key)
-    })?;
+    let window = open_terminal_then(
+        &hypr,
+        &dir,
+        &workspace,
+        &env,
+        &opts.command,
+        opts.exec,
+        || {
+            if opts.silent {
+                return Ok(());
+            }
+            if here.space() != space
+                && let Some(left_at) = here.key()
+            {
+                remember(here.space(), left_at);
+            }
+            focus(&hypr, &space, key)
+        },
+    )?;
     if !opts.silent {
         remember(&space, key);
     }
@@ -232,8 +251,9 @@ pub fn new_tab_cmd(opts: NewTabOptions) -> Result<()> {
     Ok(())
 }
 
-/// `space tab go <n>`, `next` and `prev`: a tab of the active space.
-pub fn go_to_tab(target: Target) -> Result<()> {
+/// `space tab go <n>`, `next` and `prev`: a tab of the active space, leaving
+/// the pointer where it is when `no_warp`.
+pub fn go_to_tab(target: Target, no_warp: bool) -> Result<()> {
     let hypr = Hypr::from_env()?;
     let _turn = matches!(target, Target::Next | Target::Prev)
         .then(take_turn)
@@ -256,13 +276,14 @@ pub fn go_to_tab(target: Target) -> Result<()> {
         return Ok(());
     }
 
-    focus(&hypr, space, key)?;
+    focus_with(&hypr, space, key, no_warp)?;
     remember(space, key);
     Ok(())
 }
 
-/// `space tab go <id>`: a tab of any space, on whichever monitor it is.
-pub fn go_to_named_tab(tab: String) -> Result<()> {
+/// `space tab go <id>`: a tab of any space, on whichever monitor it is,
+/// leaving the pointer where it is when `no_warp`.
+pub fn go_to_named_tab(tab: String, no_warp: bool) -> Result<()> {
     let hypr = Hypr::from_env()?;
     let (rows, seen) = live::load_rows(Some(&hypr))?;
     let active = hypr.active_workspace()?;
@@ -276,7 +297,12 @@ pub fn go_to_named_tab(tab: String) -> Result<()> {
     {
         remember(here.space(), left_at);
     }
-    hypr.dispatch(&hypr::focus_workspace(&live_selector(&hypr, &id, key)))?;
+    let expr = hypr::focus_workspace(&live_selector(&hypr, &id, key));
+    if no_warp {
+        hypr.dispatch_no_warp(&expr)?;
+    } else {
+        hypr.dispatch(&expr)?;
+    }
     remember(&id, key);
     Ok(())
 }
