@@ -17,7 +17,6 @@ use toml_edit::{Array, DocumentMut, Item as Node, Table, Value as Toml};
 
 use crate::commands::browser::{DefaultProfiles, pick_profile_from, profile_options_from};
 use crate::config::{AUTO, Config};
-use crate::newspace;
 use crate::paths;
 use crate::state;
 
@@ -190,7 +189,6 @@ pub type Section = (&'static str, &'static str, &'static str);
 /// The sections, in the order the panel shows them. A page's title is shown
 /// once, as its tab; a page of one section shows no section title under it.
 pub const SECTIONS: &[Section] = &[
-    ("new_space", "New spaces", "New spaces"),
     ("restore", "Restore", "General"),
     ("sounds", "Sounds", "General"),
     ("tabs", "Tabs", "General"),
@@ -211,22 +209,6 @@ const TAB_STYLES: &[Choice] = &[
 
 /// The settings, in the order the panel shows them, a section's together.
 pub static SETTINGS: &[Setting] = &[
-    Setting {
-        key: "new_space.open",
-        label: "A new space opens",
-        help: "Side by side, on its first tab.",
-        kind: Kind::Multi {
-            options: newspace::options,
-            none: true,
-            groups: &[Group {
-                name: "Agents",
-                grid: true,
-            }],
-            unknown: "there's no '{}' to open: use terminal, files or an Omarchy agent's id",
-        },
-        default: Initial::List(&["terminal"]),
-        get: |config| Value::List(config.new_space.open.clone()),
-    },
     Setting {
         key: "restore.auto",
         label: "Restore on start",
@@ -352,7 +334,7 @@ fn parse_with(
                 .map(str::trim)
                 .filter(|word| !word.is_empty())
                 .collect();
-            if words.iter().any(|w| w.eq_ignore_ascii_case(newspace::NONE)) {
+            if words.iter().any(|w| w.eq_ignore_ascii_case("none")) {
                 if !none {
                     bail!("{key} can't be none");
                 }
@@ -383,7 +365,7 @@ pub fn show(value: &Value) -> String {
     match value {
         Value::Bool(on) => on.to_string(),
         Value::Choice(value) => value.clone(),
-        Value::List(values) if values.is_empty() => newspace::NONE.to_string(),
+        Value::List(values) if values.is_empty() => "none".to_string(),
         Value::List(values) => values.join(","),
     }
 }
@@ -1120,7 +1102,7 @@ mod tests {
         let err = find("restore.nothing").unwrap_err().to_string();
         assert!(err.contains("no setting 'restore.nothing'"), "{err}");
         assert!(
-            err.contains("restore.auto") && err.contains("new_space.open"),
+            err.contains("restore.auto") && err.contains("tabs.style"),
             "{err}"
         );
         assert!(find("sounds.done").is_err(), "file only");

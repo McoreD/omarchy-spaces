@@ -311,6 +311,61 @@ pub(crate) fn fresh_space(hypr: &Hypr, key: u8, had: Option<&str>) -> Result<Str
     Ok(id)
 }
 
+/// The command from `[new_space]` or `[new_tab]` to open a new space or tab
+/// with, in place of the terminal. A command of your own (`-- <cmd...>`, so
+/// `--exec` too) wins over it, and so does `--silent`: a space or tab with no
+/// window yet only lasts while you are on it, so it has to be gone to.
+pub(super) fn opens_with(
+    configured: Option<String>,
+    given: &[String],
+    silent: bool,
+) -> Option<String> {
+    configured.filter(|_| given.is_empty() && !silent)
+}
+
+/// Runs what a new space or tab opens with, in the space's folder with
+/// `SPACE_ID`, `SPACE_DIR` (the folder it opens in) and `SPACE_TAB` set. An
+/// empty command opens nothing: it is for an empty space or tab.
+///
+/// You are on `workspace` by now, so it is live and saved. Hyprland runs the
+/// command, with an exec rule that places the windows it starts itself on
+/// `workspace`, even if you leave at once, and it is the command's parent, so
+/// nothing waits for its output. Without exec rules, it is run on its own, and
+/// its windows open where you are.
+pub(super) fn run_on_new(
+    hypr: &Hypr,
+    command: &str,
+    dir: &Path,
+    workspace: &str,
+    space: &str,
+    tab: &str,
+) -> Result<()> {
+    if command.trim().is_empty() {
+        return Ok(());
+    }
+    let here = dir.to_string_lossy();
+    let env = [
+        (context::SPACE_ID_ENV, space),
+        (context::SPACE_DIR_ENV, here.as_ref()),
+        (context::SPACE_TAB_ENV, tab),
+    ];
+    // A shell of its own, so that a `&` in the command doesn't leave the
+    // folder and the variables behind.
+    let run = terminal::command_in(
+        &format!("exec sh -c {}", terminal::shell_quote(command)),
+        dir,
+        &env,
+    );
+    let on = hypr::selector_for(&hypr.workspaces().unwrap_or_default(), workspace);
+    if hypr
+        .dispatch(&hypr::exec_on(&run, &format!("{on} silent")))
+        .is_err()
+    {
+        terminal::launch_env(command, dir, &env)?;
+    }
+    Ok(())
+}
+
 /// Opens a terminal in `dir` on `workspace` (a space's tab) while you stay
 /// where you are, then goes there with `arrive` once its window is up, so you
 /// never see the tab empty. Hyprland places it by an exec rule, which follows
@@ -372,96 +427,6 @@ pub(super) fn open_terminal_then(
         eprintln!("space: warning: {e:#}");
     }
     Ok(window)
-}
-
-/// Opens what a new space opens, in order, on `workspace` (a space's tab)
-/// while you stay where you are: the first one up, you go there with
-/// `arrive`, so you never see the tab empty, and the rest open there as you
-/// look on. Each is placed as `open_terminal_then` places a terminal, by an
-/// exec rule that follows its process, and its own window shows up before the
-/// next is started, so they tile in the order given. Returns the first window.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn open_items_then(
-    hypr: &Hypr,
-    dir: &Path,
-    workspace: &str,
-    env: &[(&str, &str)],
-    items: &[crate::newspace::Item],
-    run: &[String],
-    exec: bool,
-    arrive: impl FnOnce() -> Result<()>,
-) -> Result<Option<String>> {
-    use crate::newspace::Item;
-    if exec && run.is_empty() {
-        bail!("--exec requires a command after --");
-    }
-    let dir = terminal::launch_dir(Some(dir), exec);
-    let dir = dir.as_path();
-    let encoded_run = if run.is_empty() {
-        None
-    } else {
-        Some(shell::encode_run(run)?)
-    };
-    let events = hypr.events().ok();
-    let mut arrive = Some(arrive);
-    let mut first = None;
-    for item in items {
-        let mut full_env = env.to_vec();
-        let launcher = match item {
-            Item::Terminal => match encoded_run.as_deref() {
-                Some(encoded) => {
-                    full_env.push((shell::RUN, encoded));
-                    if exec {
-                        launch::exec_terminal()
-                    } else {
-                        launch::resuming_terminal()
-                    }
-                }
-                None => launch::terminal(),
-            },
-            Item::Files => launch::files(),
-            Item::Agent(id) => launch::agent(id),
-        };
-        let command = terminal::command_in(&launcher, dir, &full_env);
-        let on = hypr::selector_for(&hypr.workspaces().unwrap_or_default(), workspace);
-        // A window of an item that timed out may show up late: it is not this
-        // one's, so what was said before this one starts doesn't count.
-        if let Some(events) = &events {
-            drain(events);
-        }
-        let placed = hypr
-            .dispatch(&hypr::exec_on(&command, &format!("{on} silent")))
-            .is_ok();
-        let window = match (placed, &events) {
-            (true, Some(events)) => wait_for_window(events, workspace, OPEN_TIMEOUT, |_| true),
-            (true, None) => None,
-            (false, _) => {
-                terminal::launch_env(&launcher, dir, &full_env)?;
-                None
-            }
-        };
-        if let Some(arrive) = arrive.take() {
-            if window.is_some() {
-                reserve::release(&paths::reserved_dir(), workspace);
-            }
-            arrive()?;
-        }
-        if let Some(address) = &window {
-            if let Err(e) = hypr.dispatch(&hypr::animate_again(address)) {
-                eprintln!("space: warning: {e:#}");
-            }
-            first.get_or_insert_with(|| address.clone());
-        }
-    }
-    if let Some(arrive) = arrive {
-        arrive()?;
-    }
-    Ok(first)
-}
-
-/// Drops the events already waiting.
-fn drain(events: &std::sync::mpsc::Receiver<String>) {
-    while events.try_recv().is_ok() {}
 }
 
 /// Waits until a window that `ours` accepts by its address opens on
@@ -644,21 +609,5 @@ pub(super) fn forget_ended(space: &str) {
 pub(super) fn forget(space: &str) {
     if let Err(e) = Last::update(&paths::state_dir(), |last| last.remove(space)) {
         eprintln!("space: warning: {e:#}");
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn drain_drops_what_was_said_before() {
-        let (tx, rx) = std::sync::mpsc::channel();
-        tx.send("openwindow>>abc,s1:1,x,y".to_string()).unwrap();
-        tx.send("openwindow>>def,s1:1,x,y".to_string()).unwrap();
-        drain(&rx);
-        tx.send("openwindow>>123,s1:1,x,y".to_string()).unwrap();
-        let got = wait_for_window(&rx, "s1:1", std::time::Duration::from_millis(100), |_| true);
-        assert_eq!(got.as_deref(), Some("0x123"));
     }
 }

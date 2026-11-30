@@ -18,6 +18,11 @@ use crate::spaces::Store;
 /// process ancestry can't be matched to a Hyprland window.
 pub const SPACE_ID_ENV: &str = "SPACE_ID";
 
+/// Set, with `SPACE_DIR` and `SPACE_ID`, on the command that `[new_space]` or
+/// `[new_tab]` runs: the new tab's id (`s1:2`) and its space's folder.
+pub const SPACE_TAB_ENV: &str = "SPACE_TAB";
+pub const SPACE_DIR_ENV: &str = "SPACE_DIR";
+
 /// How the caller's location was determined.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]

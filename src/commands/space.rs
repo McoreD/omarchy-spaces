@@ -9,9 +9,10 @@ use anyhow::{Result, bail};
 use serde::Serialize;
 
 use super::{
-    focus_with, forget, forget_ended, fresh_space, keeps_empty, moved, open_items_then, remember,
-    resolve_dir, take_turn, target_space,
+    focus_with, forget, forget_ended, fresh_space, keeps_empty, moved, open_terminal_then,
+    opens_with, remember, resolve_dir, run_on_new, take_turn, target_space,
 };
+use crate::config::Config;
 use crate::context;
 use crate::folder::Folder;
 use crate::hypr::{self, Hypr};
@@ -33,8 +34,6 @@ pub struct NewOptions {
     pub json: bool,
     pub exec: bool,
     pub command: Vec<String>,
-    /// What to open, in place of the `[new_space]` setting: `--open`'s words.
-    pub open: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -47,14 +46,13 @@ struct CreatedSpace {
 }
 
 /// `space new [dir]`: a new space in `dir`, by default the folder you are
-/// in, with what `[new_space]` says to open there (a terminal, by default),
-/// side by side on its first tab. It is called after the folder its terminal
-/// is in, and follows it, or after `dir` if it has none. With nothing to open
-/// the space is empty, and lasts while you are on it: Hyprland keeps the
-/// workspace of a monitor that shows it, and lets it go once you leave it
+/// in, with a terminal there, or what `[new_space] command` runs in its place.
+/// It is called after the folder its terminal is in, and follows it, or after
+/// `dir` if it has none. A space with no window yet (`command = ""`, or one
+/// whose window is still to come) lasts while you are on it: Hyprland keeps
+/// the workspace of a monitor that shows it, and lets it go once you leave it
 /// with nothing open, which ends the space, as a space ends with its windows.
-/// With `tabs.style = "omarchy"` it is kept until you close it, so `--silent`
-/// can make one without going there.
+/// With `tabs.style = "omarchy"` an empty one is kept until you close it.
 pub fn new(opts: NewOptions) -> Result<()> {
     let custom_name = match opts.name {
         Some(raw) => spaces::clean_name(&raw)?,
@@ -65,16 +63,6 @@ pub fn new(opts: NewOptions) -> Result<()> {
     }
     if !opts.command.is_empty() {
         crate::shell::encode_run(&opts.command)?;
-    }
-    let items = crate::newspace::for_new_space(
-        opts.open.as_deref(),
-        !opts.command.is_empty(),
-        opts.silent,
-    )?;
-    if items.is_empty() && opts.silent && !keeps_empty() {
-        bail!(
-            "an empty space is only there while you are on it: leave out --silent, or open something"
-        );
     }
     let hypr = Hypr::from_env()?;
     let explicit_dir = opts.dir.is_some();
@@ -87,30 +75,34 @@ pub fn new(opts: NewOptions) -> Result<()> {
     let first = name::key_in(Blocks::load().of(&hypr.active_workspace()?), 1);
     let id = fresh_space(&hypr, first, None)?;
     let workspace = name::workspace_name(&id, first);
-    let env = [(context::SPACE_ID_ENV, id.as_str())];
-    let arrive = || {
-        if opts.silent {
-            Ok(())
-        } else {
-            switch(&hypr, &id)
-        }
-    };
-    let window = if items.is_empty() {
-        // Hyprland makes the workspace as you arrive, and keeps it as long as
-        // you are on it.
-        arrive()?;
+    // `[new_space]`: a command in place of the terminal. Nothing opens a
+    // window until it does, so you go there first, to a space that is empty
+    // until then.
+    let on_new = opens_with(
+        Config::load_or_default().new_space.command,
+        &opts.command,
+        opts.silent,
+    );
+    let window = if on_new.is_some() {
+        switch(&hypr, &id)?;
         reserve::release(&paths::reserved_dir(), &workspace);
         None
     } else {
-        open_items_then(
+        let env = [(context::SPACE_ID_ENV, id.as_str())];
+        open_terminal_then(
             &hypr,
             &dir,
             &workspace,
             &env,
-            &items,
             &opts.command,
             opts.exec,
-            arrive,
+            || {
+                if opts.silent {
+                    Ok(())
+                } else {
+                    switch(&hypr, &id)
+                }
+            },
         )?
     };
 
@@ -121,9 +113,12 @@ pub fn new(opts: NewOptions) -> Result<()> {
     // reports in.
     let mut store = Store::lock(&paths::state_dir())?;
     let entry = store.entry(&id);
-    // Something was to open and nothing showed up: not a space to keep, unless
-    // a window comes after all.
-    if !items.is_empty() && window.is_none() {
+    // Something was to open and nothing showed up (a terminal that is late, or
+    // a command whose window comes later): not a space to keep, unless a
+    // window comes after all. `command = ""` opens nothing, so it is an empty
+    // space, kept as one when `tabs.style` says so.
+    let opens_nothing = on_new.as_deref().is_some_and(|c| c.trim().is_empty());
+    if !opens_nothing && window.is_none() {
         entry.fresh = true;
         entry.kept = false;
     }
@@ -137,6 +132,17 @@ pub fn new(opts: NewOptions) -> Result<()> {
         entry.order = state::now();
     }
     store.save()?;
+    drop(store);
+    if let Some(command) = &on_new {
+        run_on_new(
+            &hypr,
+            command,
+            &dir,
+            &workspace,
+            &id,
+            &name::tab_id(&id, first),
+        )?;
+    }
     if opts.json {
         let mut out = std::io::stdout().lock();
         serde_json::to_writer_pretty(

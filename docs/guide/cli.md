@@ -5,7 +5,7 @@ Everything you can do with the `space` command. `space help` lists the commands 
 ## Spaces
 
 ```sh
-space new [dir]              # open a space in the folder you are in or dir, with what [new_space] says to open
+space new [dir]              # open a space in the folder you are in or dir, with a terminal or your [new_space] command
 space go <space>             # go to a space where you left it
 space go --nth <n>           # the space n places down the sidebar, home being 0
 space next                   # the space below the active one, wrapping around
@@ -21,11 +21,9 @@ A space left out is the one the command is run from (see [Where a command acts](
 
 `space go` takes `--no-warp` to leave the pointer where it is, rather than move it to the window you land on, as Omarchy has Hyprland do. The sidebar uses it so clicking from space to space doesn't take the pointer away.
 
-`space new` takes `--name <name>` to name the space right away, `--silent` to open it without going there, `--json` to print its id (and its window; with no `--silent`, what `[new_space]` (or `--open`) opens decides it: it may be Files' window, or none if nothing opens), and `-- <cmd...>` to run a command in its terminal (returning to your shell when it exits, or closing the terminal on exit when `--exec` is also set).
+`space new` takes `--name <name>` to name the space right away, `--silent` to open it without going there, `--json` to print its id (and its window, which is none when the `[new_space]` command opens it later), and `-- <cmd...>` to run a command in its terminal (returning to your shell when it exits, or closing the terminal on exit when `--exec` is also set).
 
-The config's [`[new_space] open`](configuration.md#what-a-new-space-opens) is for a space opened without `--silent` and without `-- <cmd...>`, as the sidebar's `+` and a key do. With either, so in a script, only a terminal opens, unless `--open` says otherwise.
-
-`--open <what>` says what to open for this space, in place of that setting: any of `terminal`, `files` and an Omarchy agent's id, comma-separated, as `--open files,claude`, side by side on its first tab. `--open none`, or `--open ""`, opens an empty space, which you go to and which ends if you leave it empty (with `tabs.style` `omarchy`, it is kept until you close it). A mistake in `--open` (a word it doesn't know, an agent that isn't installed) opens nothing and says so. `-- <cmd...>` runs in the terminal, so a terminal opens for it, first, if `--open` has none. An empty space can't be opened with `--silent`, as it only lasts while you're on it, unless `tabs.style` is `omarchy`, which keeps it: then `--silent` makes it without going there.
+Given no `-- <cmd...>` and not `--silent`, `space new` runs the `[new_space]` command from the [config](configuration.md#what-a-new-space-or-tab-opens-with) in place of the terminal, if you set one. `space tab new` does the same with `[new_tab]`. The command has `SPACE_ID`, `SPACE_DIR` and `SPACE_TAB` set.
 
 ## Tabs
 
@@ -75,21 +73,19 @@ Each takes `-s <space>` for a space other than the one it's run from.
 
 ```sh
 space config get restore.auto                  # what the config has, else the default: true
-space config get new_space.open --json        # as JSON: ["files","claude"]
+space config get tabs.style --json             # as JSON: "omarchy"
 space config get                               # every setting, as key = value lines
 space config get --json                        # every setting, as a JSON object
 space config set restore.auto off              # true, false, on or off
-space config set new_space.open files,claude   # a list: comma-separated; or none
+space config set tabs.style omarchy            # a choice
 space config unset restore.auto                # back to the default: takes the key out of the file
 space config schema --json                     # every setting, with its options and current value
-space config agents                            # Omarchy's agents, as JSON, with whether each is installed
 ```
 
-A setting is its key in `config.toml`, `section.name`: `new_space.open`, `restore.auto`, `restore.agents`, `restore.browsers`, `sounds.enabled`, `tabs.style` and `browser.profile`. `sounds.done` and `sounds.waiting` are paths, so they are for the config file only. There are three kinds:
+A setting is its key in `config.toml`, `section.name`: `restore.auto`, `restore.agents`, `restore.browsers`, `sounds.enabled`, `tabs.style` and `browser.profile`. `sounds.done` and `sounds.waiting` are paths, and the `command` of `[new_space]` and `[new_tab]` is a command, so they are for the config file only. There are two kinds:
 
 - a switch (`restore.auto`): `true`, `false`, `on` or `off`.
 - a choice: one of its options, which `schema` lists. For `browser.profile` they are `auto` and the profiles of Omarchy's default browser, which change with it: `set` takes a profile's folder (`Profile 3`) or its name (any case), and keeps the folder. A name that two profiles have is an error that lists their folders.
-- a list (`new_space.open`): any of its options, comma-separated, in the order you give, or `none` for the empty list. For `new_space.open` they are `terminal`, `files` and an Omarchy agent's id.
 
 `get` says what Spaces is using: the config's value, else the default. A config that Spaces can't load as a whole, because one value in it isn't valid or it isn't TOML, is not used at all, so every setting is its default (and `get` warns of it) until that is fixed. A `tabs.style` that is neither style doesn't spoil the file: it is read as `browser`, with a warning, and the rest counts.
 

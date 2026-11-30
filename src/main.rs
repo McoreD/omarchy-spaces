@@ -31,11 +31,6 @@ enum Cmd {
         /// Print the created space as JSON.
         #[arg(long)]
         json: bool,
-        /// What to open, in place of `[new_space] open` in the config: any of
-        /// terminal, files and an Omarchy agent's id, comma-separated, side by
-        /// side on its first tab; `none` for an empty space.
-        #[arg(long, value_name = "WHAT")]
-        open: Option<String>,
         /// Exit the terminal when the command finishes instead of dropping
         /// into your shell (requires `-- <CMD>`).
         #[arg(long)]
@@ -253,8 +248,6 @@ enum ConfigCmd {
         #[arg(long)]
         json: bool,
     },
-    /// Print Omarchy's agents as JSON, with whether each is installed.
-    Agents,
 }
 
 fn config_key(raw: &str) -> Result<String, String> {
@@ -471,13 +464,12 @@ fn space_target(raw: &str) -> Result<commands::SpaceTarget, String> {
 }
 
 fn run_config(command: ConfigCmd) -> anyhow::Result<()> {
-    use omarchy_spaces::{newspace, settings};
+    use omarchy_spaces::settings;
     match command {
         ConfigCmd::Get { key, json } => println!("{}", settings::get(key.as_deref(), json)?),
         ConfigCmd::Set { key, value } => settings::set(&key, &value)?,
         ConfigCmd::Unset { key } => settings::unset(&key)?,
         ConfigCmd::Schema { .. } => println!("{}", settings::schema_json()?),
-        ConfigCmd::Agents => println!("{}", newspace::agents_json()?),
     }
     Ok(())
 }
@@ -548,7 +540,6 @@ fn main() -> ExitCode {
             name,
             silent,
             json,
-            open,
             exec,
             command,
         } => commands::new(commands::NewOptions {
@@ -558,7 +549,6 @@ fn main() -> ExitCode {
             json,
             exec,
             command,
-            open,
         }),
         Cmd::Config(command) => run_config(command),
         Cmd::Current { json } => commands::current(json),

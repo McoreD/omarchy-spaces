@@ -38,7 +38,7 @@ Bind these actions rather than `space` commands: they stay the same if the comma
 | `spaces.find_window()` | Find a window, by its title or its app: type to filter, Enter to go to it, in its space and its tab, Escape to stop. Expands the sidebar for the search if it's collapsed |
 | `spaces.next_space()` / `spaces.prev_space()` | Next / previous space, down and up the sidebar. They wrap around, with `home` at the top |
 | `spaces.go_to_space(n)` | The space `n` places down the sidebar, `home` being 0. A key for a place with no space yet does nothing |
-| `spaces.new_space()` | New space, with a terminal in the folder you are in |
+| `spaces.new_space()` | New space, with a terminal in the folder you are in (or what `[new_space] command` runs) |
 | `spaces.rename_space()` | Rename the space you are in: type over its name in the sidebar, Enter to keep it, Escape to stop. An empty name has it called after its folder again |
 
 For a key per space, as `super+F1` for `home` and `super+F2` onwards for the spaces below it:
@@ -53,7 +53,7 @@ end
 
 | Action | Does |
 |---|---|
-| `spaces.new_tab()` | New tab, with a terminal in the space's folder |
+| `spaces.new_tab()` | New tab, with a terminal in the space's folder (or what `[new_tab]` says) |
 | `spaces.bind_tab_keys()` | Binds Omarchy's workspace keys to tabs, by itself: `super+1`–`0` to go to one, with `shift` to move the window there, with `shift+alt` to move it and stay where you are, and `super+tab` and `super+shift+tab` for the next and previous tab. For other keys, bind the actions below |
 | `spaces.go_to_tab(n)` | Go to tab N, or past the last tab, to a new one after it. With [`tabs.style = "omarchy"`](spaces-and-tabs.md#tabs), exactly tab N, new if it's empty |
 | `spaces.next_tab()` / `spaces.prev_tab()` | Next / previous tab |

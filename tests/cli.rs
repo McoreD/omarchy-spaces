@@ -82,23 +82,6 @@ const STUBS: &[(&str, &str)] = &[
          echo \"$SPACES_RUN\" >> \"$HOME/runs\"\n\
          echo \"$SPACE_ID\" >> \"$HOME/space_ids\"",
     ),
-    // Omarchy's file manager, as `omarchy-launch-files` runs it.
-    (
-        "folio",
-        "pwd >> \"$HOME/files-launched\"\necho \"$1\" >> \"$HOME/files-dirs\"",
-    ),
-    // Omarchy's list of agents, which Spaces reads. `spacesagent` is installed,
-    // `ghostagent` isn't: no real agent's presence on this desktop counts.
-    (
-        "omarchy-default-agent",
-        "# omarchy:args=[local|spacesagent|ghostagent]\n\
-         case \"$1\" in\n\
-         spacesagent) agent=\"spacesagent\"; name=\"Space Agent\" ;;\n\
-         ghostagent) agent=\"ghostagent\"; name=\"Ghost Agent\" ;;\n\
-         esac",
-    ),
-    ("omarchy-agent", "true"),
-    ("spacesagent", "true"),
     // What opens a link when Spaces can't, and which browser that is: one
     // that no adapter knows, unless the test writes `default-browser`.
     (
@@ -4926,135 +4909,6 @@ fn a_windows_tab_number_is_the_one_the_bar_shows() {
     assert_eq!(slot("home", &thirteen), Value::Null);
 }
 
-/// What the terminal stub was told to run, one line per terminal.
-fn ran(env: &Env) -> Vec<String> {
-    let text = fs::read_to_string(env.home().join("ran")).unwrap_or_default();
-    text.lines().map(str::to_string).collect()
-}
-
-#[test]
-fn new_opens_files_and_a_terminal_side_by_side_on_tab_one() {
-    let env = Env::new();
-    let dir = env.dir("Projects/ren");
-    let out = env.ok(&["new", dir.to_str().unwrap(), "--open", "files,terminal"]);
-    assert_eq!(out, "Opened a space in ~/Projects/ren\n");
-    assert_eq!(env.active(), "s1:1");
-    assert_eq!(env.windows(), ["s1:1", "s1:1"]);
-
-    // Files first, in the folder, then the terminal: each placed on tab 1 by
-    // its exec rule, and you went there once the first was up.
-    let dispatched = env.dispatched();
-    assert!(dispatched[0].contains("folio"), "{dispatched:?}");
-    assert!(
-        dispatched[0].ends_with(r#"{ workspace = "name:s1:1 silent", no_anim = true })"#),
-        "{dispatched:?}"
-    );
-    assert_eq!(
-        dispatched[1],
-        r#"hl.dsp.focus({ workspace = "name:s1:1" })"#
-    );
-    let second = dispatched
-        .iter()
-        .position(|d| d.starts_with("hl.dsp.exec_cmd(") && d.contains("xdg-terminal-exec"))
-        .unwrap();
-    assert!(second > 1, "{dispatched:?}");
-    assert!(
-        dispatched[second].ends_with(r#"{ workspace = "name:s1:1 silent", no_anim = true })"#),
-        "{dispatched:?}"
-    );
-    let dirs = fs::read_to_string(env.home().join("files-dirs")).unwrap();
-    assert_eq!(dirs.trim(), dir.display().to_string());
-    assert_eq!(env.launched(1), [dir.display().to_string()]);
-
-    // Named after its folder, as ever.
-    assert_eq!(env.ls_json()[1]["label"], "ren");
-}
-
-#[test]
-fn new_with_only_files_is_still_named_after_its_folder() {
-    let env = Env::new();
-    let dir = env.dir("Projects/notes");
-    env.ok(&["new", dir.to_str().unwrap(), "--open", "files"]);
-    assert_eq!(env.windows(), ["s1:1"]);
-    assert!(!env.home().join("launched").exists(), "no terminal");
-    let rows = env.ls_json();
-    assert_eq!(rows[1]["label"], "notes");
-    assert_eq!(rows[1]["folder"], dir.display().to_string());
-}
-
-#[test]
-fn a_value_listed_twice_opens_twice() {
-    let env = Env::new();
-    let dir = env.dir("Projects/ren");
-    env.write_config("[new_space]\nopen = [\"terminal\", \"terminal\"]\n");
-    env.ok(&["new", dir.to_str().unwrap()]);
-    assert_eq!(env.windows(), ["s1:1", "s1:1"]);
-    assert_eq!(env.launched(2).len(), 2);
-
-    // `none` twice is still only none, and nothing to warn about.
-    env.write_config("[new_space]\nopen = [\"none\", \"none\"]\n");
-    let out = env.run(&["new", dir.to_str().unwrap()]);
-    assert!(out.status.success());
-    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
-    assert_eq!(env.windows(), ["s1:1", "s1:1"], "empty space");
-}
-
-#[test]
-fn new_opens_an_agent_inline_in_a_terminal_of_ours() {
-    let env = Env::new();
-    let dir = env.dir("Projects/ren");
-    env.ok(&["new", dir.to_str().unwrap(), "--open", "spacesagent"]);
-    assert_eq!(env.windows(), ["s1:1"]);
-    assert_eq!(env.launched(1), [dir.display().to_string()]);
-    assert_eq!(ran(&env), ["omarchy-agent --inline --agent spacesagent"]);
-    let space_ids = fs::read_to_string(env.home().join("space_ids")).unwrap();
-    assert_eq!(space_ids.trim(), "s1");
-}
-
-#[test]
-fn the_config_says_what_opens_and_open_overrides_it() {
-    let env = Env::new();
-    let dir = env.dir("Projects/ren");
-    let arg = dir.to_str().unwrap();
-    env.write_config("[new_space]\nopen = [\"files\", \"nosuch\", \"ghostagent\"]\n");
-    let out = env.run(&["new", arg]);
-    assert!(out.status.success());
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        err.contains("no 'nosuch' to open in new_space.open"),
-        "{err}"
-    );
-    assert!(
-        err.contains("'ghostagent' in new_space.open isn't installed"),
-        "{err}"
-    );
-    assert_eq!(env.windows(), ["s1:1"], "only Files");
-    assert!(!env.home().join("launched").exists());
-
-    // For one space, `--open` takes the config's place; a mistake in it opens
-    // nothing at all.
-    env.ok(&["new", arg, "--open", "terminal,spacesagent"]);
-    assert_eq!(env.windows(), ["s1:1", "s2:1", "s2:1"]);
-    let err = env.fails(&["new", arg, "--open", "files,nosuch"]);
-    assert!(err.contains("no 'nosuch' to open in --open"), "{err}");
-    let err = env.fails(&["new", arg, "--open", "none,files"]);
-    assert!(err.contains("'none' can't go with"), "{err}");
-    assert_eq!(env.windows().len(), 3);
-}
-
-#[test]
-fn a_command_to_run_gets_a_terminal_whatever_opens() {
-    let env = Env::new();
-    let dir = env.dir("Projects/ren");
-    let arg = dir.to_str().unwrap();
-    env.ok(&["new", arg, "--open", "files", "--", "make", "test"]);
-    assert_eq!(env.windows(), ["s1:1", "s1:1"]);
-    let runs = fs::read_to_string(env.home().join("runs")).unwrap();
-    assert_eq!(runs.trim(), r#"["make","test"]"#);
-    let dirs = fs::read_to_string(env.home().join("files-dirs")).unwrap();
-    assert_eq!(dirs.lines().count(), 1);
-}
-
 #[test]
 fn an_empty_space_lasts_while_you_are_on_it_and_ends_when_you_leave() {
     let env = Env::new();
@@ -5063,7 +4917,8 @@ fn an_empty_space_lasts_while_you_are_on_it_and_ends_when_you_leave() {
     env.add_terminal("s19:1", &env.dir("Projects/other"));
     env.set_active("s19:1");
 
-    env.ok(&["new", arg, "--open", "none"]);
+    env.write_config("[new_space]\ncommand = \"\"\n");
+    env.ok(&["new", arg]);
     assert_eq!(env.active(), "s1:1");
     assert!(env.windows().iter().all(|w| w != "s1:1"), "nothing opened");
     let launched = env.dispatched();
@@ -5096,62 +4951,6 @@ fn an_empty_space_lasts_while_you_are_on_it_and_ends_when_you_leave() {
     assert_eq!(ids, ["home", "s19"]);
     let last = fs::read_to_string(env.state().join("last")).unwrap_or_default();
     assert!(!last.contains("s1\t") && !last.contains("\"s1\""), "{last}");
-}
-
-#[test]
-fn an_empty_space_wants_you_there() {
-    let env = Env::new();
-    let err = env.fails(&["new", "--open", "", "--silent"]);
-    assert!(err.contains("leave out --silent"), "{err}");
-    assert_eq!(env.ls_json().len(), 1);
-
-    env.write_config("[new_space]\nopen = []\n");
-    env.ok(&["new"]);
-    assert_eq!(env.active(), "s1:1");
-    assert!(env.windows().is_empty());
-    assert_eq!(env.ls_json().len(), 2);
-}
-
-#[test]
-fn config_reads_and_sets_what_a_new_space_opens() {
-    let env = Env::new();
-    assert_eq!(env.ok(&["config", "get", "new_space.open"]), "terminal\n");
-    let before = "# my settings\n[sounds]\nenabled = true # loud\n\n[new_space]\n# what opens\nopen = [\"terminal\"]  # default\n";
-    env.write_config(before);
-    env.ok(&["config", "set", "new_space.open", "files,SpacesAgent"]);
-    let text = fs::read_to_string(env.home().join(".config/omarchy-spaces/config.toml")).unwrap();
-    assert_eq!(
-        text,
-        before.replace(r#"["terminal"]"#, r#"["files", "spacesagent"]"#)
-    );
-    assert_eq!(
-        env.ok(&["config", "get", "new_space.open"]),
-        "files,spacesagent\n"
-    );
-    assert_eq!(
-        env.ok(&["config", "get", "new_space.open", "--json"]),
-        "[\"files\",\"spacesagent\"]\n"
-    );
-    env.ok(&["config", "set", "new_space.open", "none"]);
-    assert_eq!(env.ok(&["config", "get", "new_space.open"]), "none\n");
-    assert!(
-        fs::read_to_string(env.home().join(".config/omarchy-spaces/config.toml"))
-            .unwrap()
-            .contains("open = []  # default")
-    );
-
-    // Mistakes change nothing.
-    let err = env.fails(&["config", "set", "new_space.open", "files,nosuch"]);
-    assert!(err.contains("no 'nosuch' to open"), "{err}");
-    let err = env.fails(&["config", "set", "restore.nothing", "false"]);
-    assert!(err.contains("no setting 'restore.nothing'"), "{err}");
-    assert_eq!(env.ok(&["config", "get", "new_space.open"]), "none\n");
-
-    // With no config at all, it makes one.
-    let fresh = Env::new();
-    fresh.ok(&["config", "set", "new_space.open", "files"]);
-    let text = fs::read_to_string(fresh.home().join(".config/omarchy-spaces/config.toml")).unwrap();
-    assert_eq!(text, "[new_space]\nopen = [\"files\"]\n");
 }
 
 #[test]
@@ -5213,7 +5012,7 @@ fn a_bad_value_means_the_defaults_for_every_setting_and_is_fixable() {
     env.write_config("[sounds]\nenabled = \"yes\"\n[restore]\nauto = false\n");
     let schema: Value = serde_json::from_str(&env.ok(&["config", "schema", "--json"])).unwrap();
     let settings = schema["settings"].as_array().unwrap();
-    assert_eq!(settings.len(), 8);
+    assert_eq!(settings.len(), 7);
     // Spaces can't load the file, so it uses the defaults: so does the panel.
     for setting in settings {
         assert_eq!(setting["value"], setting["default"], "{setting}");
@@ -5269,14 +5068,12 @@ fn config_get_with_no_key_lists_every_setting() {
     env.write_config("[restore]\nbrowsers = false\n");
     let lines = env.ok(&["config", "get"]);
     assert!(lines.contains("restore.browsers = false\n"), "{lines}");
-    assert!(lines.contains("new_space.open = terminal\n"), "{lines}");
     assert!(lines.contains("tabs.style = browser"), "{lines}");
     assert!(lines.contains("browser.profile = auto"), "{lines}");
-    assert_eq!(lines.lines().count(), 8, "{lines}");
+    assert_eq!(lines.lines().count(), 7, "{lines}");
     let all: Value = serde_json::from_str(&env.ok(&["config", "get", "--json"])).unwrap();
     assert_eq!(all["restore.browsers"], false);
-    assert_eq!(all["new_space.open"], json!(["terminal"]));
-    assert_eq!(all.as_object().unwrap().len(), 8);
+    assert_eq!(all.as_object().unwrap().len(), 7);
     assert_eq!(all["search.windows"], false);
 }
 
@@ -5312,7 +5109,7 @@ fn config_writes_through_a_symlink_and_keeps_the_mode() {
 #[test]
 fn config_schema_lists_every_setting_with_its_value() {
     let env = Env::new();
-    env.write_config("[new_space]\nopen = [\"files\"]\n[restore]\nbrowsers = false\n");
+    env.write_config("[restore]\nbrowsers = false\n");
     let schema: Value = serde_json::from_str(&env.ok(&["config", "schema", "--json"])).unwrap();
     assert_eq!(schema["version"], 1);
     let settings = schema["settings"].as_array().unwrap();
@@ -5323,7 +5120,6 @@ fn config_schema_lists_every_setting_with_its_value() {
     assert_eq!(
         keys,
         [
-            "new_space.open",
             "restore.auto",
             "restore.agents",
             "restore.browsers",
@@ -5333,121 +5129,13 @@ fn config_schema_lists_every_setting_with_its_value() {
             "browser.profile"
         ]
     );
-    let open = &settings[0];
-    assert_eq!(open["type"], "multi");
-    assert_eq!(open["none"], true);
-    assert_eq!(open["default"], json!(["terminal"]));
-    assert_eq!(open["value"], json!(["files"]));
-    let offered: Vec<&str> = open["options"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|o| o["value"].as_str().unwrap())
-        .collect();
-    assert_eq!(
-        offered,
-        ["terminal", "files", "spacesagent"],
-        "ghostagent isn't installed"
-    );
-    assert_eq!(open["options"][2]["label"], "Space Agent");
-    assert_eq!(open["options"][2]["group"], "Agents");
-    assert!(open["options"][1].get("group").is_none());
-    assert_eq!(open["groups"], json!([{ "name": "Agents", "grid": true }]));
-    assert_eq!(open["options"][1]["icon"], "folio");
-    let browsers = &settings[3];
+    let browsers = &settings[2];
     assert_eq!(browsers["type"], "bool");
     assert_eq!(browsers["value"], false);
     assert_eq!(browsers["default"], true);
     assert_eq!(browsers["section"], "restore");
     assert_eq!(browsers["section_title"], "Restore");
     assert!(browsers.get("options").is_none());
-}
-
-#[test]
-fn config_lists_omarchys_agents_and_whether_each_is_installed() {
-    let env = Env::new();
-    let agents: Value = serde_json::from_str(&env.ok(&["config", "agents"])).unwrap();
-    assert_eq!(
-        agents,
-        json!([
-            { "id": "spacesagent", "name": "Space Agent", "icon": "omarchy-agent-spacesagent", "installed": true },
-            { "id": "ghostagent", "name": "Ghost Agent", "icon": "omarchy-agent-ghostagent", "installed": false },
-        ])
-    );
-}
-
-#[test]
-fn the_setting_is_for_spaces_you_open_yourself_not_scripts() {
-    let env = Env::new();
-    let dir = env.dir("Projects/ren");
-    let arg = dir.to_str().unwrap();
-    env.write_config("[new_space]\nopen = [\"files\", \"terminal\"]\n");
-
-    // A script's `--silent`, or a command to run, gets just a terminal.
-    env.ok(&["new", arg, "--silent"]);
-    env.ok(&["new", arg, "--silent", "--", "true"]);
-    env.ok(&["new", arg, "--", "true"]);
-    assert!(!env.home().join("files-dirs").exists(), "no Files");
-    assert_eq!(env.windows().len(), 3);
-
-    // `--open` is always heard, and an interactive one follows the setting.
-    env.ok(&["new", arg, "--silent", "--open", "files"]);
-    assert!(env.home().join("files-dirs").exists());
-    env.ok(&["new", arg]);
-    let dirs = fs::read_to_string(env.home().join("files-dirs")).unwrap();
-    assert_eq!(dirs.lines().count(), 2);
-
-    // With nothing set, a script still opens a terminal.
-    env.write_config("[new_space]\nopen = []\n");
-    env.ok(&["new", arg, "--silent"]);
-    assert_eq!(env.windows().last().unwrap(), "s6:1");
-}
-
-#[test]
-fn a_setting_none_of_whose_items_open_gives_a_terminal_but_empty_stays_empty() {
-    let env = Env::new();
-    let dir = env.dir("Projects/ren");
-    let arg = dir.to_str().unwrap();
-    env.write_config("[new_space]\nopen = [\"claud\", \"ghostagent\"]\n");
-    let out = env.run(&["new", arg]);
-    assert!(out.status.success());
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("no 'claud' to open"), "{err}");
-    assert_eq!(env.windows(), ["s1:1"], "a terminal");
-    assert_eq!(env.launched(1), [dir.display().to_string()]);
-
-    env.write_config("[new_space]\nopen = []\n");
-    env.ok(&["new", arg]);
-    assert_eq!(env.windows(), ["s1:1"], "nothing more");
-    assert_eq!(env.active(), "s2:1");
-}
-
-#[test]
-fn config_set_writes_through_a_symlink_and_keeps_its_mode() {
-    use std::os::unix::fs::{PermissionsExt, symlink};
-    let env = Env::new();
-    let real = env.home().join("dotfiles/config.toml");
-    fs::create_dir_all(real.parent().unwrap()).unwrap();
-    fs::write(&real, "# mine\n").unwrap();
-    fs::set_permissions(&real, fs::Permissions::from_mode(0o600)).unwrap();
-    let dir = env.home().join(".config/omarchy-spaces");
-    fs::create_dir_all(&dir).unwrap();
-    symlink(&real, dir.join("config.toml")).unwrap();
-
-    env.ok(&["config", "set", "new_space.open", "files"]);
-    assert!(
-        fs::symlink_metadata(dir.join("config.toml"))
-            .unwrap()
-            .is_symlink()
-    );
-    assert_eq!(
-        fs::read_to_string(&real).unwrap(),
-        "[new_space]\nopen = [\"files\"]\n# mine\n"
-    );
-    assert_eq!(
-        fs::metadata(&real).unwrap().permissions().mode() & 0o777,
-        0o600
-    );
 }
 
 const OMARCHY_TABS: &str = "[tabs]\nstyle = \"omarchy\"\n";
@@ -6520,23 +6208,19 @@ fn the_omarchy_tab_style_keeps_an_empty_space_until_it_is_closed() {
 #[test]
 fn the_omarchy_tab_style_closes_an_empty_space_you_are_in_and_never_reuses_its_id() {
     let env = Env::new();
-    env.write_config(OMARCHY_TABS);
+    env.write_config(&format!("{OMARCHY_TABS}[new_space]\ncommand = \"\"\n"));
     env.add_window("1");
     env.add_terminal("s1:1", &env.dir("ren"));
     env.ok(&["go", "s1"]);
-    // Opened empty, from home, with nothing to open: kept, even silently.
+    // Opened empty, from home, with `command = ""`: kept once you leave it.
     env.set_active("1");
-    env.ok(&["new", "--open", "none"]);
+    env.ok(&["new"]);
     assert_eq!(env.active(), "s2:1");
     env.ok(&["go", "home"]);
-    env.ok(&[
-        "new",
-        "--open",
-        "none",
-        "--silent",
-        &env.dir("mail").display().to_string(),
-    ]);
-    assert_eq!(env.active(), "1", "not visited");
+    env.ok(&["new", &env.dir("mail").display().to_string()]);
+    assert_eq!(env.active(), "s3:1");
+    env.ok(&["go", "home"]);
+    assert_eq!(env.active(), "1");
     let ids: Vec<Value> = env.ls_json().iter().map(|r| r["id"].clone()).collect();
     assert_eq!(ids, ["home", "s1", "s2", "s3"]);
 
@@ -6548,7 +6232,7 @@ fn the_omarchy_tab_style_closes_an_empty_space_you_are_in_and_never_reuses_its_i
     assert_eq!(ids, ["home", "s1", "s3"]);
 
     // Its id is nobody else's.
-    env.ok(&["new", "--open", "none", "--silent"]);
+    env.ok(&["new"]);
     let ids: Vec<Value> = env.ls_json().iter().map(|r| r["id"].clone()).collect();
     assert_eq!(ids, ["home", "s1", "s3", "s4"]);
 }
@@ -6585,8 +6269,6 @@ fn the_browser_tab_style_still_ends_an_empty_space() {
     let ids: Vec<&Value> = rows.iter().map(|r| &r["id"]).collect();
     assert_eq!(ids, ["home", "s2"]);
     assert!(rows.iter().all(|r| r["kept"] == false));
-    let err = env.fails(&["new", "--open", "none", "--silent"]);
-    assert!(err.contains("leave out --silent"), "{err}");
 }
 
 #[test]
@@ -6660,7 +6342,8 @@ fn the_omarchy_tab_style_keeps_empty_spaces_across_a_restart_in_their_place() {
             (&json!("s1"), &json!("Taxes"), &json!(1)),
         ]
     );
-    env.ok(&["new", "--open", "none", "--silent", notes.to_str().unwrap()]);
+    env.write_config(&format!("{OMARCHY_TABS}[new_space]\ncommand = \"\"\n"));
+    env.ok(&["new", notes.to_str().unwrap()]);
     let ids: Vec<Value> = env.ls_json().iter().map(|r| r["id"].clone()).collect();
     assert_eq!(ids, ["home", "s3", "s4", "s1", "s5"]);
 }
@@ -6680,7 +6363,7 @@ fn a_config_that_says_nothing_of_the_style_never_ends_kept_spaces() {
         ("empty", Some("")),
         (
             "cut after [tabs]",
-            Some("[new_space]\nopen = []\n\n[tabs]\n"),
+            Some("[new_space]\ncommand = \"\"\n\n[tabs]\n"),
         ),
         ("no style", Some("[sounds]\nenabled = true\n")),
         ("missing", None),
@@ -8101,4 +7784,152 @@ fn events_reports_restoring_at_login_before_auto_restore_starts() {
     assert_eq!(snap_off["restoring"], false);
     drop(stream_off);
     drop(watch_off);
+}
+
+/// What a `[new_space]` or `[new_tab]` command that notes where it ran wrote
+/// to `hook`, once it has: it runs on its own, after `space` is done.
+fn hook_lines(env: &Env, count: usize) -> Vec<String> {
+    let file = env.home().join("hook");
+    let mut lines = Vec::new();
+    for _ in 0..100 {
+        let text = fs::read_to_string(&file).unwrap_or_default();
+        lines = text.lines().map(str::to_string).collect();
+        if lines.len() >= count && text.ends_with('\n') {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    lines
+}
+
+const NOTE: &str =
+    r#"printf '%s|%s|%s|%s\n' "$SPACE_ID" "$SPACE_DIR" "$SPACE_TAB" "$PWD" >> "$HOME/hook""#;
+
+#[test]
+fn a_new_space_runs_the_command_from_the_config_in_its_folder() {
+    let env = Env::new();
+    let alex = env.dir("Projects/alex");
+    env.add_terminal("1", &alex);
+    env.write_config(&format!("[new_space]\ncommand = '''{NOTE}'''\n"));
+
+    let out = env.ok(&["new", alex.to_str().unwrap()]);
+    assert_eq!(out, "Opened a space in ~/Projects/alex\n");
+    let here = alex.display();
+    assert_eq!(hook_lines(&env, 1), [format!("s1|{here}|s1:1|{here}")]);
+
+    // You went to the new space first, and no terminal was opened in its
+    // place. Hyprland ran the command, with its windows placed there.
+    assert_eq!(env.active(), "s1:1");
+    assert_eq!(env.launched(0), Vec::<String>::new());
+    let dispatched = env.dispatched();
+    let ran = dispatched
+        .iter()
+        .position(|d| d.contains("exec_cmd"))
+        .unwrap();
+    assert_eq!(
+        dispatched[ran - 1],
+        r#"hl.dsp.focus({ workspace = "name:s1:1" })"#
+    );
+    assert!(dispatched[ran].contains(r#"workspace = "name:s1:1 silent""#));
+    let rows = env.ls_json();
+    assert_eq!(rows[1]["id"], "s1");
+    assert_eq!(rows[1]["active"], true);
+    assert_eq!(rows[1]["folder"], here.to_string());
+}
+
+#[test]
+fn an_empty_new_space_command_opens_an_empty_space() {
+    let env = Env::new();
+    let alex = env.dir("Projects/alex");
+    env.write_config("[new_space]\ncommand = \"\"\n");
+
+    env.ok(&["new", alex.to_str().unwrap()]);
+    assert_eq!(env.active(), "s1:1");
+    assert_eq!(env.windows(), Vec::<String>::new());
+    assert_eq!(env.launched(0), Vec::<String>::new());
+    let rows = env.ls_json();
+    assert_eq!(rows[1]["id"], "s1");
+    assert_eq!(rows[1]["active"], true);
+    assert_eq!(rows[1]["windows"], 0);
+
+    // Another space doesn't take its id while you are still on it.
+    env.ok(&["new", alex.to_str().unwrap()]);
+    assert_eq!(env.active(), "s2:1");
+}
+
+#[test]
+fn the_omarchy_tab_style_keeps_a_space_made_by_an_empty_command() {
+    let env = Env::new();
+    let alex = env.dir("Projects/alex");
+    env.add_window("1");
+    env.write_config(&format!("{OMARCHY_TABS}[new_space]\ncommand = \"\"\n"));
+    env.ok(&["new", alex.to_str().unwrap()]);
+    assert_eq!(env.active(), "s1:1");
+    env.ok(&["go", "home"]);
+    let ids: Vec<Value> = env.ls_json().iter().map(|r| r["id"].clone()).collect();
+    assert_eq!(ids, ["home", "s1"], "an empty space is kept");
+    assert_eq!(env.ls_json()[1]["kept"], true);
+}
+
+#[test]
+fn a_command_after_new_wins_over_the_config_and_so_does_silent() {
+    let env = Env::new();
+    let alex = env.dir("Projects/alex");
+    env.write_config(&format!("[new_space]\ncommand = '''{NOTE}'''\n"));
+
+    env.ok(&["new", alex.to_str().unwrap(), "--", "htop"]);
+    assert_eq!(env.launched(1), [alex.display().to_string()]);
+    env.ok(&["new", alex.to_str().unwrap(), "--exec", "--", "htop"]);
+    env.ok(&["new", alex.to_str().unwrap(), "--silent"]);
+    assert_eq!(env.launched(3).len(), 3, "each opened its terminal");
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(hook_lines(&env, 0), Vec::<String>::new());
+}
+
+#[test]
+fn without_the_setting_a_new_space_opens_the_terminal() {
+    let env = Env::new();
+    let alex = env.dir("Projects/alex");
+    env.write_config("[new_tab]\ncommand = \"\"\n");
+
+    env.ok(&["new", alex.to_str().unwrap()]);
+    assert_eq!(env.launched(1), [alex.display().to_string()]);
+    assert_eq!(env.windows(), ["s1:1"]);
+}
+
+#[test]
+fn a_new_tab_runs_the_command_from_the_config_with_its_own_id() {
+    let env = Env::new();
+    let alex = env.dir("Projects/alex");
+    env.add_terminal("s1:1", &alex);
+    env.set_active("s1:1");
+    env.write_config(&format!("[new_tab]\ncommand = '''{NOTE}'''\n"));
+
+    env.ok(&["tab", "new"]);
+    let here = alex.display();
+    assert_eq!(hook_lines(&env, 1), [format!("s1|{here}|s1:2|{here}")]);
+    assert_eq!(env.active(), "s1:2");
+    assert_eq!(env.launched(0), Vec::<String>::new());
+
+    // Its folder can be another's, and a command after it is the one that
+    // runs: the hook doesn't run again.
+    let other = env.dir("Projects/other");
+    env.ok(&["tab", "new", "--dir", other.to_str().unwrap(), "--", "htop"]);
+    assert_eq!(env.launched(1), [other.display().to_string()]);
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(hook_lines(&env, 0).len(), 1, "only the first ran the hook");
+}
+
+#[test]
+fn an_empty_new_tab_command_opens_an_empty_tab() {
+    let env = Env::new();
+    let alex = env.dir("Projects/alex");
+    env.add_terminal("s1:1", &alex);
+    env.set_active("s1:1");
+    env.write_config("[new_tab]\ncommand = \"\"\n");
+
+    env.ok(&["tab", "new"]);
+    assert_eq!(env.active(), "s1:2");
+    assert_eq!(env.launched(0), Vec::<String>::new());
+    assert_eq!(env.windows(), ["s1:1"]);
 }

@@ -8,11 +8,6 @@ auto = true       # open your spaces again after you log out or restart; `space 
 agents = true     # with the agents' conversations that were in their terminals
 browsers = true   # with your browser's windows; false also stops saving the pages you have open
 
-[new_space]
-open = ["terminal"]  # what a new space opens, side by side on its first tab
-# open = ["files", "claude"]
-# open = []          # nothing: an empty space
-
 [tabs]
 style = "browser"  # "omarchy": tabs keep their numbers, 1-5 always shown, as Omarchy's workspaces do
 
@@ -26,24 +21,44 @@ profile = "auto"  # the browser profile links open in: a folder such as "Profile
 enabled = false   # play a sound when an agent starts waiting for you, or finishes while you aren't looking
 # done = "~/ding.oga"      # your own sounds, in place of the ones it comes with;
 # waiting = "~/dong.oga"   # a relative path is from the config's folder
+
+# [new_space]
+# command = "..."   # what a new space opens with, in place of its terminal; see below
+
+# [new_tab]
+# command = "..."   # the same for a new tab
 ```
 
 Changes count at once. A setting Spaces doesn't know gets a warning, and the others still count.
 
-You don't have to edit the file: the sidebar's [Settings screen](sidebar.md#settings) and [`space config`](cli.md#settings) change the settings below and leave the rest of the file, comments included, as it is. Every setting here is on the Settings screen except `sounds.done` and `sounds.waiting`, which are paths and are for the config file only.
+You don't have to edit the file: the sidebar's [Settings screen](sidebar.md#settings) and [`space config`](cli.md#settings) change the settings below and leave the rest of the file, comments included, as it is. Every setting here is on the Settings screen except `sounds.done` and `sounds.waiting`, which are paths, and the `command` of `[new_space]` and `[new_tab]`, which are for the config file only.
 
 See [Restoring your spaces](restore.md) and [Agent status](agent-status.md) for what these do.
 
-## What a new space opens
+## What a new space or tab opens with
 
-`[new_space] open` lists what `space new` (and the sidebar's `+`) opens in the new space's folder, all on its first tab, tiled side by side in the order you give (one listed twice opens twice):
+A new space opens with a terminal in its folder, and so does a new tab. To open something else, give the command to run in `[new_space]` and `[new_tab]`:
 
-- `terminal`: Omarchy's terminal, as it is by default.
-- `files`: Omarchy's file manager (Folio), at the folder.
-- an Omarchy agent's id (`claude`, `codex`, `agy`, `opencode`, …; `omarchy default agent --help` lists them): the agent in a terminal of its own, in the folder. Spaces runs `omarchy-agent --inline --agent <id>` in that terminal, so the agent starts as Omarchy starts it, including the flag that has it skip asking before it acts (`--permission-mode auto` for Claude Code, `--approve-for-me` for Codex, `--dangerously-skip-permissions` for Antigravity). Claude Code, Codex and Antigravity show their [status](agent-status.md). The terminal runs the agent as its program, with no shell under it, so closing the agent closes its tab. [Restore](restore.md) brings the conversation back, but in a terminal of your own shell, with `claude --resume <id>` as you would type it: without the flag Omarchy adds, so it asks before it acts, unless you have set that yourself. An agent started in your home folder starts in `~/Work` instead, if you have one: Omarchy does that, as agents won't remember trusting `$HOME`.
-- nothing, `open = []`: an empty space, see [Spaces and tabs](spaces-and-tabs.md#spaces).
+```toml
+[new_space]
+command = "space terminal -- claude"
+# command = ""                                              # an empty space
+# command = "uwsm-app -- folio \"$SPACE_DIR\" & space terminal -- claude"
+# command = "~/.config/omarchy-spaces/new-space.sh"         # a layout for each project
 
-The setting is for a space you open yourself: the `+`, a key bound to `spaces.new_space()`. A script's `space new --silent`, or `space new -- <cmd>`, opens just a terminal, as it always has, unless it says `--open`. An agent counts as installed as Omarchy checks it: its command is on the `PATH` (`~/.local/bin`, `~/.bun/bin` and mise's shims are looked in as well), and OpenClaw when its package is. A value Spaces doesn't know gets a warning, and is skipped, as is an agent or Files that isn't installed; if that leaves nothing of a list that had something in it, a terminal opens instead. Only `open = []` opens nothing. Pick what opens from the sidebar's [Settings screen](sidebar.md#settings), or with `space config set new_space.open files,claude`; either changes only that setting and leaves the rest of the file, comments included, as it is. `space new --open` [overrides it for one space](cli.md#spaces).
+[new_tab]
+command = "~/.config/omarchy-spaces/new-tab.sh"
+```
+
+Spaces goes to the new space or tab first, then runs the command with `sh -c`, on its own, so that the key you pressed isn't held up by it. It runs in the space's folder with these set:
+
+- `SPACE_ID`: the space, as `space ls` shows it
+- `SPACE_DIR`: the folder it opens in, which `--dir` changes (`SPACES_DIR`, which Spaces sets for every terminal it opens, is the same folder here)
+- `SPACE_TAB`: the new tab's id, such as `s1:2`
+
+Hyprland runs the command, and places the windows that it starts itself on the new space or tab, even if you have gone elsewhere by the time they open. One that is started by another program, as `uwsm-app` and systemd do, opens wherever you are then. The command can be made of the other `space` commands, such as `space terminal`, `space tab new` and `space meta set`. `""` runs nothing and leaves the space or tab empty: it stays for as long as you are on it, and goes when you leave without opening a window in it. With `tabs.style = "omarchy"`, an empty space made by `command = ""` is kept until you close it; one whose command is still to open a window isn't kept until its window is there.
+
+A setting you leave out keeps the terminal. A command of your own, as in `space new -- htop`, wins over the setting, and so does `--silent`: a space or tab with no window in it can't be opened in the background. Home's tabs stay as they are, empty.
 
 ## Tabs
 

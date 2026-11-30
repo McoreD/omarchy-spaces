@@ -25,8 +25,10 @@ pub struct Config {
     pub restore: Restore,
     /// The sounds when an agent needs you (`sound.rs`).
     pub sounds: Sounds,
-    /// What a new space opens (`newspace.rs`).
-    pub new_space: NewSpace,
+    /// What a new space opens with (`space new`).
+    pub new_space: OnNew,
+    /// What a new tab opens with (`space tab new`).
+    pub new_tab: OnNew,
     /// How a space's tabs are numbered and shown (`monitors.rs`).
     pub tabs: Tabs,
     /// What the sidebar's search finds (the QML reads it).
@@ -36,6 +38,19 @@ pub struct Config {
     /// the rest of the config from loading.
     #[serde(deserialize_with = "browser_or_default")]
     pub browser: BrowserConfig,
+    #[serde(flatten)]
+    unknown: Unknown,
+}
+
+/// `[new_space]` and `[new_tab]`: a command to run in place of the terminal
+/// that a new space or tab opens with.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct OnNew {
+    /// `None` opens the terminal as always. A command is run by `sh -c` in the
+    /// space's folder, with `SPACE_ID`, `SPACE_DIR` and `SPACE_TAB` set, and
+    /// `""` opens nothing at all, an empty space or tab.
+    pub command: Option<String>,
     #[serde(flatten)]
     unknown: Unknown,
 }
@@ -128,27 +143,6 @@ impl Default for Tabs {
     fn default() -> Self {
         Self {
             style: TabStyle::Browser.word().into(),
-            unknown: Unknown::new(),
-        }
-    }
-}
-
-/// `[new_space]`: what `space new` opens, all on the new space's first tab.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(default)]
-pub struct NewSpace {
-    /// `terminal`, `files`, or an Omarchy agent's id, side by side in this
-    /// order; none for an empty space. Whether each is one Spaces knows is
-    /// for `newspace.rs` to say, when the space opens.
-    pub open: Vec<String>,
-    #[serde(flatten)]
-    unknown: Unknown,
-}
-
-impl Default for NewSpace {
-    fn default() -> Self {
-        Self {
-            open: vec!["terminal".into()],
             unknown: Unknown::new(),
         }
     }
@@ -281,6 +275,7 @@ impl Config {
             ("tabs.", &self.tabs.unknown),
             ("search.", &self.search.unknown),
             ("browser.", &self.browser.unknown),
+            ("new_tab.", &self.new_tab.unknown),
         ]
         .into_iter()
         .flat_map(|(table, unknown)| unknown.keys().map(move |key| format!("{table}{key}")))
@@ -439,20 +434,6 @@ mod tests {
     }
 
     #[test]
-    fn reads_what_a_new_space_opens() {
-        assert_eq!(read("").unwrap().new_space.open, ["terminal"]);
-        let open = |text: &str| read(text).unwrap().new_space.open;
-        assert_eq!(
-            open("[new_space]\nopen = [\"files\", \"claude\"]\n"),
-            ["files", "claude"]
-        );
-        assert!(open("[new_space]\nopen = []\n").is_empty(), "none");
-        assert!(read("[new_space]\nopen = \"files\"\n").is_err());
-        let config = read("[new_space]\nopen = [\"files\"]\nshape = 1\n").unwrap();
-        assert_eq!(config.unknown(), ["new_space.shape"]);
-    }
-
-    #[test]
     fn reads_the_tab_style() {
         assert_eq!(read("").unwrap().tab_style(), TabStyle::Browser);
         let style = |text: &str| read(text).unwrap().tab_style();
@@ -570,6 +551,33 @@ mod tests {
         assert!(!non_table.restore.auto);
         assert_eq!(non_table.browser_profile(), None);
         assert_eq!(non_table.unknown(), ["browser"]);
+    }
+
+    #[test]
+    fn reads_what_a_new_space_or_tab_opens_with() {
+        let config = read("").unwrap();
+        assert_eq!(config.new_space.command, None, "unset opens the terminal");
+        assert_eq!(config.new_tab.command, None);
+
+        let config = read(
+            "[new_space]\ncommand = \"space terminal -- claude\"\n\
+             [new_tab]\ncommand = \"\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            config.new_space.command.as_deref(),
+            Some("space terminal -- claude")
+        );
+        assert_eq!(
+            config.new_tab.command.as_deref(),
+            Some(""),
+            "empty is not unset"
+        );
+
+        let config = read("[new_tab]\ncmd = \"x\"\n").unwrap();
+        assert_eq!(config.new_tab.command, None);
+        assert_eq!(config.unknown(), ["new_tab.cmd"]);
+        assert!(read("[new_space]\ncommand = 3\n").is_err());
     }
 
     #[test]

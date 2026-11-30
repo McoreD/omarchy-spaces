@@ -622,7 +622,7 @@ pub fn launch_env(command: &str, dir: &Path, env: &[(&str, &str)]) -> Result<()>
         cmd.env(key, value);
     }
     cmd.spawn()
-        .with_context(|| format!("can't open a terminal with `{command}`"))?;
+        .with_context(|| format!("can't run `{command}`"))?;
     Ok(())
 }
 
