@@ -9,6 +9,36 @@ Tests: `python3 -I -m unittest discover -s fork/tests` (a fake `space`, `hyprctl
 
 Install: link `fork/bin/space-open-link` into `~/.local/bin`, then run `space-open-link --hook` once.
 
+## Performance
+
+Moving these out of the Rust core must not make them slower or staler than the versions they replaced. Each change here gets a row comparing the old fork version, the new one, and how it was measured. The timings were taken on the owner's desktop on 1 Dec 2026. Rerun them after big changes.
+
+**Sidebar window search** (`find_window`, `search.windows`): it used to get windows in the `space watch` line, and now reads `space window ls --json`.
+
+| | Old (`clients` in `space watch`) | Now (`space window ls`, driven by Hyprland events) |
+|---|---|---|
+| List ready when a search opens | Instantly | Instantly: kept current in the background |
+| Window opens, closes or moves | ≤2 s | ~0.1 s (120 ms debounce after Hyprland's event) |
+| A title changes during a search | ≤2 s | ~0.1 s |
+| Cost with the sidebar closed | One watch line per change | ~1 read per 30 s idle (measured). Title events are ignored until a search opens |
+| One read | — | `space window ls --json`: 16–21 ms |
+
+**Links from other apps** (`space-open-link`): this replaced `space browser --hook`'s Rust path.
+
+| | Old (Rust) | Now (Python script) |
+|---|---|---|
+| Time before the browser is started | A few ms | ~70–100 ms: Python start 13 ms, `space current` 10 ms, `space window ls` ~20 ms, Chrome's `Local State` read. `--profiles` takes 72–96 ms end to end |
+| Next to the browser opening | — | Not noticeable: a Chrome window takes most of a second |
+
+**Settings screen** (`space-settings`): this replaced `space config`.
+
+| | Old (`space config`) | Now (`space-settings`) |
+|---|---|---|
+| `get` | Same code | 2–7 ms |
+| Profile menu: choosing a profile | One command | Two `space meta` commands, ~10 ms each |
+
+If a row ever gets worse than "Old", fix it in the fork first, by listening to events rather than polling. When the fix needs something `space` doesn't offer, propose the smallest missing primitive upstream.
+
 ## `space-settings`: the Settings screen's backend
 
 `space-settings` reads and changes `~/.config/omarchy-spaces/config.toml` without touching the rest of the file. Upstream keeps its configuration in the file alone (no settings UI, config-writing command or registry in `space`), so this lives here: its own crate, `fork/settings` (a member of the workspace, built with `space`), which uses `omarchy_spaces`'s `Config` to read the file as Spaces does, and `toml_edit` to write one key. `space` never writes the config. The sidebar's Settings screen (`omarchy/SettingsPanel.qml`) runs it, so it has to be on the `PATH` the shell has, as `space` is.
