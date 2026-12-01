@@ -51,7 +51,7 @@ space window send <space|next|prev> [--silent] [--window <address>]  # the windo
 space window tab <n> [--silent] [--window <address>]                 # the window to tab n of its space on this monitor
 ```
 
-`ls` lists every window across spaces (`home` included), ordered by space, tab and address; windows on special workspaces aren't listed. `--json` prints `{ version, windows }`, each with its `address`, `space` (the id), `space_label`, `tab` (the id, or `null` on a workspace without a number), `slot` (the tab number shown on its monitor, or `null`), `monitor` (or `null`), `class` (the app), `title`, `focused`, and, for attached companion terminals, `session` (`{ provider, token }`). `go` takes you to the window at the address, on the tab it is on and not the one you last left its space on, whichever monitor that is; going back to the space then lands on that tab. The rest take the focused window. `--window` names another, by the address `hyprctl clients` shows, so a script can say which window it means when focus may move before the command runs. The window's own space and tab are then where it moves from and what "the tab you left it on" means; `next` and `prev` still count from the space you are on. If the window is gone, nothing happens.
+`ls` lists every window across spaces (`home` included), ordered by space, tab and address; windows on special workspaces aren't listed. `--json` prints `{ version, windows }`, each with its `address`, `space` (the id), `space_label`, `tab` (the id, or `null` on a workspace without a number), `slot` (the tab number shown on its monitor, or `null`), `monitor` (or `null`), `class` (the app), `title`, `focused`, and, when reported via `windows/<pid>.json`, `session` (`{ provider, token }`). `go` takes you to the window at the address, on the tab it is on and not the one you last left its space on, whichever monitor that is; going back to the space then lands on that tab. The rest take the focused window. `--window` names another, by the address `hyprctl clients` shows, so a script can say which window it means when focus may move before the command runs. The window's own space and tab are then where it moves from and what "the tab you left it on" means; `next` and `prev` still count from the space you are on. If the window is gone, nothing happens.
 
 Together, `ls --json` and `go` make a window finder: [`examples/space-find-window`](../../examples/space-find-window) lists every window in Omarchy's menu and goes to the one you pick.
 
@@ -89,6 +89,8 @@ space terminal [-s <space> | --beside <window>] [--silent] [--json] [--exec] [--
 space watch [--sounds]       # what the plugin runs, and for it alone; --sounds also rings for agents
 ```
 
+Companion commands installed as `space-<name>` next to `space` or on `PATH` can be run as `space <name> ...` (for example `space rex ls`).
+
 ## Names and ids
 
 A space can be given by what it's called or by its id (`s1`, as `space ls` shows), which stays with it across restarts and is never another's.
@@ -109,7 +111,8 @@ A terminal that Spaces opens has `SPACE_ID` set to its space, for when there's n
 
 - `monitors` lists each monitor and the space it shows (`{ name, space }`), or `null` when Hyprland can't be reached.
 - A space has its `tabs`, each with its `id`, for commands, and its `slot`, the number it shows on its `monitor` (`null` for none). It has its `meta` too.
-- A terminal's `tab` is its tab's id. Attached companion terminals also include `session` (`{ provider, token }`).
+- A space's `windows` are everything open in it, by tab and then address: `{ address, tab, class }`, with `tab` its tab's id (`null` on a workspace without a number). `windows` is `null` when Hyprland can't be reached. For live window titles, use `space window ls --json`.
+- A window that reports a companion session has `session` (`{ provider, token }`). A terminal Spaces follows has `terminal` (`{ folder, program, label, status }`): `program` is what runs in it (`null` at the prompt), `label` what its tab shows. Not every terminal app's window has one, so check for `terminal` rather than the `class`. To count a tab's windows, count the windows with its `tab`.
 - `status` is `working`, `waiting` or `null`. Only `space watch`, which follows agents, can tell that one is done, so `space events` says so but `space ls` can't.
 - `version` goes up only when a change would break a script. New fields can come without.
 
@@ -121,7 +124,7 @@ Pass a tab's id as it is rather than reading or making one up: what it's made of
 
 - `space.created`, `space.removed`
 - `space.focused`: you went to another space
-- `space.changed`, with what did, as `changed`: its `meta`, its `status`, or its `terminals`, say
+- `space.changed`, with what did, as `changed`: its `meta`, its `status` or its `windows`, say. `windows` changes when one opens, closes or moves, or its `session` or `terminal` does, but not for an agent's `status`, which has `status.changed`
 - `tab.created`, `tab.removed`, `tab.changed`
 - `status.changed`: an agent in a terminal is working, waiting or done, or no longer
 - `restore.started`, `restore.finished`: `space restore` began opening a saved session, or is done, after the changes for the windows it opened

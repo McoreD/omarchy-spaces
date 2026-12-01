@@ -1,14 +1,17 @@
-//! Runtime state types written by terminal processes into
-//! `$XDG_RUNTIME_DIR/omarchy-spaces/attached/<pid>.json` and exposed in
+//! Runtime window report types written by live window processes into
+//! `$XDG_RUNTIME_DIR/omarchy-spaces/windows/<pid>.json` and exposed in
 //! `space ls --json`, `space window ls --json`, and `space events`.
 
-use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 
-/// Version of the ephemeral `attached/<pid>.json` runtime state file.
-pub const ATTACHED_STATE_VERSION: u32 = 1;
+use serde::de::IgnoredAny;
+use serde::{Deserialize, Deserializer, Serialize};
 
-fn default_attached_state_version() -> u32 {
-    ATTACHED_STATE_VERSION
+/// Version of the ephemeral `windows/<pid>.json` runtime report file.
+pub const WINDOW_REPORT_VERSION: u32 = 1;
+
+fn default_window_report_version() -> u32 {
+    WINDOW_REPORT_VERSION
 }
 
 /// Identifies one live session item inside a companion tool.
@@ -22,17 +25,17 @@ pub struct Handle {
     pub token: String,
 }
 
-/// Ephemeral runtime state written atomically by any live terminal client at
-/// `$XDG_RUNTIME_DIR/omarchy-spaces/attached/<pid>.json`.
+/// Ephemeral runtime report written atomically by any live window process (or
+/// `space shell` adapter) at `$XDG_RUNTIME_DIR/omarchy-spaces/windows/<pid>.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AttachedState {
-    #[serde(default = "default_attached_state_version")]
+pub struct WindowReport {
+    #[serde(default = "default_window_report_version")]
     pub version: u32,
     pub pid: u32,
     /// Start time of `pid` from field 22 of `/proc/<pid>/stat`, preventing
-    /// recycled PIDs from reading stale state.
+    /// recycled PIDs from reading stale reports.
     pub started: String,
-    /// Opaque session handle for the attached item, if backed by a companion.
+    /// Opaque session handle for the window's item, if backed by a companion.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<Handle>,
     /// Inner shell PID inside a local multiplexer (for `context::from_ancestors`
@@ -54,10 +57,97 @@ pub struct AttachedState {
     /// Foreground command name (`claude`, `nvim`), or `None` at the prompt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<String>,
-    /// Command argv Spaces should run under `space shell --exec` to bring this
-    /// window back on `space restore` (non-empty, no shell parsing).
+    /// How `space restore` brings this window back.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_restore",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub restore: Option<Restore>,
+}
+
+/// How `space restore` brings a window back: the `restore` of a window report,
+/// of a saved terminal in `session.json`, and of an accepted OSC 7577 record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Restore {
+    /// The command, run without shell parsing. Never empty when read with
+    /// [`deserialize_restore`]. Give the program as an absolute path:
+    /// `space restore` runs it with Hyprland's `PATH`.
+    pub argv: Vec<String>,
+    /// Run `argv` as the foreground job of the user's interactive shell,
+    /// leaving the shell when it ends (`space shell --in-shell`), rather than
+    /// as the terminal's only process.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_shell: bool,
+    /// The directory `argv` needs (OSC 7577 `cwd`). When it's gone by
+    /// `space restore`, the window comes back without the command.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub restore: Option<Vec<String>>,
+    pub cwd: Option<PathBuf>,
+}
+
+impl Restore {
+    /// Runs `argv` as the terminal's only process, in the window's folder.
+    pub fn new(argv: Vec<String>) -> Self {
+        Self {
+            argv,
+            in_shell: false,
+            cwd: None,
+        }
+    }
+}
+
+/// Reads an optional [`Restore`], for `#[serde(deserialize_with)]`.
+///
+/// A `restore` that isn't a [`Restore`], or can't run (an empty `argv` or
+/// program), reads as `None` rather than failing, so a bad one never costs
+/// the rest of its report or saved window. An empty `cwd` reads as none.
+pub fn deserialize_restore<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Restore>, D::Error> {
+    #[derive(Deserialize)]
+    struct Fields {
+        argv: Vec<String>,
+        #[serde(default)]
+        in_shell: bool,
+        #[serde(default)]
+        cwd: Option<PathBuf>,
+    }
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Wire {
+        Restore(Fields),
+        Other(IgnoredAny),
+    }
+    let Some(Wire::Restore(fields)) = Option::<Wire>::deserialize(deserializer)? else {
+        return Ok(None);
+    };
+    let runnable = fields
+        .argv
+        .first()
+        .is_some_and(|program| !program.is_empty());
+    Ok(runnable.then(|| Restore {
+        argv: fields.argv,
+        in_shell: fields.in_shell,
+        cwd: fields.cwd.filter(|dir| !dir.as_os_str().is_empty()),
+    }))
+}
+
+impl WindowReport {
+    /// Creates an empty report for `(pid, started)`.
+    pub fn new(pid: u32, started: impl Into<String>) -> Self {
+        Self {
+            version: WINDOW_REPORT_VERSION,
+            pid,
+            started: started.into(),
+            session: None,
+            child_pid: None,
+            foreground_pid: None,
+            folder: None,
+            checkout: None,
+            program: None,
+            restore: None,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -65,9 +155,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn round_trips_attached_state() {
-        let state = AttachedState {
-            version: ATTACHED_STATE_VERSION,
+    fn round_trips_window_report() {
+        let report = WindowReport {
+            version: WINDOW_REPORT_VERSION,
             pid: 42,
             started: "987654".into(),
             session: Some(Handle {
@@ -79,22 +169,71 @@ mod tests {
             folder: Some("/srv/app/src".into()),
             checkout: Some("/srv/app".into()),
             program: Some("claude".into()),
-            restore: Some(vec![
+            restore: Some(Restore::new(vec![
                 "space-rex".into(),
                 "attach".into(),
                 "hal-1:pane-3".into(),
-            ]),
+            ])),
         };
-        let json = serde_json::to_string(&state).unwrap();
-        let parsed: AttachedState = serde_json::from_str(&json).unwrap();
-        assert_eq!(parsed, state);
+        let json = serde_json::to_string(&report).unwrap();
+        let parsed: WindowReport = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, report);
+
+        let mut in_shell = report;
+        in_shell.restore = Some(Restore {
+            argv: vec!["lazygit".into()],
+            in_shell: true,
+            cwd: Some("/home/user/project".into()),
+        });
+        let json = serde_json::to_value(&in_shell).unwrap();
+        assert_eq!(
+            json["restore"],
+            serde_json::json!({ "argv": ["lazygit"], "in_shell": true, "cwd": "/home/user/project" })
+        );
+        let parsed: WindowReport = serde_json::from_value(json).unwrap();
+        assert_eq!(parsed, in_shell);
+    }
+
+    #[test]
+    fn reads_restore_leniently() {
+        let restore_of = |restore: &str| {
+            let raw = format!(
+                r#"{{"pid":7,"started":"1","session":{{"provider":"p","token":"t"}},"restore":{restore}}}"#
+            );
+            let report: WindowReport = serde_json::from_str(&raw).unwrap();
+            assert!(report.session.is_some(), "the rest of the report counts");
+            report.restore
+        };
+        assert_eq!(
+            restore_of(r#"{"argv":["/bin/x","a"]}"#),
+            Some(Restore::new(vec!["/bin/x".into(), "a".into()]))
+        );
+        assert_eq!(
+            restore_of(r#"{"argv":["/bin/x"],"in_shell":true,"cwd":"/p"}"#),
+            Some(Restore {
+                argv: vec!["/bin/x".into()],
+                in_shell: true,
+                cwd: Some("/p".into()),
+            })
+        );
+        assert_eq!(
+            restore_of(r#"{"argv":["/bin/x"],"cwd":""}"#).unwrap().cwd,
+            None
+        );
+        assert_eq!(restore_of(r#"{"argv":[]}"#), None);
+        assert_eq!(restore_of(r#"{"argv":[""]}"#), None);
+        assert_eq!(restore_of("null"), None);
+        // Anything that isn't a `Restore`, such as a bare argv array.
+        assert_eq!(restore_of(r#"["/bin/x","a"]"#), None);
+        assert_eq!(restore_of(r#""/bin/x""#), None);
+        assert_eq!(restore_of(r#"{"argv":"/bin/x"}"#), None);
     }
 
     #[test]
     fn defaults_version_and_omits_optional_fields() {
         let raw = r#"{"pid":7,"started":"123"}"#;
-        let parsed: AttachedState = serde_json::from_str(raw).unwrap();
-        assert_eq!(parsed.version, ATTACHED_STATE_VERSION);
+        let parsed: WindowReport = serde_json::from_str(raw).unwrap();
+        assert_eq!(parsed.version, WINDOW_REPORT_VERSION);
         assert_eq!(parsed.session, None);
         assert_eq!(parsed.restore, None);
 

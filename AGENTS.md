@@ -8,14 +8,24 @@ Don't add a command, flag or feature for something people can already do by comb
 - Treat what the primitives print as the API. Keep their output stable and parseable, and document it, since scripts depend on it.
 - Add a higher-level command only when composing would be incorrect or clearly worse: a sequence that has to hold `hold_tabs()` throughout (see below), one that would leave things half-done if a step failed, or a keybinding path that would be noticeably slower as a script.
 - Configuration lives in `config.toml`: don't add a settings UI, a config-writing command or a parallel settings registry. Keep the option surface small, and prefer letting users plug in a command or script over building fixed lists of apps or modes into Spaces.
+- A config hook only replaces something Spaces would otherwise do, like `[terminal] wrapper`. Reacting to changes belongs in a script on `space events`.
 
 ## Spaces groups windows, not sessions
 
 A space is a visual group of windows, not a mirror of a session server, a multiplexer or a single folder. One space can freely hold browsers, local terminals and sessions from one or more remote servers side by side.
 
-- Keep session daemons, multiplexers and remote workflows outside Spaces. Don't add a built-in server, an RPC protocol, a global provider switch or a two-way reconciler for tmux, Rex, Herdr, SSH or similar tools—those belong in independent companions built on Spaces' public primitives (`space events`, `space ls --json`, `space meta`, `--exec`, `--beside` and `attached/<pid>.json`; see `docs/internals/session-providers.md`).
+- Keep session daemons, multiplexers and remote workflows outside Spaces. Don't add a built-in server, an RPC protocol, a global provider switch or a two-way reconciler for tmux, Rex, Herdr, SSH or similar tools—those belong in independent companions built on Spaces' public primitives (`space events`, `space ls --json`, `space meta`, `--exec`, `--beside` and `windows/<pid>.json`; see `docs/internals/session-providers.md`).
 - Each system owns its own lifecycle. Spaces manages desktop windows, tabs and layouts; companions and remote servers own remote sessions, paths, reconnection and close behavior. A window can report what it is and how to reopen it (`restore`) without Spaces knowing what runs behind it.
 - When a companion workflow is missing something, add the smallest general primitive on windows, spaces or events rather than teaching Spaces to supervise external processes or mirror remote state.
+
+## Reusable crates
+
+A protocol parser, wire client, terminal utility or state machine that isn't specific to Hyprland or Spaces goes in a small standalone crate rather than `src/`. Check crates.io first, and build our own only when nothing fits or the options pull in a heavy runtime.
+
+- `crates/` holds the standalone libraries (`osc7577`, `rawtty`, `rex-client`, `rex-attach`), `sessions/` the companion SDK (`space-session`) and companions (`space-rex`), and `src/`, `omarchy/` and `hypr/` Spaces itself.
+- Nothing in `crates/` may depend on `omarchy-spaces`, `space-session`, Hyprland or Omarchy, or assume Linux when the logic is portable: the caller supplies that through a small trait (`ProcessInspector`, `AttachHooks`). Each crate has its own `README.md` and `LICENSE`.
+- Prefer small, well-maintained crates (`sha2`, `tungstenite`) over hand-rolled crypto, encodings or wire protocols.
+- Extract only what another project could actually use. Internal helpers stay in `src/` or `sessions/`.
 
 ## Checking visual changes
 
