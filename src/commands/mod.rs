@@ -325,8 +325,9 @@ pub(super) fn opens_with(
 /// You are on `workspace` by now, so it is live and saved. Hyprland runs the
 /// command, with an exec rule that places the windows it starts itself on
 /// `workspace`, even if you leave at once, and it is the command's parent, so
-/// nothing waits for its output. Without exec rules, it is run on its own, and
-/// its windows open where you are.
+/// nothing waits for its output. The rule leaves their animations be: nothing
+/// waits for them to turn them back on, as `open_terminal_then` does. Without
+/// exec rules, it is run on its own, and its windows open where you are.
 pub(super) fn run_on_new(
     hypr: &Hypr,
     command: &str,
@@ -353,7 +354,7 @@ pub(super) fn run_on_new(
     );
     let on = hypr::selector_for(&hypr.workspaces().unwrap_or_default(), workspace);
     if hypr
-        .dispatch(&hypr::exec_on(&run, &format!("{on} silent")))
+        .dispatch(&hypr::exec_animated_on(&run, &format!("{on} silent")))
         .is_err()
     {
         terminal::launch_env(command, dir, &env)?;

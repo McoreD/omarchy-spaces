@@ -6046,6 +6046,8 @@ fn a_new_space_runs_the_command_from_the_config_in_its_folder() {
         r#"hl.dsp.focus({ workspace = "name:s1:1" })"#
     );
     assert!(dispatched[ran].contains(r#"workspace = "name:s1:1 silent""#));
+    // Nothing turns its windows' animations back on, so they keep them.
+    assert!(!dispatched[ran].contains("no_anim"));
     let rows = env.ls_json();
     assert_eq!(rows[1]["id"], "s1");
     assert_eq!(rows[1]["active"], true);
