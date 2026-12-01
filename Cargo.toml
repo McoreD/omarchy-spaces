@@ -1,6 +1,13 @@
 [workspace]
-members = [".", "sessions/sdk"]
-default-members = [".", "sessions/sdk"]
+members = [
+    ".",
+    "crates/osc7577",
+    "crates/rawtty",
+    "crates/rex-client",
+    "crates/rex-attach",
+    "sessions/sdk",
+    "sessions/rex",
+]
 resolver = "3"
 
 [package]
@@ -18,6 +25,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1.0.105"
+bellwether = "0.1.2"
 clap = { version = "4.6.9", features = ["derive"] }
 libc = "0.2"
 serde = { version = "1.0.229", features = ["derive"] }

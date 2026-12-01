@@ -7,8 +7,8 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use serde::Deserialize;
 use serde::de::IgnoredAny;
+use serde::{Deserialize, Deserializer};
 
 use crate::paths;
 
@@ -19,6 +19,8 @@ type Unknown = BTreeMap<String, IgnoredAny>;
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    /// What runs inside new terminals (`space shell`).
+    pub terminal: Terminal,
     /// What comes back after a restart (`space restore`).
     pub restore: Restore,
     /// The sounds when an agent needs you (`sound.rs`).
@@ -42,6 +44,34 @@ pub struct OnNew {
     pub command: Option<String>,
     #[serde(flatten)]
     unknown: Unknown,
+}
+
+/// `[terminal]`: what runs inside new terminals (`space shell`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Terminal {
+    /// A command your shell runs through, such as `["space", "rex", "shell"]`
+    /// or `["ssh", "-t", "hal-1"]`. It gets no arguments for a plain terminal
+    /// (start your shell there), and `-- <argv...>` for a command to run in
+    /// that shell. Skipped by `--exec` and by restores that resume a command.
+    #[serde(deserialize_with = "deserialize_wrapper")]
+    pub wrapper: Option<Vec<String>>,
+    #[serde(flatten)]
+    unknown: Unknown,
+}
+
+fn deserialize_wrapper<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<Vec<String>>, D::Error> {
+    let argv: Option<Vec<String>> = Option::deserialize(deserializer)?;
+    if let Some(ref argv) = argv
+        && argv.first().is_none_or(|arg| arg.trim().is_empty())
+    {
+        return Err(serde::de::Error::custom(
+            "terminal.wrapper must be a non-empty command array (e.g. [\"space\", \"rex\", \"shell\"])",
+        ));
+    }
+    Ok(argv)
 }
 
 /// `[restore]`: whether the plugin restores on start, and what comes back.
@@ -121,6 +151,7 @@ impl Config {
     fn unknown(&self) -> Vec<String> {
         [
             ("", &self.unknown),
+            ("terminal.", &self.terminal.unknown),
             ("restore.", &self.restore.unknown),
             ("sounds.", &self.sounds.unknown),
             ("new_space.", &self.new_space.unknown),
@@ -150,6 +181,19 @@ mod tests {
         let restore = config.restore;
         assert!(restore.auto && restore.agents && restore.browsers);
         assert!(!config.sounds.enabled, "no new noises unless you ask");
+        assert_eq!(config.terminal.wrapper, None);
+    }
+
+    #[test]
+    fn reads_terminal_wrapper() {
+        let config = read("[terminal]\nwrapper = [\"space\", \"rex\", \"shell\"]\n").unwrap();
+        assert_eq!(
+            config.terminal.wrapper,
+            Some(vec!["space".into(), "rex".into(), "shell".into()])
+        );
+        assert!(read("[terminal]\nwrapper = []\n").is_err());
+        assert!(read("[terminal]\nwrapper = [\"\"]\n").is_err());
+        assert!(read("[terminal]\nwrapper = \"space-rex\"\n").is_err());
     }
 
     #[test]
@@ -204,6 +248,7 @@ mod tests {
     fn unknown_settings_leave_the_others_be() {
         let config = read(
             "roots = [\"~/dev\"]\n\
+             [terminal]\nfont = \"mono\"\n\
              [restore]\nbrowsers = false\napps = true\n\
              [sounds]\nenabled = true\nbell = { a = 1.5 }\n\
              [icons]\nsize = 2\n",
@@ -213,7 +258,13 @@ mod tests {
         assert!(config.sounds.enabled);
         assert_eq!(
             config.unknown(),
-            ["icons", "roots", "restore.apps", "sounds.bell"]
+            [
+                "icons",
+                "roots",
+                "terminal.font",
+                "restore.apps",
+                "sounds.bell",
+            ]
         );
 
         // A value of the wrong kind is still a mistake.
