@@ -9,9 +9,10 @@ use anyhow::{Result, bail};
 use serde::Serialize;
 
 use super::{
-    focus_with, forget, fresh_space, moved, open_terminal_then, remember, resolve_dir, take_turn,
-    target_space,
+    focus, focus_with, forget, fresh_space, moved, open_terminal_then, opens_with, remember,
+    resolve_dir, run_on_new, take_turn, target_space,
 };
+use crate::config::Config;
 use crate::context;
 use crate::folder::Folder;
 use crate::hypr::{self, Hypr};
@@ -20,6 +21,7 @@ use crate::live::{self, Row};
 use crate::monitors::{Blocks, Strip};
 use crate::name::{self, HOME, Location};
 use crate::paths;
+use crate::reserve;
 use crate::spaces::{self, Store};
 use crate::state::{self, Last};
 
@@ -68,22 +70,41 @@ pub fn new(opts: NewOptions) -> Result<()> {
     let first = name::key_in(Blocks::load().of(&hypr.active_workspace()?), 1);
     let id = fresh_space(&hypr, first, None)?;
     let workspace = name::workspace_name(&id, first);
-    let env = [(context::SPACE_ID_ENV, id.as_str())];
-    let window = open_terminal_then(
-        &hypr,
-        &dir,
-        &workspace,
-        &env,
+    // `[new_space]`: a command in place of the terminal. Nothing opens a
+    // window until it does, so you go there first, to a space that is empty
+    // until then.
+    let on_new = opens_with(
+        Config::load_or_default().new_space.command,
         &opts.command,
-        opts.exec,
-        || {
-            if opts.silent {
-                Ok(())
-            } else {
-                switch(&hypr, &id)
-            }
-        },
-    )?;
+        opts.silent,
+    );
+    let window = if on_new.is_some() {
+        let active = hypr.active_workspace()?;
+        let here = name::locate(active.id, &active.name);
+        if let Some(left_at) = here.key() {
+            remember(here.space(), left_at);
+        }
+        focus(&hypr, &id, first)?;
+        reserve::release(&paths::reserved_dir(), &workspace);
+        None
+    } else {
+        let env = [(context::SPACE_ID_ENV, id.as_str())];
+        open_terminal_then(
+            &hypr,
+            &dir,
+            &workspace,
+            &env,
+            &opts.command,
+            opts.exec,
+            || {
+                if opts.silent {
+                    Ok(())
+                } else {
+                    switch(&hypr, &id)
+                }
+            },
+        )?
+    };
 
     // The watcher may have seen the space by now, and made its entry.
     // Don't pre-stamp a guessed local folder onto `--exec` spaces without an
@@ -102,6 +123,17 @@ pub fn new(opts: NewOptions) -> Result<()> {
         entry.order = state::now();
     }
     store.save()?;
+    drop(store);
+    if let Some(command) = &on_new {
+        run_on_new(
+            &hypr,
+            command,
+            &dir,
+            &workspace,
+            &id,
+            &name::tab_id(&id, first),
+        )?;
+    }
     if opts.json {
         let mut out = std::io::stdout().lock();
         serde_json::to_writer_pretty(

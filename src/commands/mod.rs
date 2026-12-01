@@ -306,6 +306,62 @@ pub(crate) fn fresh_space(hypr: &Hypr, key: u8, had: Option<&str>) -> Result<Str
     Ok(id)
 }
 
+/// The command from `[new_space]` or `[new_tab]` to open a new space or tab
+/// with, in place of the terminal. A command of your own (`-- <cmd...>`, so
+/// `--exec` too) wins over it, and so does `--silent`: a space or tab with no
+/// window yet only lasts while you are on it, so it has to be gone to.
+pub(super) fn opens_with(
+    configured: Option<String>,
+    given: &[String],
+    silent: bool,
+) -> Option<String> {
+    configured.filter(|_| given.is_empty() && !silent)
+}
+
+/// Runs what a new space or tab opens with, in the space's folder with
+/// `SPACE_ID`, `SPACE_DIR` (the folder it opens in) and `SPACE_TAB` set. An
+/// empty command opens nothing: it is for an empty space or tab.
+///
+/// You are on `workspace` by now, so it is live and saved. Hyprland runs the
+/// command, with an exec rule that places the windows it starts itself on
+/// `workspace`, even if you leave at once, and it is the command's parent, so
+/// nothing waits for its output. The rule leaves their animations be: nothing
+/// waits for them to turn them back on, as `open_terminal_then` does. Without
+/// exec rules, it is run on its own, and its windows open where you are.
+pub(super) fn run_on_new(
+    hypr: &Hypr,
+    command: &str,
+    dir: &Path,
+    workspace: &str,
+    space: &str,
+    tab: &str,
+) -> Result<()> {
+    if command.trim().is_empty() {
+        return Ok(());
+    }
+    let here = dir.to_string_lossy();
+    let env = [
+        (context::SPACE_ID_ENV, space),
+        (context::SPACE_DIR_ENV, here.as_ref()),
+        (context::SPACE_TAB_ENV, tab),
+    ];
+    // A shell of its own, so that a `&` in the command doesn't leave the
+    // folder and the variables behind.
+    let run = terminal::command_in(
+        &format!("exec sh -c {}", terminal::shell_quote(command)),
+        dir,
+        &env,
+    );
+    let on = hypr::selector_for(&hypr.workspaces().unwrap_or_default(), workspace);
+    if hypr
+        .dispatch(&hypr::exec_animated_on(&run, &format!("{on} silent")))
+        .is_err()
+    {
+        terminal::launch_env(command, dir, &env)?;
+    }
+    Ok(())
+}
+
 /// Opens a terminal in `dir` on `workspace` (a space's tab) while you stay
 /// where you are, then goes there with `arrive` once its window is up, so you
 /// never see the tab empty. Hyprland places it by an exec rule, which follows

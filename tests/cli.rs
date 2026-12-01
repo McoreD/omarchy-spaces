@@ -6001,6 +6001,142 @@ fn events_reports_restoring_at_login_before_auto_restore_starts() {
     drop(watch_off);
 }
 
+/// What a `[new_space]` or `[new_tab]` command that notes where it ran wrote
+/// to `hook`, once it has: it runs on its own, after `space` is done.
+fn hook_lines(env: &Env, count: usize) -> Vec<String> {
+    let file = env.home().join("hook");
+    let mut lines = Vec::new();
+    for _ in 0..100 {
+        let text = fs::read_to_string(&file).unwrap_or_default();
+        lines = text.lines().map(str::to_string).collect();
+        if lines.len() >= count && text.ends_with('\n') {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    lines
+}
+
+const NOTE: &str =
+    r#"printf '%s|%s|%s|%s\n' "$SPACE_ID" "$SPACE_DIR" "$SPACE_TAB" "$PWD" >> "$HOME/hook""#;
+
+#[test]
+fn a_new_space_runs_the_command_from_the_config_in_its_folder() {
+    let env = Env::new();
+    let alex = env.dir("Projects/alex");
+    env.add_terminal("1", &alex);
+    env.write_config(&format!("[new_space]\ncommand = '''{NOTE}'''\n"));
+
+    let out = env.ok(&["new", alex.to_str().unwrap()]);
+    assert_eq!(out, "Opened a space in ~/Projects/alex\n");
+    let here = alex.display();
+    assert_eq!(hook_lines(&env, 1), [format!("s1|{here}|s1:1|{here}")]);
+
+    // You went to the new space first, and no terminal was opened in its
+    // place. Hyprland ran the command, with its windows placed there.
+    assert_eq!(env.active(), "s1:1");
+    assert_eq!(env.launched(0), Vec::<String>::new());
+    let dispatched = env.dispatched();
+    let ran = dispatched
+        .iter()
+        .position(|d| d.contains("exec_cmd"))
+        .unwrap();
+    assert_eq!(
+        dispatched[ran - 1],
+        r#"hl.dsp.focus({ workspace = "name:s1:1" })"#
+    );
+    assert!(dispatched[ran].contains(r#"workspace = "name:s1:1 silent""#));
+    // Nothing turns its windows' animations back on, so they keep them.
+    assert!(!dispatched[ran].contains("no_anim"));
+    let rows = env.ls_json();
+    assert_eq!(rows[1]["id"], "s1");
+    assert_eq!(rows[1]["active"], true);
+    assert_eq!(rows[1]["folder"], here.to_string());
+}
+
+#[test]
+fn an_empty_new_space_command_opens_an_empty_space() {
+    let env = Env::new();
+    let alex = env.dir("Projects/alex");
+    env.write_config("[new_space]\ncommand = \"\"\n");
+
+    env.ok(&["new", alex.to_str().unwrap()]);
+    assert_eq!(env.active(), "s1:1");
+    assert_eq!(env.windows(), Vec::<String>::new());
+    assert_eq!(env.launched(0), Vec::<String>::new());
+    let rows = env.ls_json();
+    assert_eq!(rows[1]["id"], "s1");
+    assert_eq!(rows[1]["active"], true);
+    assert_eq!(rows[1]["windows"].as_array().unwrap().len(), 0);
+
+    // Another space doesn't take its id while you are still on it.
+    env.ok(&["new", alex.to_str().unwrap()]);
+    assert_eq!(env.active(), "s2:1");
+}
+
+#[test]
+fn a_command_after_new_wins_over_the_config_and_so_does_silent() {
+    let env = Env::new();
+    let alex = env.dir("Projects/alex");
+    env.write_config(&format!("[new_space]\ncommand = '''{NOTE}'''\n"));
+
+    env.ok(&["new", alex.to_str().unwrap(), "--", "htop"]);
+    assert_eq!(env.launched(1), [alex.display().to_string()]);
+    env.ok(&["new", alex.to_str().unwrap(), "--exec", "--", "htop"]);
+    env.ok(&["new", alex.to_str().unwrap(), "--silent"]);
+    assert_eq!(env.launched(3).len(), 3, "each opened its terminal");
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(hook_lines(&env, 0), Vec::<String>::new());
+}
+
+#[test]
+fn without_the_setting_a_new_space_opens_the_terminal() {
+    let env = Env::new();
+    let alex = env.dir("Projects/alex");
+    env.write_config("[new_tab]\ncommand = \"\"\n");
+
+    env.ok(&["new", alex.to_str().unwrap()]);
+    assert_eq!(env.launched(1), [alex.display().to_string()]);
+    assert_eq!(env.windows(), ["s1:1"]);
+}
+
+#[test]
+fn a_new_tab_runs_the_command_from_the_config_with_its_own_id() {
+    let env = Env::new();
+    let alex = env.dir("Projects/alex");
+    env.add_terminal("s1:1", &alex);
+    env.set_active("s1:1");
+    env.write_config(&format!("[new_tab]\ncommand = '''{NOTE}'''\n"));
+
+    env.ok(&["tab", "new"]);
+    let here = alex.display();
+    assert_eq!(hook_lines(&env, 1), [format!("s1|{here}|s1:2|{here}")]);
+    assert_eq!(env.active(), "s1:2");
+    assert_eq!(env.launched(0), Vec::<String>::new());
+
+    // Its folder can be another's, and a command after it is the one that
+    // runs: the hook doesn't run again.
+    let other = env.dir("Projects/other");
+    env.ok(&["tab", "new", "--dir", other.to_str().unwrap(), "--", "htop"]);
+    assert_eq!(env.launched(1), [other.display().to_string()]);
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(hook_lines(&env, 0).len(), 1, "only the first ran the hook");
+}
+
+#[test]
+fn an_empty_new_tab_command_opens_an_empty_tab() {
+    let env = Env::new();
+    let alex = env.dir("Projects/alex");
+    env.add_terminal("s1:1", &alex);
+    env.set_active("s1:1");
+    env.write_config("[new_tab]\ncommand = \"\"\n");
+
+    env.ok(&["tab", "new"]);
+    assert_eq!(env.active(), "s1:2");
+    assert_eq!(env.launched(0), Vec::<String>::new());
+    assert_eq!(env.windows(), ["s1:1"]);
+}
+
 #[test]
 fn shell_runs_configured_wrapper_and_falls_back_when_missing() {
     use std::os::unix::fs::PermissionsExt;
