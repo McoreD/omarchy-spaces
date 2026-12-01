@@ -1,6 +1,6 @@
 # Rex
 
-With [Rex](https://superlogical.com), every terminal you open in a space also lives in Rex, so you can pick it up from your phone or another computer and carry on where you left off.
+With [Rex](https://superlogical.com), every terminal you open in a space also lives in a session, so you can pick it up from your phone and carry on where you left off.
 
 ## 1. Install Rex
 
