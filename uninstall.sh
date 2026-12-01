@@ -15,6 +15,7 @@ plugin="$HOME/.config/omarchy/plugins/$id"
 state="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy-spaces"
 link="$HOME/.config/hypr/omarchy-spaces.lua"
 space="$HOME/.local/bin/space"
+space_rex="$HOME/.local/bin/space-rex"
 
 # `omarchy plugin remove` deletes the folder just after it ends the service.
 removed() {
@@ -91,6 +92,21 @@ main() {
       keep_state=1
     fi
   fi
+
+  # `space-rex` and its unit, if this installed them, with the daemon turned off
+  # if it was ours.
+  if [[ -f $state/installed-rex ]]; then
+    local unit="${XDG_DATA_HOME:-$HOME/.local/share}/systemd/user/space-rex.service"
+    if [[ $(systemctl --user show -P FragmentPath space-rex.service 2>/dev/null) == "$unit" ]]; then
+      systemctl --user disable --now space-rex.service 2>/dev/null
+    fi
+    rm -f "$unit"
+    systemctl --user daemon-reload 2>/dev/null
+    if [[ -f $space_rex && $(sha256sum "$space_rex" | awk '{print $1}') == "$(cat "$state/installed-rex")" ]]; then
+      rm -f "$space_rex"
+    fi
+  fi
+
   hyprctl reload
   bring_windows_home
   restore_bar

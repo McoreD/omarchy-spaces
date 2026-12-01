@@ -220,14 +220,6 @@ pub fn list_windows(json: bool) -> Result<()> {
             .enumerate()
             .map(|(index, tab)| (tab.id.as_str(), (index, tab.slot, tab.monitor.as_str())))
             .collect();
-        let sessions: HashMap<&str, &Handle> = live
-            .terminals
-            .get(&space.id)
-            .into_iter()
-            .flatten()
-            .filter_map(|t| Some((t.address.as_str(), t.shell.session.as_ref()?)))
-            .collect();
-
         let mut space_windows: Vec<(Option<usize>, WindowItem)> = snapshot
             .windows_of(&space.id)
             .into_iter()
@@ -247,7 +239,7 @@ pub fn list_windows(json: bool) -> Result<()> {
                     focused: focused
                         .as_deref()
                         .is_some_and(|addr| addr.eq_ignore_ascii_case(&w.address)),
-                    session: sessions.get(w.address.as_str()).copied().cloned(),
+                    session: live.session_of(&w.address).cloned(),
                 };
                 (order, item)
             })
@@ -261,7 +253,7 @@ pub fn list_windows(json: bool) -> Result<()> {
         serde_json::to_writer_pretty(
             &mut out,
             &WindowList {
-                version: list::VERSION,
+                version: 1,
                 windows,
             },
         )?;

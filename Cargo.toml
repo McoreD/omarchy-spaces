@@ -1,6 +1,24 @@
 [workspace]
-members = [".", "sessions/sdk", "fork/settings"]
-default-members = [".", "sessions/sdk", "fork/settings"]
+members = [
+    ".",
+    "crates/osc7577",
+    "crates/rawtty",
+    "crates/rex-client",
+    "crates/rex-attach",
+    "sessions/sdk",
+    "sessions/rex",
+    "fork/settings",
+]
+default-members = [
+    ".",
+    "crates/osc7577",
+    "crates/rawtty",
+    "crates/rex-client",
+    "crates/rex-attach",
+    "sessions/sdk",
+    "sessions/rex",
+    "fork/settings",
+]
 resolver = "3"
 
 [package]
@@ -18,6 +36,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1.0.105"
+bellwether = "0.1.2"
 clap = { version = "4.6.9", features = ["derive"] }
 libc = "0.2"
 lz4_flex = { version = "0.14.2", default-features = false, features = ["std", "safe-decode"] }

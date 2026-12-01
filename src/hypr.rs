@@ -412,6 +412,17 @@ pub fn exec_on(command: &str, workspace: &str) -> String {
     )
 }
 
+/// `exec_on` with the windows' animations left as they are, for a command
+/// whose windows open where you already are, with nothing to bring them back
+/// afterwards.
+pub fn exec_animated_on(command: &str, workspace: &str) -> String {
+    format!(
+        "hl.dsp.exec_cmd({}, {{ workspace = {} }})",
+        lua_string(command),
+        lua_string(workspace)
+    )
+}
+
 /// Has windows of a class open on `workspace`, as `name:s1:1 silent`, until
 /// `enabled` is false.
 pub fn open_class_on(class: &str, workspace: &str, enabled: bool) -> String {
@@ -498,6 +509,10 @@ mod tests {
         assert_eq!(
             exec_on("kitty", "name:s1:1 silent"),
             r#"hl.dsp.exec_cmd("kitty", { workspace = "name:s1:1 silent", no_anim = true })"#
+        );
+        assert_eq!(
+            exec_animated_on("kitty", "name:s1:1 silent"),
+            r#"hl.dsp.exec_cmd("kitty", { workspace = "name:s1:1 silent" })"#
         );
         assert_eq!(
             animate_again("0x55a4"),

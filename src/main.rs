@@ -1,4 +1,6 @@
+use std::ffi::OsString;
 use std::io::IsTerminal;
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
 
@@ -164,14 +166,23 @@ enum Cmd {
         #[arg(long)]
         sounds: bool,
     },
-    /// Run as the program of a terminal that's restored: your own shell, in
-    /// the conversation that was in it.
+    /// Terminal adapter: runs a command inside a transparent PTY proxy and
+    /// turns standard terminal protocols (OSC 7501, OSC 7577, local OSC 7) into
+    /// window reports.
     #[command(hide = true)]
     Shell {
-        /// Run `SPACES_RUN` directly inside the PTY proxy and exit when it
-        /// finishes instead of dropping into `$SHELL`.
+        /// Run the command as the foreground job of the user's interactive
+        /// shell (through the configured `[terminal] wrapper`), leaving the shell behind
+        /// when it exits.
         #[arg(long)]
-        exec: bool,
+        in_shell: bool,
+        /// Internal: resume an OSC 7577 command inside `$SHELL`, bypassing the
+        /// configured `[terminal] wrapper` and shell builtins.
+        #[arg(long, hide = true)]
+        resume: bool,
+        /// Command argv to run (directly unless `--in-shell` is set).
+        #[arg(last = true, value_name = "CMD")]
+        command: Vec<String>,
     },
     /// Run by Hyprland as a workspace comes or goes: number each space's tabs
     /// 1, 2, 3, ... again, closing the gap one that ended left.
@@ -184,6 +195,9 @@ enum Cmd {
     /// List, go to, and move windows across spaces and tabs.
     #[command(subcommand)]
     Window(WindowCmd),
+    /// External companion command: `space <name> [args...]` runs `space-<name> [args...]`.
+    #[command(external_subcommand)]
+    External(Vec<OsString>),
 }
 
 #[derive(Subcommand)]
@@ -433,6 +447,9 @@ fn run_tab(command: TabCmd) -> anyhow::Result<()> {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    if let Cmd::External(args) = cli.command {
+        return run_external(args);
+    }
     // Run from a keybind or the sidebar, nobody sees stderr, so say it in a
     // notification.
     // `watch` ends whenever Hyprland restarts, and the plugin restarts it: not
@@ -525,7 +542,11 @@ fn main() -> ExitCode {
         }),
         Cmd::Events { types, no_snapshot } => events::events(types, no_snapshot),
         Cmd::Watch { sounds } => watch::watch(sounds),
-        Cmd::Shell { exec } => shell::shell(exec),
+        Cmd::Shell {
+            in_shell,
+            resume,
+            command,
+        } => shell::shell(in_shell, resume, command),
         Cmd::Renumber => commands::renumber(),
         Cmd::Tab(command) => run_tab(command),
         Cmd::Window(WindowCmd::Ls { json }) => commands::list_windows(json),
@@ -538,6 +559,7 @@ fn main() -> ExitCode {
         Cmd::Window(WindowCmd::Tab { n, silent, window }) => {
             commands::window_to_tab(n, silent, window.as_deref())
         }
+        Cmd::External(_) => unreachable!("handled before match"),
     };
 
     match result {
@@ -561,6 +583,22 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn run_external(args: Vec<OsString>) -> ExitCode {
+    let Some((first, rest)) = args.split_first() else {
+        return ExitCode::from(2);
+    };
+    let name = first.to_string_lossy();
+    let Some(bin) = shell::resolve_companion(&name) else {
+        eprintln!(
+            "error: unrecognized subcommand '{name}'\n\nUsage: space <COMMAND>\n\nFor more information, try '--help'."
+        );
+        return ExitCode::from(2);
+    };
+    let err = Command::new(&bin).args(rest).exec();
+    eprintln!("space: can't run {}: {err}", bin.display());
+    ExitCode::FAILURE
 }
 
 fn notify(message: &str) {

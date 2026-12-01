@@ -3,6 +3,9 @@
 Spaces works without a config. To change something, make `~/.config/omarchy-spaces/config.toml`, with only the settings you want. These are all of them, as they are by default:
 
 ```toml
+[terminal]
+# wrapper = ["space", "rex", "shell"] # a command your shell runs through in new terminals
+
 [restore]
 auto = true       # open your spaces again after you log out or restart; `space restore` always does
 agents = true     # with the agents' conversations that were in their terminals
@@ -53,7 +56,7 @@ command = "~/.config/omarchy-spaces/new-tab.sh"
 Spaces goes to the new space or tab first, then runs the command with `sh -c`, on its own, so that the key you pressed isn't held up by it. It runs in the space's folder with these set:
 
 - `SPACE_ID`: the space, as `space ls` shows it
-- `SPACE_DIR`: the folder it opens in, which `--dir` changes (`SPACES_DIR`, which Spaces sets for every terminal it opens, is the same folder here)
+- `SPACE_DIR`: the folder it opens in: the one given to `space new [dir]` or `space tab new --dir`, else the space's folder (`SPACES_DIR`, which Spaces sets for every terminal it opens, is the same folder here)
 - `SPACE_TAB`: the new tab's id, such as `s1:2`
 
 Hyprland runs the command, and places the windows that it starts itself on the new space or tab, even if you have gone elsewhere by the time they open. One that is started by another program, as `uwsm-app` and systemd do, opens wherever you are then. The command can be made of the other `space` commands, such as `space terminal`, `space tab new` and `space meta set`. `""` runs nothing and leaves the space or tab empty: it stays for as long as you are on it, and goes when you leave without opening a window in it. With `tabs.style = "omarchy"`, an empty space made by `command = ""` is kept until you close it; one whose command is still to open a window isn't kept until its window is there.
@@ -79,3 +82,5 @@ A profile that isn't there (it was deleted in the browser) never stops the file 
 Spaces opens the terminal you chose in Omarchy (`omarchy default terminal`).
 
 Each Ghostty window gets a process of its own: from one process, Hyprland couldn't open it on the tab it's for. Other terminals have to open a process per window too, so use `foot` rather than `footclient`.
+
+`wrapper` is a command your shell runs through in the terminals Spaces opens, not ones from Walker or Omarchy's launchers, such as a session companion or `["ssh", "-t", "hal-1"]`. For a plain terminal it gets no arguments and starts your shell its own way; to run a command in that shell, such as an agent coming back after a restart, Spaces adds `-- <command...>`. Your shell itself is still `$SHELL`. If the program isn't there, new terminals warn and open your shell. For [Rex](https://superlogical.com), the companion comes with `space`: see [Turn it on](../../sessions/rex/README.md#turn-it-on).

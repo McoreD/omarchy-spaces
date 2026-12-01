@@ -118,12 +118,7 @@ pub(crate) fn session_of(
                         .space_windows
                         .iter()
                         .find(|w| w.address == t.address)?;
-                    let restore = t
-                        .shell
-                        .restore
-                        .as_ref()
-                        .filter(|argv| argv.first().is_some_and(|arg| !arg.is_empty()))
-                        .cloned();
+                    let restore = t.shell.restore.clone();
                     let conversation = if restore.is_some() {
                         None
                     } else {
@@ -939,16 +934,33 @@ fn restored_command(
     terminal: &session::Terminal,
     token: &str,
 ) -> String {
-    let restore_argv = terminal
+    restored_command_for_uid(config, id, terminal, token, unsafe { libc::geteuid() })
+}
+
+fn restored_command_for_uid(
+    config: &Config,
+    id: &str,
+    terminal: &session::Terminal,
+    token: &str,
+    euid: u32,
+) -> String {
+    let running_as_root = euid == 0;
+    // Root never resumes commands, and one whose `cwd` is gone comes back
+    // without it.
+    let restore = terminal
         .restore
         .as_ref()
-        .filter(|argv| argv.first().is_some_and(|arg| !arg.is_empty()));
-    let dir = terminal::launch_dir(
-        terminal.folder.as_ref().map(Folder::path),
-        restore_argv.is_some(),
-    );
-    let encoded_run = restore_argv.and_then(|argv| shell::encode_run(argv).ok());
-    let resume = if encoded_run.is_none() {
+        .filter(|_| !running_as_root)
+        .filter(|restore| restore.cwd.as_deref().is_none_or(Path::is_dir));
+    let dir = match restore.and_then(|restore| restore.cwd.clone()) {
+        Some(cwd) => cwd,
+        None => terminal::launch_dir(
+            terminal.folder.as_ref().map(Folder::path),
+            restore.is_some_and(|restore| !restore.in_shell),
+        ),
+    };
+    let encoded_run = restore.and_then(|restore| shell::encode_run(&restore.argv).ok());
+    let resume = if !running_as_root && encoded_run.is_none() {
         terminal
             .conversation
             .as_ref()
@@ -963,11 +975,15 @@ fn restored_command(
     let command = match (&encoded_run, &resume) {
         (Some(run), _) => {
             env.push((shell::RUN, run));
-            launch::exec_terminal()
+            if restore.is_some_and(|restore| restore.in_shell) {
+                launch::resume_in_shell_terminal()
+            } else {
+                launch::exec_terminal()
+            }
         }
         (None, Some(resume)) => {
             env.push((shell::RESUME, resume));
-            launch::resuming_terminal()
+            launch::terminal()
         }
         (None, None) => launch::terminal(),
     };
@@ -1058,20 +1074,21 @@ fn on_monitor(rect: Rect, monitor: Option<&hypr::Monitor>) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use space_session::Restore;
 
     #[test]
     fn restored_command_uses_exec_and_home_for_remote_restore_argv() {
         let config = Config::default();
         let remote = session::Terminal {
             folder: Some(Folder::here("/nonexistent-remote-host/srv/api")),
-            conversation: None,
-            restore: Some(vec![
+            restore: Some(Restore::new(vec![
                 "space-rex".into(),
                 "attach".into(),
                 "hal-1:pane-7".into(),
-            ]),
+            ])),
+            ..Default::default()
         };
-        let cmd = restored_command(&config, "s1", &remote, "tok-1");
+        let cmd = restored_command_for_uid(&config, "s1", &remote, "tok-1", 1000);
         let home = paths::home();
         assert!(
             cmd.contains(&format!(
@@ -1083,17 +1100,57 @@ mod tests {
         assert!(cmd.contains("SPACES_RUN="), "{cmd}");
         assert!(cmd.contains("space-rex"), "{cmd}");
         assert!(cmd.contains("hal-1:pane-7"), "{cmd}");
-        assert!(cmd.contains(" shell --exec"), "{cmd}");
+        assert!(!cmd.contains("--in-shell"), "{cmd}");
 
-        // Empty/blank restore argv falls back to a normal shell.
+        // In-shell OSC 7577 restore uses `--in-shell --resume` and its explicit cwd.
+        let tmp = tempfile::tempdir().unwrap();
+        let in_shell = session::Terminal {
+            folder: Some(Folder::here("/")),
+            restore: Some(Restore {
+                argv: vec!["lazygit".into()],
+                in_shell: true,
+                cwd: Some(tmp.path().to_path_buf()),
+            }),
+            ..Default::default()
+        };
+        let cmd = restored_command_for_uid(&config, "s1", &in_shell, "tok-in", 1000);
+        assert!(cmd.contains("SPACES_RUN="), "{cmd}");
+        assert!(cmd.contains(" shell --in-shell --resume"), "{cmd}");
+        assert!(
+            cmd.contains(&format!(
+                "cd -- {}",
+                terminal::shell_quote(&tmp.path().to_string_lossy())
+            )),
+            "{cmd}"
+        );
+
+        // A missing `cwd` drops the resume command and opens a plain shell.
+        let gone_cwd = session::Terminal {
+            folder: Some(Folder::here(tmp.path())),
+            restore: Some(Restore {
+                argv: vec!["lazygit".into()],
+                in_shell: true,
+                cwd: Some(tmp.path().join("no-such-dir")),
+            }),
+            ..Default::default()
+        };
+        let cmd = restored_command_for_uid(&config, "s1", &gone_cwd, "tok-gone", 1000);
+        assert!(!cmd.contains("SPACES_RUN="), "{cmd}");
+        assert!(!cmd.contains("--in-shell"), "{cmd}");
+
+        // Root never resumes commands.
+        let as_root = restored_command_for_uid(&config, "s1", &remote, "tok-root", 0);
+        assert!(!as_root.contains("SPACES_RUN="), "{as_root}");
+
+        // An empty argv falls back to a normal shell.
         let empty = session::Terminal {
             folder: Some(Folder::here("/nonexistent-remote-host/srv/api")),
-            conversation: None,
-            restore: Some(vec!["".into()]),
+            restore: Some(Restore::new(vec!["".into()])),
+            ..Default::default()
         };
-        let fallback = restored_command(&config, "s1", &empty, "tok-2");
+        let fallback = restored_command_for_uid(&config, "s1", &empty, "tok-2", 1000);
         assert!(!fallback.contains("SPACES_RUN="), "{fallback}");
-        assert!(!fallback.contains(" shell --exec"), "{fallback}");
+        assert!(!fallback.contains("--in-shell"), "{fallback}");
     }
 
     #[test]
