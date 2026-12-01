@@ -6,7 +6,7 @@
 //! It's between `space` and its plugin, and changes as what they show does.
 //! What scripts read is `space ls --json` (`list.rs`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use serde::Serialize;
@@ -72,8 +72,16 @@ struct Terminal<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     program: Option<&'a str>,
     label: &'a str,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    title: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     status: Option<Status>,
+    #[serde(skip_serializing_if = "is_zero")]
+    status_changed_at: u64,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 /// A space, as the sidebar shows it.
@@ -95,7 +103,12 @@ struct Space<'a> {
     terminals: Vec<Terminal<'a>>,
 }
 
-pub(crate) fn state<'a>(snapshot: &'a Snapshot, live: &Live, rows: &'a [Row]) -> State<'a> {
+pub(crate) fn state<'a>(
+    snapshot: &'a Snapshot,
+    live: &Live,
+    rows: &'a [Row],
+    status_changed_at: &HashMap<String, u64>,
+) -> State<'a> {
     let focused = snapshot.screens.iter().find(|screen| screen.focused);
     State {
         version: VERSION,
@@ -106,7 +119,10 @@ pub(crate) fn state<'a>(snapshot: &'a Snapshot, live: &Live, rows: &'a [Row]) ->
             .iter()
             .map(|screen| monitor(screen, snapshot, live, rows))
             .collect(),
-        spaces: rows.iter().map(space).collect(),
+        spaces: rows
+            .iter()
+            .map(|row| space(row, status_changed_at))
+            .collect(),
     }
 }
 
@@ -138,18 +154,27 @@ fn monitor<'a>(screen: &'a Screen, snapshot: &Snapshot, live: &Live, rows: &[Row
     }
 }
 
-fn terminal<'a>(space: &str, t: &'a TerminalRow) -> Terminal<'a> {
+fn terminal<'a>(
+    space: &str,
+    t: &'a TerminalRow,
+    status_changed_at: &HashMap<String, u64>,
+) -> Terminal<'a> {
     Terminal {
         address: &t.address,
         tab: t.tab.map(|key| name::tab_id(space, key)),
         folder: t.folder.path(),
         program: t.program.as_deref(),
         label: &t.label,
+        title: &t.title,
         status: t.status,
+        status_changed_at: t
+            .status
+            .and_then(|_| status_changed_at.get(&t.address).copied())
+            .unwrap_or(0),
     }
 }
 
-fn space(row: &Row) -> Space<'_> {
+fn space<'a>(row: &'a Row, status_changed_at: &HashMap<String, u64>) -> Space<'a> {
     Space {
         id: &row.id,
         label: &row.label,
@@ -161,7 +186,11 @@ fn space(row: &Row) -> Space<'_> {
         windows: row.windows,
         left_at: row.left_at,
         status: row.status,
-        terminals: row.terminals.iter().map(|t| terminal(&row.id, t)).collect(),
+        terminals: row
+            .terminals
+            .iter()
+            .map(|t| terminal(&row.id, t, status_changed_at))
+            .collect(),
     }
 }
 
@@ -180,7 +209,7 @@ mod tests {
             shows: name::locate(-5, "chat"),
         });
         let live = Live::default();
-        let state = state(&snapshot, &live, &[]);
+        let state = state(&snapshot, &live, &[], &HashMap::new());
         assert_eq!(state.focused, Some("eDP-1"));
         assert_eq!(state.monitors[0].space, HOME);
         assert_eq!(state.monitors[0].tab, None);

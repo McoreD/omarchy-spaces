@@ -4727,6 +4727,7 @@ fn watch_exposes_folder_meta_and_terminals_for_widgets() {
     let env = Env::new();
     let app = env.dir("app");
     let w1 = env.add_terminal("s1:1", &app);
+    env.title_window(&w1, "kitty", "Claude Code — fix sidebar");
     env.set_active("s1:1");
     env.ok(&[
         "meta",
@@ -4753,7 +4754,9 @@ fn watch_exposes_folder_meta_and_terminals_for_widgets() {
     assert_eq!(s1["terminals"][0]["address"], w1);
     assert_eq!(s1["terminals"][0]["tab"], "s1:1");
     assert_eq!(s1["terminals"][0]["folder"], app.to_str().unwrap());
+    assert_eq!(s1["terminals"][0]["title"], "Claude Code — fix sidebar");
     assert_eq!(s1["terminals"][0]["status"], "working");
+    assert!(s1["terminals"][0]["status_changed_at"].as_u64().unwrap() > 0);
     drop(watch);
 }
 
