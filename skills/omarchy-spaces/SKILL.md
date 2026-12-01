@@ -64,7 +64,7 @@ Create this file with only the keys you want to override (changes apply immediat
 
 ```toml
 [terminal]
-# wrapper = ["space", "rex", "shell"] # a command your shell runs through in new terminals (for Rex, also `systemctl --user enable --now space-rex`)
+# wrapper = ["space", "rex", "shell"] # a command your shell runs through in new terminals (for Rex, also `systemctl --user enable --now space-rex`; full setup: `~/.config/omarchy/plugins/com.t4t5.spaces/docs/guide/rex.md`)
 
 [restore]
 auto = true       # reopen spaces after logout/reboot

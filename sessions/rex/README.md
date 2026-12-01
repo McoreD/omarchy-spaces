@@ -10,6 +10,8 @@ Rex personal server companion for [Omarchy Spaces](../../README.md).
 
 ## Turn it on
 
+This needs a Rex server running on this computer. [The Rex guide](../../docs/guide/rex.md) walks through the whole setup, from installing Rex and pairing your phone over Tailscale to these two steps.
+
 1. Add this to `~/.config/omarchy-spaces/config.toml`, keeping your normal `space` keybindings (`Super+Enter`, `Super+N`, `Super+T`) and the bar and sidebar `+` buttons as they are:
 
    ```toml

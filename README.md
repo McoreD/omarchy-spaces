@@ -45,6 +45,8 @@ For advanced workflows, check out [all the key bindings you can add](docs/guide/
 
 Your regular workspaces are still there, in the `home` space.
 
+Using [Rex](https://superlogical.com)? [Hook it up](docs/guide/rex.md) so the terminals in your spaces follow you to your phone or another computer.
+
 For everything else, check out the [docs](docs/README.md).
 
 ## Uninstall
