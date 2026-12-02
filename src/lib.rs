@@ -5,9 +5,11 @@
 
 pub mod agent;
 pub mod browser;
+pub mod browser_title;
 pub mod commands;
 pub mod config;
 pub mod context;
+pub mod desktop;
 pub mod events;
 pub mod folder;
 pub mod hypr;
@@ -19,6 +21,7 @@ pub mod live;
 pub mod monitors;
 pub mod name;
 pub mod paths;
+pub mod placeholder;
 pub mod pty;
 pub mod reserve;
 pub mod restore;

@@ -128,12 +128,32 @@ pub struct Window {
     pub fullscreen: u8,
 }
 
-/// What kind of window was saved: `"terminal": { ... }` or `"browser": { ... }`.
+/// What kind of window was saved: `"terminal": { ... }`, `"browser": { ... }`,
+/// or `"app": { ... }`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WindowKind {
     Terminal(Terminal),
     Browser(Browser),
+    App(App),
+}
+
+/// Any other app's window: its class, the desktop entry its class names (if
+/// any), and any `restore` command its process reported.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct App {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub class: String,
+    /// The desktop entry its class names, if any: the fallback command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<String>,
+    /// The `restore` its process reported in `windows/<pid>.json`, if any.
+    #[serde(
+        default,
+        deserialize_with = "space_session::deserialize_restore",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub restore: Option<Restore>,
 }
 
 /// A terminal window's folder, any agent conversation in it, and any
@@ -159,14 +179,21 @@ impl Window {
     pub fn terminal(&self) -> Option<&Terminal> {
         match &self.kind {
             WindowKind::Terminal(terminal) => Some(terminal),
-            WindowKind::Browser(_) => None,
+            _ => None,
         }
     }
 
     pub fn browser(&self) -> Option<&Browser> {
         match &self.kind {
             WindowKind::Browser(browser) => Some(browser),
-            WindowKind::Terminal(_) => None,
+            _ => None,
+        }
+    }
+
+    pub fn app(&self) -> Option<&App> {
+        match &self.kind {
+            WindowKind::App(app) => Some(app),
+            _ => None,
         }
     }
 }
@@ -197,19 +224,6 @@ impl Session {
         })
     }
 
-    /// Each browser profile its windows are in, once.
-    pub fn browsers(&self) -> Vec<Browser> {
-        let mut browsers: Vec<Browser> = Vec::new();
-        let windows = self.spaces.iter().flat_map(|space| &space.windows);
-        for browser in windows.filter_map(Window::browser) {
-            let same = |b: &Browser| b.name == browser.name && b.profile == browser.profile;
-            if !browsers.iter().any(same) {
-                browsers.push(browser.clone());
-            }
-        }
-        browsers
-    }
-
     /// What can go away: its windows, and the conversations or restore commands
     /// in them.
     fn parts(&self) -> HashSet<String> {
@@ -224,6 +238,7 @@ impl Session {
                 let restore = w
                     .terminal()
                     .and_then(|t| t.restore.as_ref())
+                    .or_else(|| w.app().and_then(|a| a.restore.as_ref()))
                     .map(|_| format!("{} restore", w.address));
                 [Some(w.address.clone()), talk, restore]
             })
@@ -270,40 +285,6 @@ fn current_path(state_dir: &Path) -> PathBuf {
 
 fn previous_path(state_dir: &Path) -> PathBuf {
     state_dir.join("session-previous.json")
-}
-
-/// Where a session file's browsers' own copies of their windows are kept
-/// (`Browser::put_back`): `session.browsers/` for `session.json`.
-fn browsers_of(path: &Path) -> PathBuf {
-    path.with_extension("browsers")
-}
-
-/// The browsers' copies kept with the session being saved, for `watch`.
-pub fn current_browsers(state_dir: &Path) -> PathBuf {
-    browsers_of(&current_path(state_dir))
-}
-
-/// The browsers' copies kept with the session to restore.
-pub fn previous_browsers(state_dir: &Path) -> PathBuf {
-    browsers_of(&previous_path(state_dir))
-}
-
-/// Copies the files in `from` into `to`, for only you to read, over any of
-/// the same name.
-fn copy_browsers(from: &Path, to: &Path) -> Result<()> {
-    for file in fs::read_dir(from).into_iter().flatten().flatten() {
-        state::copy_private(&file.path(), &to.join(file.file_name()))?;
-    }
-    Ok(())
-}
-
-fn remove_browsers(path: &Path) -> Result<()> {
-    match fs::remove_dir_all(path) {
-        Err(e) if e.kind() != ErrorKind::NotFound => {
-            Err(e).with_context(|| format!("can't remove {}", path.display()))
-        }
-        _ => Ok(()),
-    }
 }
 
 /// Reads a session. One that can't be understood is put aside rather than
@@ -382,11 +363,9 @@ fn back_up(state_dir: &Path, session: &Session) -> Result<()> {
     }
     let path = backup_dir(state_dir).join(format!("{}.json", state::now()));
     write(&path, session)?;
-    copy_browsers(&current_browsers(state_dir), &browsers_of(&path))?;
     let kept = backups(state_dir);
     for old in &kept[..kept.len().saturating_sub(BACKUPS)] {
         let _ = fs::remove_file(old);
-        let _ = remove_browsers(&browsers_of(old));
     }
     Ok(())
 }
@@ -413,12 +392,8 @@ pub fn set_previous_from(state_dir: &Path, file: &Path) -> Result<()> {
     let _lock = state::lock(state_dir, ".session.lock")?;
     let all = match previous(state_dir)? {
         Some(left) => merge(left, wanted),
-        None => {
-            remove_browsers(&previous_browsers(state_dir))?;
-            wanted
-        }
+        None => wanted,
     };
-    copy_browsers(&browsers_of(file), &previous_browsers(state_dir))?;
     set_previous(state_dir, &all)
 }
 
@@ -446,11 +421,9 @@ pub fn set_aside(state_dir: &Path, instance: &str) -> Result<()> {
         if let Err(e) = back_up(state_dir, &saved) {
             eprintln!("space: warning: {e:#}");
         }
-        match previous(state_dir)? {
-            Some(left) => saved = merge(left, saved),
-            None => remove_browsers(&previous_browsers(state_dir))?,
+        if let Some(left) = previous(state_dir)? {
+            saved = merge(left, saved);
         }
-        copy_browsers(&current_browsers(state_dir), &previous_browsers(state_dir))?;
         write(&previous_path(state_dir), &saved)?;
         std::fs::remove_file(&path).with_context(|| format!("can't remove {}", path.display()))?;
     }
@@ -469,7 +442,6 @@ pub fn set_previous(state_dir: &Path, session: &Session) -> Result<()> {
     if !session.spaces.is_empty() {
         return write(&path, session);
     }
-    remove_browsers(&previous_browsers(state_dir))?;
     match std::fs::remove_file(&path) {
         Err(e) if e.kind() != ErrorKind::NotFound => {
             Err(e).with_context(|| format!("can't remove {}", path.display()))
@@ -546,13 +518,11 @@ impl Saver {
             .collect()
     }
 
-    /// Saves `session` once it has settled. Whether what's saved is what's
-    /// there now: not while it settles, nor while what's gone is held back.
-    pub fn update(&mut self, session: Session, now: Instant) -> Result<bool> {
+    pub fn update(&mut self, session: Session, now: Instant) -> Result<()> {
         if self.saved.as_ref() == Some(&session) {
             self.pending = None;
             self.gone.clear();
-            return Ok(true);
+            return Ok(());
         }
         let there = session.parts();
         let before = self.saved.as_ref().map(Session::parts).unwrap_or_default();
@@ -566,18 +536,18 @@ impl Saver {
             _ => self.pending = Some((session, now)),
         }
         let Some((session, since)) = &self.pending else {
-            return Ok(false);
+            return Ok(());
         };
         if now.duration_since(*since) < SETTLE
             || self.gone.values().any(|at| now.duration_since(*at) < KEPT)
         {
-            return Ok(false);
+            return Ok(());
         }
         if !self.gone.is_empty() {
             // A shutdown held up by some app can outlast any wait.
             if (self.ending)() {
                 self.gone.values_mut().for_each(|at| *at = now);
-                return Ok(false);
+                return Ok(());
             }
             if let Some(saved) = &self.saved
                 && backup_due(&self.state_dir)
@@ -589,7 +559,7 @@ impl Saver {
         write(&self.path, session)?;
         self.saved = self.pending.take().map(|(session, _)| session);
         self.gone.clear();
-        Ok(true)
+        Ok(())
     }
 }
 
@@ -788,6 +758,21 @@ mod tests {
             {"tab":1,"terminal":{"folder":"/x","restore":["space-rex","attach"]},"address":"0x/x"}]}]}"#;
         fs::write(&path, saved).unwrap();
         assert_eq!(read(&path).unwrap(), Some(session("a", &["/x"])));
+
+        // Non-terminal apps serialize class, optional entry, and optional restore,
+        // and `parts()` tracks `App.restore` for the `KEPT` debounce.
+        let mut with_app = session("a", &["/x"]);
+        with_app.spaces[0].windows[0].kind = WindowKind::App(App {
+            class: "org.pwmt.zathura".into(),
+            entry: Some("org.pwmt.zathura".into()),
+            restore: Some(Restore::new(vec![
+                "/home/u/.local/bin/zathura-resume".into(),
+                "/docs/a.pdf".into(),
+            ])),
+        });
+        write(&path, &with_app).unwrap();
+        assert_eq!(read(&path).unwrap(), Some(with_app.clone()));
+        assert!(with_app.parts().contains("0x/x restore"));
     }
 
     #[test]
@@ -861,34 +846,6 @@ mod tests {
 
         set_previous(dir.path(), &session("a", &[])).unwrap();
         assert_eq!(previous(dir.path()).unwrap(), None);
-    }
-
-    #[test]
-    fn browsers_copies_go_where_their_session_goes() {
-        let dir = tempfile::tempdir().unwrap();
-        let copy = |dir: &Path| fs::read_to_string(dir.join("firefox-p")).ok();
-        write(&current_path(dir.path()), &session("a", &["/x"])).unwrap();
-        fs::create_dir_all(current_browsers(dir.path())).unwrap();
-        fs::write(current_browsers(dir.path()).join("firefox-p"), "all open").unwrap();
-
-        set_aside(dir.path(), "b").unwrap();
-        assert_eq!(
-            copy(&previous_browsers(dir.path())).as_deref(),
-            Some("all open")
-        );
-        let backup = backups(dir.path()).pop().unwrap();
-        assert_eq!(copy(&browsers_of(&backup)).as_deref(), Some("all open"));
-
-        // Restored: gone with what was left to restore.
-        set_previous(dir.path(), &session("a", &[])).unwrap();
-        assert_eq!(copy(&previous_browsers(dir.path())), None);
-
-        // An earlier session brings its own.
-        set_previous_from(dir.path(), &backup).unwrap();
-        assert_eq!(
-            copy(&previous_browsers(dir.path())).as_deref(),
-            Some("all open")
-        );
     }
 
     #[test]

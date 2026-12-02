@@ -113,34 +113,34 @@ fn config_gets_sets_and_unsets_every_kind_of_setting() {
     let text = || fs::read_to_string(&file).unwrap();
 
     // Defaults, with no file.
-    assert_eq!(env.ok(&["get", "restore.auto"]), "true\n");
+    assert_eq!(env.ok(&["get", "restore.enabled"]), "true\n");
     assert_eq!(env.ok(&["get", "sounds.enabled"]), "false\n");
     assert_eq!(env.ok(&["get", "sounds.enabled", "--json"]), "false\n");
 
     let before = "# mine\n[restore]\nauto = true # keep\n\n[sounds]\ndone = \"~/d.oga\"\n";
     env.write_config(before);
-    env.ok(&["set", "restore.auto", "off"]);
-    assert_eq!(text(), before.replace("auto = true", "auto = false"));
-    assert_eq!(env.ok(&["get", "restore.auto"]), "false\n");
+    env.ok(&["set", "restore.enabled", "off"]);
+    assert_eq!(text(), before.replace("auto = true", "enabled = false"));
+    assert_eq!(env.ok(&["get", "restore.enabled"]), "false\n");
     env.ok(&["set", "sounds.enabled", "ON"]);
     assert_eq!(
         text(),
-        "# mine\n[restore]\nauto = false # keep\n\n[sounds]\ndone = \"~/d.oga\"\nenabled = true\n"
+        "# mine\n[restore]\nenabled = false # keep\n\n[sounds]\ndone = \"~/d.oga\"\nenabled = true\n"
     );
     assert_eq!(env.ok(&["get", "sounds.enabled"]), "true\n");
 
     // Unset takes the key out and nothing else.
     env.ok(&["unset", "sounds.enabled"]);
-    env.ok(&["unset", "restore.auto"]);
+    env.ok(&["unset", "restore.enabled"]);
     assert_eq!(text(), "# mine\n\n[sounds]\ndone = \"~/d.oga\"\n");
-    assert_eq!(env.ok(&["get", "restore.auto"]), "true\n");
+    assert_eq!(env.ok(&["get", "restore.enabled"]), "true\n");
     let same = text();
-    env.ok(&["unset", "restore.browsers"]);
+    env.ok(&["unset", "sounds.enabled"]);
     assert_eq!(text(), same, "not there, so untouched");
 
     // Mistakes change nothing and fail.
-    let err = env.fails(&["set", "restore.auto", "maybe"]);
-    assert!(err.contains("isn't a value for restore.auto"), "{err}");
+    let err = env.fails(&["set", "restore.enabled", "maybe"]);
+    assert!(err.contains("isn't a value for restore.enabled"), "{err}");
     let err = env.fails(&["set", "sounds.done", "x"]);
     assert!(err.contains("no setting 'sounds.done'"), "{err}");
     let err = env.fails(&["unset", "nosuch.key"]);
@@ -151,8 +151,8 @@ fn config_gets_sets_and_unsets_every_kind_of_setting() {
 
     // A file that can't be read is left as it is.
     env.write_config("[restore\nauto = 1\n");
-    env.fails(&["set", "restore.auto", "true"]);
-    env.fails(&["unset", "restore.auto"]);
+    env.fails(&["set", "restore.enabled", "true"]);
+    env.fails(&["unset", "restore.enabled"]);
     assert_eq!(text(), "[restore\nauto = 1\n");
 }
 
@@ -162,14 +162,14 @@ fn a_bad_value_means_the_defaults_for_every_setting_and_is_fixable() {
     env.write_config("[sounds]\nenabled = \"yes\"\n[restore]\nauto = false\n");
     let schema: Value = serde_json::from_str(&env.ok(&["schema", "--json"])).unwrap();
     let settings = schema["settings"].as_array().unwrap();
-    assert_eq!(settings.len(), 7);
+    assert_eq!(settings.len(), 5);
     // Spaces can't load the file, so it uses the defaults: so does the panel.
     for setting in settings {
         assert_eq!(setting["value"], setting["default"], "{setting}");
         let problem = setting["problem"].as_str().unwrap();
         assert!(problem.contains("sounds.enabled"), "{problem}");
     }
-    assert_eq!(env.ok(&["get", "restore.auto"]), "true\n");
+    assert_eq!(env.ok(&["get", "restore.enabled"]), "true\n");
 
     env.ok(&["set", "sounds.enabled", "true"]);
     let text = fs::read_to_string(env.home().join(".config/omarchy-spaces/config.toml")).unwrap();
@@ -186,7 +186,7 @@ fn a_bad_value_means_the_defaults_for_every_setting_and_is_fixable() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|s| s["key"] == "restore.auto")
+        .find(|s| s["key"] == "restore.enabled")
         .unwrap();
     assert_eq!(auto["value"], false);
 }
@@ -196,7 +196,7 @@ fn a_tab_style_that_is_neither_is_a_browsers_and_the_rest_of_the_file_counts() {
     let env = Env::new();
     env.write_config("[restore]\nauto = false\n[tabs]\nstyle = 3\n");
     assert_eq!(env.ok(&["get", "tabs.style"]), "browser\n");
-    assert_eq!(env.ok(&["get", "restore.auto"]), "false\n");
+    assert_eq!(env.ok(&["get", "restore.enabled"]), "false\n");
     let schema: Value = serde_json::from_str(&env.ok(&["schema", "--json"])).unwrap();
     let by = |key: &str| {
         schema["settings"]
@@ -209,21 +209,21 @@ fn a_tab_style_that_is_neither_is_a_browsers_and_the_rest_of_the_file_counts() {
     };
     assert_eq!(by("tabs.style")["value"], "browser");
     assert!(by("tabs.style")["problem"].as_str().is_some());
-    assert!(by("restore.auto").get("problem").is_none());
+    assert!(by("restore.enabled").get("problem").is_none());
 }
 
 #[test]
 fn config_get_with_no_key_lists_every_setting() {
     let env = Env::new();
-    env.write_config("[restore]\nbrowsers = false\n");
+    env.write_config("[sounds]\nenabled = true\n");
     let lines = env.ok(&["get"]);
-    assert!(lines.contains("restore.browsers = false\n"), "{lines}");
+    assert!(lines.contains("sounds.enabled = true\n"), "{lines}");
     assert!(lines.contains("tabs.style = browser"), "{lines}");
     assert!(lines.contains("browser.profile = auto"), "{lines}");
-    assert_eq!(lines.lines().count(), 7, "{lines}");
+    assert_eq!(lines.lines().count(), 5, "{lines}");
     let all: Value = serde_json::from_str(&env.ok(&["get", "--json"])).unwrap();
-    assert_eq!(all["restore.browsers"], false);
-    assert_eq!(all.as_object().unwrap().len(), 7);
+    assert_eq!(all["sounds.enabled"], true);
+    assert_eq!(all.as_object().unwrap().len(), 5);
     assert_eq!(all["search.windows"], false);
 }
 
@@ -239,7 +239,7 @@ fn config_writes_through_a_symlink_and_keeps_the_mode() {
     fs::create_dir_all(&dir).unwrap();
     symlink(&real, dir.join("config.toml")).unwrap();
 
-    env.ok(&["set", "restore.auto", "false"]);
+    env.ok(&["set", "restore.enabled", "false"]);
     assert!(
         fs::symlink_metadata(dir.join("config.toml"))
             .unwrap()
@@ -248,7 +248,7 @@ fn config_writes_through_a_symlink_and_keeps_the_mode() {
     );
     assert_eq!(
         fs::read_to_string(&real).unwrap(),
-        "[restore]\nauto = false\n"
+        "[restore]\nenabled = false\n"
     );
     assert_eq!(
         fs::metadata(&real).unwrap().permissions().mode() & 0o777,
@@ -259,7 +259,7 @@ fn config_writes_through_a_symlink_and_keeps_the_mode() {
 #[test]
 fn config_schema_lists_every_setting_with_its_value() {
     let env = Env::new();
-    env.write_config("[restore]\nbrowsers = false\n");
+    env.write_config("[sounds]\nenabled = true\n");
     let schema: Value = serde_json::from_str(&env.ok(&["schema", "--json"])).unwrap();
     assert_eq!(schema["version"], 1);
     let settings = schema["settings"].as_array().unwrap();
@@ -270,21 +270,19 @@ fn config_schema_lists_every_setting_with_its_value() {
     assert_eq!(
         keys,
         [
-            "restore.auto",
-            "restore.agents",
-            "restore.browsers",
+            "restore.enabled",
             "sounds.enabled",
             "tabs.style",
             "search.windows",
             "browser.profile"
         ]
     );
-    let browsers = &settings[2];
+    let browsers = &settings[1];
     assert_eq!(browsers["type"], "bool");
-    assert_eq!(browsers["value"], false);
-    assert_eq!(browsers["default"], true);
-    assert_eq!(browsers["section"], "restore");
-    assert_eq!(browsers["section_title"], "Restore");
+    assert_eq!(browsers["value"], true);
+    assert_eq!(browsers["default"], false);
+    assert_eq!(browsers["section"], "sounds");
+    assert_eq!(browsers["section_title"], "Sounds");
     assert!(browsers.get("options").is_none());
 }
 
@@ -361,14 +359,14 @@ fn a_profile_in_the_config_that_is_gone_is_a_problem_of_its_own_setting_only() {
                         .contains("browser.profile")
                 );
             }
-            "restore.auto" => {
+            "restore.enabled" => {
                 assert_eq!(setting["value"], false, "the rest of the file counts");
                 assert!(setting.get("problem").is_none());
             }
             _ => assert!(setting.get("problem").is_none(), "{setting}"),
         }
     }
-    assert_eq!(env.ok(&["get", "restore.auto"]).trim(), "false");
+    assert_eq!(env.ok(&["get", "restore.enabled"]).trim(), "false");
 }
 
 #[test]
@@ -386,7 +384,7 @@ fn unrelated_config_get_does_not_spawn_default_browser() {
     .unwrap();
     fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
 
-    assert_eq!(env.ok(&["get", "restore.auto"]).trim(), "false");
+    assert_eq!(env.ok(&["get", "restore.enabled"]).trim(), "false");
     assert!(
         !env.home().join("default-browser-calls").exists(),
         "unrelated config get must not run omarchy-cmd-default-browser"
@@ -406,7 +404,7 @@ fn non_table_browser_in_config_does_not_fail_other_settings() {
     let env = Env::new();
     chrome_with_profiles(&env);
     env.write_config("browser = \"x\"\n[restore]\nauto = false\n");
-    assert_eq!(env.ok(&["get", "restore.auto"]).trim(), "false");
+    assert_eq!(env.ok(&["get", "restore.enabled"]).trim(), "false");
     let schema: Value = serde_json::from_str(&env.ok(&["schema", "--json"])).unwrap();
     for setting in schema["settings"].as_array().unwrap() {
         match setting["key"].as_str().unwrap() {
@@ -419,7 +417,7 @@ fn non_table_browser_in_config_does_not_fail_other_settings() {
                         .contains("browser.profile")
                 );
             }
-            "restore.auto" => {
+            "restore.enabled" => {
                 assert_eq!(setting["value"], false);
                 assert!(setting.get("problem").is_none());
             }
@@ -452,7 +450,7 @@ fn setting_the_tab_style_notes_it_for_hyprland() {
 #[test]
 fn the_lock_file_and_the_note_are_made_in_the_state_folder() {
     let env = Env::new();
-    env.ok(&["set", "restore.auto", "off"]);
+    env.ok(&["set", "restore.enabled", "off"]);
     assert!(env.state().join(".config.lock").exists());
 }
 

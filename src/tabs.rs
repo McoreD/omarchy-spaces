@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::browser;
+use crate::browser_title;
 use crate::live::{Live, Row, Snapshot};
 use crate::monitors;
 use crate::name::{self, HOME};
@@ -96,7 +97,7 @@ fn tab(space: &str, key: u8, snapshot: &Snapshot, live: &Live, row: Option<&Row>
             .iter()
             .find(|t| t.address == last_used.address);
         let app = || {
-            browser::page_title(&last_used.class, &last_used.title)
+            browser_title::page_title(&last_used.class, &last_used.title)
                 .unwrap_or_else(|| app_name(&last_used.class))
         };
         Some(terminal.map_or_else(app, |t| t.label.clone()))

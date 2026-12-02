@@ -804,7 +804,7 @@ const SCHEMA = {
     },
     { key: "tabs.style", section: "tabs", section_title: "Tabs", page: "General", label: "Tabs", help: "", type: "choice", default: "browser", value: "omarchy",
       options: [{ value: "browser", label: "Like a browser" }, { value: "omarchy", label: "Like Omarchy" }] },
-    { key: "restore.auto", section: "restore", section_title: "Restore", page: "General", label: "Restore on start", help: "Open them again.", type: "bool", default: true, value: true },
+    { key: "restore.enabled", section: "restore", section_title: "Restore", page: "General", label: "Restore on start", help: "Open them again.", type: "bool", default: true, value: true },
     { key: "restore.agents", section: "restore", section_title: "Restore", page: "General", label: "Agents", help: "", type: "bool", default: true, value: false },
   ],
 }
@@ -813,7 +813,7 @@ const settingNamed = (key) => schema().find((setting) => setting.key === key)
 
 test("reads the schema, leaving out what isn't well formed", () => {
   const settings = schema()
-  assert.deepEqual(settings.map((s) => s.key), ["new_space.open", "tabs.style", "restore.auto", "restore.agents"])
+  assert.deepEqual(settings.map((s) => s.key), ["new_space.open", "tabs.style", "restore.enabled", "restore.agents"])
   assert.equal(settings[0].sectionTitle, "New spaces")
   assert.equal(settings[0].none, true)
   assert.equal(settings[1].none, false)
@@ -822,7 +822,7 @@ test("reads the schema, leaving out what isn't well formed", () => {
   assert.deepEqual(settings[1].groups, {})
   assert.equal(settings[1].problem, "")
   assert.equal(settings[1].options[0].icon, "")
-  assert.deepEqual(schemaValues(settings), { "new_space.open": ["files", "claude"], "tabs.style": "omarchy", "restore.auto": true, "restore.agents": false })
+  assert.deepEqual(schemaValues(settings), { "new_space.open": ["files", "claude"], "tabs.style": "omarchy", "restore.enabled": true, "restore.agents": false })
   assert.deepEqual(parseSchema("oops"), [])
   assert.deepEqual(parseSchema(""), [])
   assert.deepEqual(parseSchema('{"settings": 3}'), [])
@@ -1021,7 +1021,7 @@ test("options show on when the setting says so", () => {
 })
 
 test("a switch flips and a choice picks", () => {
-  const auto = settingNamed("restore.auto")
+  const auto = settingNamed("restore.enabled")
   assert.equal(toggled(auto, true, ""), false)
   assert.equal(toggled(auto, false, ""), true)
   const style = settingNamed("tabs.style")
@@ -1061,8 +1061,8 @@ test("the value as space-settings set takes it", () => {
   assert.equal(settingArg(settingNamed("new_space.open"), []), "none")
   assert.equal(settingArg(settingNamed("new_space.open"), ["files", "claude"]), "files,claude")
   assert.equal(settingArg(settingNamed("new_space.open"), ["terminal"]), "terminal")
-  assert.equal(settingArg(settingNamed("restore.auto"), true), "true")
-  assert.equal(settingArg(settingNamed("restore.auto"), false), "false")
+  assert.equal(settingArg(settingNamed("restore.enabled"), true), "true")
+  assert.equal(settingArg(settingNamed("restore.enabled"), false), "false")
   assert.equal(settingArg(settingNamed("tabs.style"), "omarchy"), "omarchy")
 })
 

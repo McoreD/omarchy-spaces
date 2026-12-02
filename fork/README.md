@@ -46,19 +46,19 @@ If a row ever gets worse than "Old", fix it in the fork first, by listening to e
 Install: `cargo build --release` builds it with `space`; copy `target/release/space-settings` next to `space` (`~/.local/bin`, through a temporary file and `mv` while the shell runs it), or `cargo install --path fork/settings` (into `~/.cargo/bin`, which must be on the shell's `PATH`). Tests: `cargo test -p space-settings`.
 
 ```sh
-space-settings get restore.auto                  # what the config has, else the default: true
+space-settings get restore.enabled                  # what the config has, else the default: true
 space-settings get tabs.style --json             # as JSON: "omarchy"
 space-settings get                               # every setting, as key = value lines
 space-settings get --json                        # every setting, as a JSON object
-space-settings set restore.auto off              # true, false, on or off
+space-settings set restore.enabled off              # true, false, on or off
 space-settings set tabs.style omarchy            # a choice
-space-settings unset restore.auto                # back to the default: takes the key out of the file
+space-settings unset restore.enabled                # back to the default: takes the key out of the file
 space-settings schema --json                     # every setting, with its options and current value
 ```
 
-A setting is its key in `config.toml`, `section.name`: `restore.auto`, `restore.agents`, `restore.browsers`, `sounds.enabled`, `tabs.style` and `browser.profile`. `sounds.done` and `sounds.waiting` are paths, and the `command` of `[new_space]` and `[new_tab]` is a command, so they are for the config file only. There are two kinds:
+A setting is its key in `config.toml`, `section.name`: `restore.enabled`, `sounds.enabled`, `tabs.style` and `browser.profile`. `sounds.done` and `sounds.waiting` are paths, and the `command` of `[new_space]` and `[new_tab]` is a command, so they are for the config file only. There are two kinds:
 
-- a switch (`restore.auto`): `true`, `false`, `on` or `off`.
+- a switch (`restore.enabled`): `true`, `false`, `on` or `off`.
 - a choice: one of its options, which `schema` lists. For `browser.profile` they are `auto` and the profiles of Omarchy's default browser, which change with it: `set` takes a profile's folder (`Profile 3`) or its name (any case), and keeps the folder. A name that two profiles have is an error that lists their folders.
 
 `get` says what Spaces is using: the config's value, else the default. A config that Spaces can't load as a whole, because one value in it isn't valid or it isn't TOML, is not used at all, so every setting is its default (and `get` warns of it) until that is fixed. A `tabs.style` that is neither style doesn't spoil the file: it is read as `browser`, with a warning, and the rest counts.

@@ -6,7 +6,7 @@
 2. Else those the space last had, when it had one.
 3. Else Omarchy's default browser, in its default profile.
 
-The browsers it tells apart are the ones Spaces [restores](restore.md#what-comes-back): Firefox, Chromium, Chrome, Brave and Edge. With another, it opens Omarchy's default browser.
+The browsers it tells apart are the ones Spaces [restores](restore.md#what-comes-back): Chromium, Chrome, Brave and Edge. With another, it opens Omarchy's default browser.
 
 No profile is made for you. To give a space another profile, open a window in it from the browser's own profile menu: the space follows it from then on. When that profile is already running, the browser opens the window there, wherever it was started.
 
@@ -43,17 +43,10 @@ A profile that is gone (deleted in the browser), written by its name instead of 
 
 - **As a tab**, in the space's most recently used regular window that is sure to be of the profile. Its profile is told from its title: the page's whole title (the browser's name taken off) must be that of a window in exactly one profile's session file, with no more windows of the process having it than the file notes. A tab of the wrong window is worse than a window, so a title of two profiles ("New Tab"), a page the files don't have yet, or a longer title that only starts with a noted one tells nothing. Web apps, floating windows, developer tools and special workspaces never take a tab. The window is focused first (`space window go`), and the browser given a moment to notice.
 - **In a new window** of the space, with `--profile-directory=<folder>`, when a profile is chosen and no window is sure to be of it.
-- **By `space browser`** when no profile is chosen and none is sure (Firefox, or a window it can't tell): it opens a window in the browser and profile the space last had, else Omarchy's default browser. Firefox therefore always gets a new window from the script.
+- **By `space browser`** when no profile is chosen and none is sure (a browser it can't tell, or a window it can't tell): it opens a window in the browser and profile the space last had, else Omarchy's default browser.
 
 A link is never dropped: if that can't be done, `omarchy-launch-browser` opens it, unless the default browser is `omarchy-browser.desktop` or an entry that runs `space` or `space-open-link` (which would only send it back), and then a notification says so.
 
 `--hook` writes `~/.local/share/applications/omarchy-browser.desktop` running `space-open-link -- %u` (one process for each link), keeping what was there in `~/.local/state/omarchy-spaces/omarchy-browser.desktop.orig` (or `.none`) for `--unhook`. Omarchy never counts that entry as your default browser, so Super+B, web apps and `mimeapps.list` are as they were. The app launcher's "Browser" item is this entry too. An Omarchy update may write its own entry again: run `space-open-link --hook` again. Removing the plugin runs `--unhook`.
 
 The key "Browser in this space" is `space-open-link` with no link, to use the chosen profile; `space browser` ignores it.
-
-## One page to a window
-
-In Firefox, a window can be a single page, which Hyprland tiles and a tab holds. Copy [`examples/firefox/`](../../examples/firefox) into each profile's folder (`about:support` shows it) and restart Firefox:
-
-- `user.js` has links that would open a tab, from pages or other apps, open a window instead.
-- `chrome/userChrome.css` hides the tab bar while a window has only one tab. Ctrl+T and "Open Link in New Tab" still make tabs, and then it shows.

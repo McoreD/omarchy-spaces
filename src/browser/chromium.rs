@@ -6,51 +6,61 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use super::{Adapter, Browser, Noted, REGULAR, SessionFile, desktop};
+use super::{Browser, BrowserAdapter, ClassPattern, Noted, SessionFile, Window};
+use crate::desktop;
 use crate::paths;
-use crate::terminal::shell_quote;
 
+const REGULAR: u8 = 0;
 const WEB_APP: u8 = 1;
 
-pub(super) const ADAPTER: Adapter = Adapter {
-    owns: |name| data_dir(name).is_some(),
-    files: session_files,
-    read,
-    window_group: |window| {
+pub static CHROMIUM: Chromium = Chromium;
+
+pub struct Chromium;
+
+impl BrowserAdapter for Chromium {
+    fn owns_browser(&self, name: &str) -> bool {
+        data_dir(name).is_some()
+    }
+
+    fn owns_window_class(&self, class: &str) -> bool {
+        self.owns_browser(&class.to_lowercase()) || web_app(class).is_some()
+    }
+
+    fn session_files(&self, pid: u32) -> Vec<SessionFile> {
+        session_files(pid)
+    }
+
+    fn read_session(&self, file: &SessionFile) -> Vec<Noted> {
+        read(file)
+    }
+
+    fn window_group(&self, window: &Window) -> u8 {
         if web_app(&window.class).is_some() {
             WEB_APP
         } else {
             REGULAR
         }
-    },
-    web_app_site: |class| web_app(class).map(|(_, site)| site),
-    page_title,
-    class_pattern,
-    is_class,
-    command,
-    opens_itself: opens_them_itself,
-    restoring: |_| Vec::new(),
-    keep: |_, _| Ok(()),
-    put_back: |_, _| Ok(()),
-    start: |_, _| None,
-};
+    }
 
-/// The page a regular window shows, from its title: `<page> - Google Chrome`.
-/// `None` for a new tab, and for a title that has more after the brand (a
-/// profile's name, another window's tab count), which isn't told from a page's.
-fn page_title(class: &str, title: &str) -> Option<String> {
-    let brands: &[&str] = match class {
-        "google-chrome" => &["Google Chrome"],
-        "chromium" => &["Chromium"],
-        "brave-browser" => &["Brave"],
-        "brave-origin" => &["Brave Origin", "Brave"],
-        "microsoft-edge" => &["Microsoft Edge", "Microsoft\u{200b} Edge"],
-        _ => return None,
-    };
-    let page = brands
-        .iter()
-        .find_map(|brand| title.strip_suffix(brand)?.strip_suffix(" - "))?;
-    (!page.is_empty() && page != "New Tab").then(|| page.to_string())
+    fn web_app_site<'a>(&self, class: &'a str) -> Option<&'a str> {
+        web_app(class).map(|(_, site)| site)
+    }
+
+    fn class_pattern(&self, browser: &Browser) -> ClassPattern {
+        class_pattern(browser)
+    }
+
+    fn browser_command(
+        &self,
+        browser: &Browser,
+        entries: &desktop::Entries,
+    ) -> Option<Vec<String>> {
+        command(browser, entries)
+    }
+
+    fn opens_itself(&self, browser: &Browser) -> bool {
+        opens_them_itself(browser)
+    }
 }
 
 /// The ones Omarchy offers (`omarchy default browser`): their desktop entry,
@@ -64,7 +74,7 @@ const FAMILY: &[(&str, &str)] = &[
     ("microsoft-edge", "microsoft-edge"),
 ];
 
-pub(super) fn data_dir(name: &str) -> Option<PathBuf> {
+fn data_dir(name: &str) -> Option<PathBuf> {
     let (_, dir) = FAMILY.iter().find(|(known, _)| *known == name)?;
     Some(paths::config_dir().join(dir))
 }
@@ -84,23 +94,12 @@ fn web_app(class: &str) -> Option<(&str, &str)> {
 
 /// The class of its windows, for Hyprland's rules. A web app's is after
 /// the page it's opened on, which may be another by now.
-fn class_pattern(browser: &Browser) -> String {
+fn class_pattern(browser: &Browser) -> ClassPattern {
     match web_app(&browser.class) {
-        Some((family, _)) => format!("^{family}-(.+__.*|[a-p]{{32}})-.+$"),
-        None if browser.app => "^chrome-.+$".into(),
-        None if browser.class.is_empty() => format!("^{}$", browser.name),
-        None => format!("^{}$", browser.class.replace('.', "\\.")),
-    }
-}
-
-/// Whether a window of this class can be it.
-fn is_class(browser: &Browser, class: &str) -> bool {
-    match (web_app(&browser.class), web_app(class)) {
-        (Some((family, _)), Some((other, _))) => family == other,
-        (None, Some(_)) => browser.app,
-        (Some(_), None) => false,
-        (None, None) if browser.class.is_empty() => !browser.app && class == browser.name,
-        (None, None) => class == browser.class,
+        Some((family, _)) => ClassPattern::regex(format!("^{family}-(.+__.*|[a-p]{{32}})-.+$")),
+        None if browser.app => ClassPattern::regex("^chrome-.+$"),
+        None if browser.class.is_empty() => ClassPattern::exact(&browser.name),
+        None => ClassPattern::exact(&browser.class),
     }
 }
 
@@ -175,39 +174,37 @@ fn opens_them_itself(browser: &Browser) -> bool {
         .is_some_and(|data| restores_itself(&data, profile) && !is_running(&data))
 }
 
-/// The command that opens it again, or `None` when there's nothing to open,
-/// or nothing to open it with. The tab that shows goes first: that's the one
-/// it then shows.
-fn command(browser: &Browser, launcher: &str) -> Option<String> {
+/// The command `argv` that opens it again, or `None` when there's nothing to
+/// open, or nothing to open it with. The tab that shows goes first: that's the
+/// one it then shows.
+fn command(browser: &Browser, entries: &desktop::Entries) -> Option<Vec<String>> {
     // Only one of these: a saved session can't have another program run.
     data_dir(&browser.name)?;
-    let program = shell_quote(&desktop::program(&browser.name)?);
-    Some(format!("{launcher} {program} {}", arguments(browser)?))
+    let program = entries.program(&browser.name)?;
+    let mut argv = vec![program];
+    argv.extend(arguments(browser)?);
+    Some(argv)
 }
 
-fn arguments(browser: &Browser) -> Option<String> {
+fn arguments(browser: &Browser) -> Option<Vec<String>> {
     let mut urls: Vec<&String> = browser.urls.iter().filter(|url| is_url(url)).collect();
     let shown = browser.urls.get(browser.tab);
     if let Some(i) = urls.iter().position(|url| Some(*url) == shown) {
         let shown = urls.remove(i);
         urls.insert(0, shown);
     }
-    // None of its pages can be opened: nothing to open.
-    if urls.is_empty() && !browser.urls.is_empty() {
-        return None;
-    }
+    let first = *urls.first()?;
     let mut args = Vec::new();
     if let Some(profile) = &browser.profile {
         args.push(format!("--profile-directory={profile}"));
     }
     if browser.app {
-        args.push(format!("--app={}", urls.first()?));
+        args.push(format!("--app={first}"));
     } else {
         args.push("--new-window".into());
         args.extend(urls.into_iter().cloned());
     }
-    let args: Vec<String> = args.iter().map(|arg| shell_quote(arg)).collect();
-    Some(args.join(" "))
+    Some(args)
 }
 
 /// Whether it's a page, and can't be taken for an option.
@@ -361,43 +358,6 @@ mod tests {
     use super::super::tests::browser;
     use super::*;
 
-    #[test]
-    fn names_a_tab_after_the_page() {
-        let of = |class, title| page_title(class, title);
-        assert_eq!(
-            of("google-chrome", "Docs - Google Chrome"),
-            Some("Docs".into())
-        );
-        assert_eq!(
-            of("google-chrome", "A - B - Google Chrome"),
-            Some("A - B".into())
-        );
-        assert_eq!(of("chromium", "Docs - Chromium"), Some("Docs".into()));
-        assert_eq!(of("brave-browser", "Docs - Brave"), Some("Docs".into()));
-        assert_eq!(
-            of("brave-origin", "Docs - Brave Origin"),
-            Some("Docs".into())
-        );
-        assert_eq!(of("brave-origin", "Docs - Brave"), Some("Docs".into()));
-        assert_eq!(of("brave-origin", "New Tab - Brave Origin"), None);
-        assert_eq!(of("brave-origin", "Docs - Brave Origin - Work"), None);
-        assert_eq!(
-            of("microsoft-edge", "Docs - Microsoft Edge"),
-            Some("Docs".into())
-        );
-        assert_eq!(
-            of("microsoft-edge", "Docs - Microsoft\u{200b} Edge"),
-            Some("Docs".into())
-        );
-        assert_eq!(of("microsoft-edge", "New Tab - Microsoft Edge"), None);
-        assert_eq!(of("microsoft-edge", "Docs - Microsoft Edge - Work"), None);
-        assert_eq!(of("google-chrome", "New Tab - Google Chrome"), None);
-        assert_eq!(of("google-chrome", "Docs - Google Chrome - Work"), None);
-        assert_eq!(of("google-chrome", "Google Chrome"), None);
-        assert_eq!(of("chromium", "Docs - Google Chrome"), None);
-        assert_eq!(of("kitty", "Docs - Google Chrome"), None);
-    }
-
     fn note(id: u8, payload: &[u8]) -> Vec<u8> {
         let mut out = u16::try_from(payload.len() + 1)
             .unwrap()
@@ -545,21 +505,42 @@ mod tests {
         let mut b = browser(&["https://a/?x='1'", "--gpu-launcher=sh", "https://b/"], 2);
         assert_eq!(
             arguments(&b).unwrap(),
-            r"'--profile-directory=Default' '--new-window' 'https://b/' 'https://a/?x='\''1'\'''"
+            [
+                "--profile-directory=Default",
+                "--new-window",
+                "https://b/",
+                "https://a/?x='1'",
+            ]
         );
         b.app = true;
         assert_eq!(
             arguments(&b).unwrap(),
-            "'--profile-directory=Default' '--app=https://b/'"
+            ["--profile-directory=Default", "--app=https://b/"]
         );
         assert_eq!(arguments(&browser(&["javascript:x"], 0)), None);
-        assert_eq!(
-            arguments(&browser(&[], 0)).unwrap(),
-            "'--profile-directory=Default' '--new-window'",
-            "a new one"
-        );
+        let entries = desktop::Entries::from_entries([
+            desktop::Entry {
+                id: "chromium".into(),
+                exec: Some("/usr/bin/chromium %U".into()),
+                ..Default::default()
+            },
+            desktop::Entry {
+                id: "sh".into(),
+                exec: Some("/bin/sh".into()),
+                ..Default::default()
+            },
+        ]);
         b.name = "sh".into();
-        assert_eq!(command(&b, "exec"), None, "not a browser");
+        assert_eq!(command(&b, &entries), None, "not a browser");
+        b.name = "chromium".into();
+        assert_eq!(
+            command(&b, &entries).unwrap(),
+            [
+                "/usr/bin/chromium",
+                "--profile-directory=Default",
+                "--app=https://b/",
+            ]
+        );
     }
 
     #[test]

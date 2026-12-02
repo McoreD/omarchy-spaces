@@ -34,6 +34,7 @@ use anyhow::{Result, bail};
 
 use crate::browser::{self, Browsers};
 use crate::config::{self, Config, TabStyle};
+use crate::desktop;
 use crate::hypr::Hypr;
 use crate::live;
 use crate::paths;
@@ -95,7 +96,9 @@ pub fn watch(sounds: bool) -> Result<()> {
             .as_mut()
             .map(|saver| restore::known_browsers(&saver.before()))
             .unwrap_or_default(),
+        browser::ADAPTERS,
     );
+    let mut desktop_entries = desktop::Cache::load();
     let mut last_seen = stamp(&state_dir.join("last"));
     // The turn each agent was on when you last looked at it.
     let mut seen: HashMap<String, u64> = HashMap::new();
@@ -123,11 +126,15 @@ pub fn watch(sounds: bool) -> Result<()> {
     // without it, and without it when another watch already serves them,
     // retrying on the slow tick so an overlapping restart takes over cleanly.
     let mut hub = serve_hub();
+    // Whether a window opened on a hidden restore workspace, to bring out (and
+    // clear any leftover restore rules) once no restore holds the lock.
+    let mut strays = false;
 
     loop {
         let now = Instant::now();
-        let restore_auto = config.as_ref().is_none_or(|c| c.restore.auto);
-        let restoring = restore_wait.restoring(restore::running(), restore_auto, &state_dir, now);
+        let restore_enabled = config.as_ref().is_none_or(|c| c.restore.enabled);
+        let restoring =
+            restore_wait.restoring(restore::running(), restore_enabled, &state_dir, now);
         let restore_ended = was_restoring && !restoring;
         was_restoring = restoring;
         if restore_ended {
@@ -147,12 +154,8 @@ pub fn watch(sounds: bool) -> Result<()> {
             if !restore_ended {
                 refresh(&hypr, &mut snapshot);
             }
-            match config.as_ref().map(|config| config.restore.browsers) {
-                Some(true) => browsers.refresh(&snapshot.browser_windows, now),
-                Some(false) => browsers.forget(),
-                // It may be about to say not to.
-                None => {}
-            }
+            desktop_entries.refresh();
+            browsers.refresh(&snapshot.browser_windows, now);
         }
 
         // What the terminals' shells are doing: the active space's now, and
@@ -310,6 +313,7 @@ pub fn watch(sounds: bool) -> Result<()> {
             &live,
             &snapshot,
             &browsers,
+            desktop_entries.entries(),
             &saver
                 .as_mut()
                 .map(session::Saver::before)
@@ -317,14 +321,10 @@ pub fn watch(sounds: bool) -> Result<()> {
         );
         // Unlocked before printing, which waits for the reader.
         drop(store);
-        if let Some(saver) = &mut saver {
-            let browsers = session.browsers();
-            match saver.update(session, Instant::now()) {
-                // What the browsers hold is kept along with what's saved.
-                Ok(true) => browser::keep(&browsers, &session::current_browsers(&state_dir)),
-                Ok(false) => {}
-                Err(e) => eprintln!("space: warning: {e:#}"),
-            }
+        if let Some(saver) = &mut saver
+            && let Err(e) = saver.update(session, Instant::now())
+        {
+            eprintln!("space: warning: {e:#}");
         }
         if let Some(hub) = &hub {
             hub.publish(events::State::of(&snapshot, &live, &rows, restoring));
@@ -359,6 +359,7 @@ pub fn watch(sounds: bool) -> Result<()> {
             settled_at.get_or_insert_with(|| Instant::now() + SETTLE);
             match message {
                 Message::Hyprland(event) => {
+                    strays |= restore::opens_out_of_sight(&event);
                     changed = changed.max(Change::of(&event));
                     follow_title(&event, &mut snapshot);
                     let before = focused.clone();
@@ -369,6 +370,9 @@ pub fn watch(sounds: bool) -> Result<()> {
                 }
                 Message::HyprlandGone => bail!("Hyprland's events stopped"),
             }
+        }
+        if strays {
+            strays = !restore::bring_out_strays(&hypr);
         }
         let now = Instant::now();
         let again = again_at.is_some_and(|at| at <= now);
@@ -484,9 +488,9 @@ fn update_status_since(
 ///
 /// At login, `space watch` can start serving `space events` moments before the
 /// plugin runs `space restore --auto`. When `session-previous.json` is waiting
-/// and `[restore] auto` is enabled, report `restoring = true` until `space
-/// restore` starts and finishes, the saved session disappears, `auto` is
-/// disabled, or `PENDING_RESTORE` elapses.
+/// and `[restore] enabled` is on, report `restoring = true` until `space
+/// restore` starts and finishes, the saved session disappears, restore is
+/// turned off, or `PENDING_RESTORE` elapses.
 struct RestoreWait {
     pending: bool,
     started_at: Instant,
@@ -503,7 +507,7 @@ impl RestoreWait {
     fn restoring(
         &mut self,
         running: bool,
-        restore_auto: bool,
+        restore_enabled: bool,
         state_dir: &Path,
         now: Instant,
     ) -> bool {
@@ -512,7 +516,7 @@ impl RestoreWait {
             return true;
         }
         if self.pending
-            && (!restore_auto
+            && (!restore_enabled
                 || now.duration_since(self.started_at) >= PENDING_RESTORE
                 || session::previous(state_dir).ok().flatten().is_none())
         {
@@ -705,7 +709,7 @@ mod tests {
         assert!(wait.restoring(true, true, dir.path(), t0 + Duration::from_secs(1)));
         assert!(!wait.restoring(false, true, dir.path(), t0 + Duration::from_secs(2)));
 
-        // Disabling `restore.auto` clears pending immediately.
+        // Turning `restore.enabled` off clears pending immediately.
         let mut disabled = RestoreWait::new(dir.path(), t0);
         assert!(!disabled.restoring(false, false, dir.path(), t0));
 

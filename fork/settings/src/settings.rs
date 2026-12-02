@@ -209,28 +209,12 @@ const TAB_STYLES: &[Choice] = &[
 /// The settings, in the order the panel shows them, a section's together.
 pub static SETTINGS: &[Setting] = &[
     Setting {
-        key: "restore.auto",
+        key: "restore.enabled",
         label: "Restore on start",
         help: "Open your spaces again after you log out or restart.",
         kind: Kind::Bool,
         default: Initial::Bool(true),
-        get: |config| Value::Bool(config.restore.auto),
-    },
-    Setting {
-        key: "restore.agents",
-        label: "Agents' conversations",
-        help: "Pick them up again where they were.",
-        kind: Kind::Bool,
-        default: Initial::Bool(true),
-        get: |config| Value::Bool(config.restore.agents),
-    },
-    Setting {
-        key: "restore.browsers",
-        label: "Browser windows",
-        help: "Open them again; off also stops saving the pages you have open.",
-        kind: Kind::Bool,
-        default: Initial::Bool(true),
-        get: |config| Value::Bool(config.restore.browsers),
+        get: |config| Value::Bool(config.restore.enabled),
     },
     Setting {
         key: "sounds.enabled",
@@ -633,7 +617,13 @@ fn edit(setting: &Setting, value: Option<&Value>, browser: Option<&str>) -> Resu
     let edited = if matches!(setting.kind, Kind::BrowserProfile) {
         with_browser_profile(&text, value, browser)
     } else {
-        with_value(&text, setting.section(), setting.name(), value)
+        // The name it had before goes: left in beside it, it would read as a
+        // second `enabled`, which Spaces refuses.
+        match legacy_name(setting) {
+            Some(old) => renamed(&text, setting.section(), old, setting.name()),
+            None => Ok(text.clone()),
+        }
+        .and_then(|text| with_value(&text, setting.section(), setting.name(), value))
     }
     .with_context(|| format!("can't read {}", paths::tilde(&path)))?;
     if edited == text {
@@ -785,10 +775,34 @@ pub fn schema_json() -> Result<String> {
 /// What the config text says of a setting, or the default when it says
 /// nothing; or why it can't be read, in which case a bad value anywhere else
 /// in the file doesn't count.
+/// The file's text with `[section] old` called `new`, its value and what is
+/// after it as they were. Nothing changes when `old` isn't there, or `new` is.
+fn renamed(text: &str, section: &str, old: &str, new: &str) -> Result<String> {
+    let mut doc: DocumentMut = text.parse()?;
+    if let Some(table) = doc.get_mut(section).and_then(Node::as_table_like_mut)
+        && !table.contains_key(new)
+        && let Some(item) = table.remove(old)
+    {
+        table.insert(new, item);
+    } else if let Some(table) = doc.get_mut(section).and_then(Node::as_table_like_mut) {
+        // Both there: `new` stands and `old` goes.
+        table.remove(old);
+    }
+    Ok(doc.to_string())
+}
+
+/// The name a setting went by in an older config, which still reads as it
+/// (`[restore] auto`, 0.4.0, is `enabled`).
+fn legacy_name(setting: &Setting) -> Option<&'static str> {
+    (setting.key == "restore.enabled").then_some("auto")
+}
+
 fn read_value(setting: &Setting, table: &toml::Table) -> Result<Value> {
     let found = match table.get(setting.section()) {
         None => None,
-        Some(toml::Value::Table(section)) => section.get(setting.name()),
+        Some(toml::Value::Table(section)) => section
+            .get(setting.name())
+            .or_else(|| legacy_name(setting).and_then(|old| section.get(old))),
         Some(_) => bail!("{} isn't a table", setting.section()),
     };
     let Some(found) = found else {
@@ -1100,7 +1114,7 @@ mod tests {
         let err = find("restore.nothing").unwrap_err().to_string();
         assert!(err.contains("no setting 'restore.nothing'"), "{err}");
         assert!(
-            err.contains("restore.auto") && err.contains("tabs.style"),
+            err.contains("restore.enabled") && err.contains("tabs.style"),
             "{err}"
         );
         assert!(find("sounds.done").is_err(), "file only");
@@ -1171,6 +1185,22 @@ mod tests {
             set("", "tabs.style", Value::Choice("omarchy".into())),
             "[tabs]\nstyle = \"omarchy\"\n"
         );
+    }
+
+    #[test]
+    fn the_old_name_is_renamed_in_place_and_never_left_beside_the_new() {
+        let text = "[restore]\nauto = false # why\n";
+        assert_eq!(
+            renamed(text, "restore", "auto", "enabled").unwrap(),
+            "[restore]\nenabled = false # why\n"
+        );
+        let both = "[restore]\nauto = false\nenabled = true\n";
+        assert_eq!(
+            renamed(both, "restore", "auto", "enabled").unwrap(),
+            "[restore]\nenabled = true\n"
+        );
+        let none = "[sounds]\nenabled = true\n";
+        assert_eq!(renamed(none, "restore", "auto", "enabled").unwrap(), none);
     }
 
     #[test]
@@ -1354,7 +1384,7 @@ mod tests {
         let good = schema_with(SETTINGS, "[restore]\nauto = false\n", &profiles);
         let good = good["settings"].as_array().unwrap();
         assert!(good.iter().all(|s| s.get("problem").is_none()));
-        let auto = good.iter().find(|s| s["key"] == "restore.auto").unwrap();
+        let auto = good.iter().find(|s| s["key"] == "restore.enabled").unwrap();
         assert_eq!(auto["value"], false);
     }
 
@@ -1375,7 +1405,7 @@ mod tests {
                         assert!(problem.contains("tabs.style"), "{problem}");
                     }
                     // The rest of the file still counts.
-                    "restore.auto" => {
+                    "restore.enabled" => {
                         assert_eq!(*value, Value::Bool(false));
                         assert!(problem.is_none());
                     }
@@ -1417,7 +1447,7 @@ mod tests {
         let profiles = ProfileCache::new(&fake_profiles);
         let all = [
             find("browser.profile").unwrap(),
-            find("restore.auto").unwrap(),
+            find("restore.enabled").unwrap(),
         ];
         let settings_vec: Vec<usize> = all
             .iter()
@@ -1525,7 +1555,7 @@ mod tests {
         };
         let restore_idx = SETTINGS
             .iter()
-            .position(|s| s.key == "restore.auto")
+            .position(|s| s.key == "restore.enabled")
             .unwrap();
         let cache = ProfileCache::new(&load);
         let judged = judge_selected(

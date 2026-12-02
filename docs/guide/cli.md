@@ -25,8 +25,6 @@ A space left out is the one the command is run from (see [Where a command acts](
 
 Given no `-- <cmd...>` and not `--silent`, `space new` runs the `[new_space]` command from the [config](configuration.md#what-a-new-space-or-tab-opens-with) in place of the terminal, if you set one. `space tab new` does the same with `[new_tab]`. The command has `SPACE_ID`, `SPACE_DIR` and `SPACE_TAB` set.
 
-Given no `-- <cmd...>` and not `--silent`, `space new` runs the `[new_space]` command from the [config](configuration.md#what-a-new-space-or-tab-opens-with) in place of the terminal, if you set one. `space tab new` does the same with `[new_tab]`. The command has `SPACE_ID`, `SPACE_DIR` and `SPACE_TAB` set.
-
 ## Tabs
 
 ```sh
@@ -138,7 +136,6 @@ Pass a tab's id as it is rather than reading or making one up: what it's made of
 - `restore.started`, `restore.finished`: `space restore` began opening a saved session, or is done, after the changes for the windows it opened
 
 `--type status.changed,space.focused` prints only those, and `--no-snapshot` leaves the snapshot out.
-
 
 The events come from `space watch`, which the plugin runs, so they say what the sidebar shows. Without it, `space events` waits for it. When it restarts, as it does after an update, another snapshot comes, as things may have changed in between.
 

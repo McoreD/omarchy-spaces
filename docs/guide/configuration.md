@@ -7,9 +7,7 @@ Spaces works without a config. To change something, make `~/.config/omarchy-spac
 # wrapper = ["space", "rex", "shell"] # a command your shell runs through in new terminals
 
 [restore]
-auto = true       # open your spaces again after you log out or restart; `space restore` always does
-agents = true     # with the agents' conversations that were in their terminals
-browsers = true   # with your browser's windows; false also stops saving the pages you have open
+enabled = true    # open your spaces again after you log out or restart
 
 [tabs]
 style = "browser"  # "omarchy": tabs keep their numbers, 1-5 always shown, as Omarchy's workspaces do
