@@ -325,8 +325,23 @@ impl Config {
     }
 }
 
-/// When a file last changed, and its size; `None` for no file.
-type Stamp = Option<(SystemTime, u64)>;
+/// When a file last changed, its size, which file it is (device and inode)
+/// and when its inode last changed; `None` for no file. The time and the size
+/// alone miss a file replaced by another of the same length (`omarchy` and
+/// `browser`) within the time's grain, or with its time put back.
+type Stamp = Option<(SystemTime, u64, u64, u64, i64, i64)>;
+
+fn stamp_of(meta: &fs::Metadata) -> Stamp {
+    use std::os::unix::fs::MetadataExt;
+    Some((
+        meta.modified().ok()?,
+        meta.len(),
+        meta.dev(),
+        meta.ino(),
+        meta.ctime(),
+        meta.ctime_nsec(),
+    ))
+}
 
 /// What the config file last said of the tabs, and when it said it, so that
 /// it's read again only after a change: the tabs ask on every look at them,
@@ -349,9 +364,7 @@ pub fn tab_style() -> TabStyle {
 }
 
 fn read_tab_style(config: &Path, saved: &Path, cached: &mut Option<(Stamp, TabStyle)>) -> TabStyle {
-    let stamp = fs::metadata(config)
-        .ok()
-        .and_then(|meta| Some((meta.modified().ok()?, meta.len())));
+    let stamp = fs::metadata(config).ok().and_then(|meta| stamp_of(&meta));
     if let Some((was, style)) = *cached
         && was == stamp
     {
@@ -506,6 +519,29 @@ mod tests {
         fs::write(&config, "[tabs]\nstyle = \"browser\"\nand = 1\n").unwrap();
         assert_eq!(style(&mut cached), TabStyle::Browser);
         assert_eq!(said().as_deref(), Some("browser\n"));
+
+        // A file replaced by one of the same length and the same time is
+        // another file, and is read again.
+        assert_eq!(style(&mut cached), TabStyle::Browser);
+        let same = fs::metadata(&config).unwrap().modified().unwrap();
+        let other = dir.path().join("other");
+        fs::write(&other, "[tabs]\nstyle = \"omarchy\"\nand = 1\n").unwrap();
+        assert_eq!(
+            fs::metadata(&other).unwrap().len(),
+            fs::metadata(&config).unwrap().len()
+        );
+        fs::File::options()
+            .write(true)
+            .open(&other)
+            .unwrap()
+            .set_modified(same)
+            .unwrap();
+        fs::rename(&other, &config).unwrap();
+        assert_eq!(
+            style(&mut cached),
+            TabStyle::Omarchy,
+            "a new file, an old time"
+        );
 
         // The forms the Lua once scanned wrongly are read as TOML.
         for (text, want) in [
