@@ -576,9 +576,8 @@ fn reorder_by_moving(
         }
     }
     script.push_str("hl.config({ animations = { enabled = animated } })\n");
-    if careful {
-        script.push_str("hl.config({ cursor = { no_warps = no_warps } })\n");
-    }
+    // Saved and turned off for any space's tabs, `home`'s too: put back for all.
+    script.push_str("hl.config({ cursor = { no_warps = no_warps } })\n");
     script.push_str("if not ok then error(err) end\n");
     hypr.eval(&script)
 }

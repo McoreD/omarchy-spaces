@@ -2661,6 +2661,12 @@ fn tab_reorder_moves_the_windows_of_homes_tabs() {
     assert_eq!(env.windows(), ["3", "2", "2", "13"]);
     assert_eq!(env.active(), "1");
     assert_eq!(env.tab_names(0), json!({ "home:2": "mail" }));
+
+    // The cursor warps it turned off are turned on again, as for any space.
+    let hypr = env.hypr.lock().unwrap();
+    let script = hypr.evaluated.last().unwrap();
+    assert!(script.contains("no_warps = true"), "{script}");
+    assert!(script.contains("no_warps = no_warps"), "{script}");
 }
 
 #[test]
