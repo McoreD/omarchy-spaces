@@ -59,17 +59,24 @@ bring_windows_home() {
   fi
 }
 
-# The script that puts Omarchy's browser entry back, found while the plugin's
-# folder is still there: `omarchy plugin remove` deletes it, and with it
-# `fork/bin/space-open-link`. One that is only there is copied out first.
+# The script that puts Omarchy's browser entry back, copied out while the
+# plugin's folder is still there: `omarchy plugin remove` deletes it, and with
+# it `fork/bin/space-open-link`, which `~/.local/bin/space-open-link` links to.
+# The link is followed first, and the copy is always made, so nothing dangles.
 find_opener() {
-  local found
-  found=$(command -v space-open-link || true)
-  if [[ -z $found && -x $plugin/fork/bin/space-open-link ]]; then
-    found=$(mktemp "${TMPDIR:-/tmp}/space-open-link.XXXXXX") &&
-      cp "$plugin/fork/bin/space-open-link" "$found" && chmod +x "$found" || found=
+  local src copy
+  src=$(command -v space-open-link || true)
+  [[ -n $src ]] && src=$(readlink -f "$src" 2>/dev/null)
+  if [[ -z $src || ! -f $src ]]; then
+    src=$plugin/fork/bin/space-open-link
   fi
-  printf '%s' "$found"
+  [[ -f $src ]] || return 0
+  copy=$(mktemp "${TMPDIR:-/tmp}/space-open-link.XXXXXX") || return 0
+  if cp "$src" "$copy" && chmod +x "$copy"; then
+    printf '%s' "$copy"
+  else
+    rm -f "$copy"
+  fi
 }
 
 # Read whole before it runs, as it deletes its own file.
