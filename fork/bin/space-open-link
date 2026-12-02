@@ -894,17 +894,22 @@ def is_ours(entry):
         return False
 
 
-def write_atomic(path, text):
+def write_atomic(path, text, mode=0o600):
     """Writes through a temp file of its own in the same folder, then renames
     it over `path`: two of these at once (one process for each link) never
-    share a temp file or leave a half-written one."""
+    share a temp file or leave a half-written one. A file already there keeps
+    its mode; a new one gets `mode`, private by default as the state files are."""
     folder = os.path.dirname(path)
     os.makedirs(folder, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=folder, prefix=os.path.basename(path) + ".")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
-        os.chmod(tmp, 0o644)
+        try:
+            mode = os.stat(path).st_mode & 0o777
+        except OSError:
+            pass
+        os.chmod(tmp, mode)
         os.replace(tmp, path)
     except BaseException:
         remove(tmp)
@@ -931,7 +936,7 @@ def hook_in(entry, state, program):
             shutil.copyfile(entry, kept)
         else:
             write_atomic(none, "")
-    write_atomic(entry, text)
+    write_atomic(entry, text, 0o644)
     return (
         f"Links from other apps now open in the space you are in, through {entry}.\n"
         "Undo it with `space-open-link --unhook`. An Omarchy update may put its own entry "

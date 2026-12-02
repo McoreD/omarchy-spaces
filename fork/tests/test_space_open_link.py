@@ -440,7 +440,20 @@ class Writing(unittest.TestCase):
             self.assertEqual(slurp(path), "a\nb")
             self.assertEqual(slurp(stale), "theirs")
             self.assertEqual(sorted(os.listdir(folder)), sorted([os.path.basename(stale), os.path.basename(path)]))
-            self.assertEqual(os.stat(path).st_mode & 0o777, 0o644)
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600, "a new state file is private")
+
+    def test_an_existing_files_mode_is_kept(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "entry")
+            with open(path, "w") as f:
+                f.write("old")
+            os.chmod(path, 0o640)
+            sol.write_atomic(path, "new")
+            self.assertEqual(slurp(path), "new")
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o640)
+            fresh = os.path.join(folder, "fresh")
+            sol.write_atomic(fresh, "x", 0o644)
+            self.assertEqual(os.stat(fresh).st_mode & 0o777, 0o644)
 
     def test_clearing_a_marker_rewrites_the_file_without_truncating_it_in_place(self):
         with tempfile.TemporaryDirectory() as folder:
