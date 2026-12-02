@@ -507,6 +507,7 @@ local M = {
   find_window = find_window,
 
   new_space = run("new"),
+  close_space = run("close"),
   next_space = run("next"),
   prev_space = run("prev"),
   go_to_space = go_to_space,

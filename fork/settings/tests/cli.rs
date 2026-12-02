@@ -429,13 +429,11 @@ fn non_table_browser_in_config_does_not_fail_other_settings() {
 }
 
 #[test]
-fn setting_the_tab_style_notes_it_for_hyprland_and_choosing_a_browsers_notes_the_release() {
+fn setting_the_tab_style_notes_it_for_hyprland() {
     let env = Env::new();
     let noted = || fs::read_to_string(env.state().join("tab-style")).unwrap();
-    let released = env.state().join("release-kept");
     env.ok(&["set", "tabs.style", "omarchy"]);
     assert_eq!(noted(), "omarchy\n");
-    assert!(!released.exists(), "going to it releases nothing");
 
     // Going back, with no Hyprland to number the tabs again, it says so and
     // still saves the style.
@@ -444,14 +442,11 @@ fn setting_the_tab_style_notes_it_for_hyprland_and_choosing_a_browsers_notes_the
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("couldn't be numbered again"), "{err}");
     assert_eq!(noted(), "browser\n");
-    assert!(released.exists(), "the spaces kept empty may go");
 
     // By removing the key, as well.
-    fs::remove_file(&released).unwrap();
     env.ok(&["set", "tabs.style", "omarchy"]);
     env.run(&["unset", "tabs.style"]);
     assert_eq!(noted(), "browser\n");
-    assert!(released.exists());
 }
 
 #[test]

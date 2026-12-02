@@ -8,11 +8,8 @@ use std::collections::HashSet;
 
 use serde::Serialize;
 
-use crate::config::{self, TabStyle};
 use crate::live::{Live, Snapshot};
 use crate::name::{self, HOME};
-use crate::paths;
-use crate::spaces::Store;
 
 /// Set on terminals launched by `space` as an ambient hint and fallback when
 /// process ancestry can't be matched to a Hyprland window.
@@ -135,11 +132,10 @@ pub(crate) fn from_ancestors(
     None
 }
 
-/// Validates a `SPACE_ID` environment variable against the currently live
-/// spaces, and those kept empty (`tabs.style = "omarchy"`).
+/// Validates a `SPACE_ID` environment variable against the currently live spaces.
 pub(crate) fn from_env(raw: Option<&str>, snapshot: &Snapshot) -> Option<Caller> {
     let id = raw?.trim();
-    if id == HOME || (name::is_id(id) && (snapshot.spaces().contains(id) || is_kept(id))) {
+    if id == HOME || (name::is_id(id) && snapshot.spaces().contains(id)) {
         return Some(Caller {
             space: id.to_string(),
             tab_key: None,
@@ -148,13 +144,6 @@ pub(crate) fn from_env(raw: Option<&str>, snapshot: &Snapshot) -> Option<Caller>
         });
     }
     None
-}
-
-/// Whether `id` is a space that is kept with no workspace.
-fn is_kept(id: &str) -> bool {
-    config::tab_style() == TabStyle::Omarchy
-        && Store::load(&paths::state_dir())
-            .is_ok_and(|store| store.get(id).is_some_and(|entry| entry.kept))
 }
 
 #[cfg(test)]
@@ -212,6 +201,7 @@ mod tests {
                 address: "0x4".into(),
                 tab: 2,
                 pid: 400,
+                title: String::new(),
                 shell: Shell {
                     pid: 450,
                     inner_pid: Some(7777),

@@ -1,0 +1,76 @@
+# Rex
+
+With [Rex](https://superlogical.com), every terminal you open in a space also lives in a session, so you can pick it up from your phone and carry on where you left off.
+
+## 1. Install Rex
+
+```sh
+curl -fsSL https://pkgs.superlogical.com/rex/install.sh | sh
+```
+
+See [Rex's install docs](https://www.superlogical.com/rex/docs/linux/installation).
+
+## 2. Start the server
+
+```sh
+rex server install
+```
+
+## 3. Turn on Tailscale
+
+Rex comes with Tailscale built in, so your other devices can reach it from anywhere:
+
+```sh
+rex server tailscale on
+rex server status
+```
+
+Open the sign-in link it shows and log in with your Tailscale account. If there's no link yet, give it a few seconds and run `rex server tailscale login`. Once you're in, `rex server status` shows the server's `https://rex.<your-tailnet>.ts.net` address.
+
+Your tailnet needs MagicDNS and HTTPS certificates turned on. They're under DNS in the [Tailscale admin console](https://login.tailscale.com/admin/dns).
+
+## 4. Pair your phone
+
+```sh
+rex server tailscale pair
+```
+
+Scan the QR code with Rex on your other device. That device has to be on the same tailnet.
+
+## 5. Hook up Spaces
+
+Add this to `~/.config/omarchy-spaces/config.toml`:
+
+```toml
+[terminal]
+wrapper = ["space", "rex", "shell"]
+```
+
+Then start the companion that keeps Spaces and Rex in sync:
+
+```sh
+systemctl --user enable --now space-rex
+```
+
+That's it! Open a new terminal with `space terminal` (or bind `spaces.terminal()` to `Super+Enter`, as in [Keys](keys.md)). It now runs in a Rex session named after its space, and you'll see it in Rex on your phone. Splits on the same tab share a Rex window, and closing a terminal closes it in Rex too.
+
+To check it from the command line, run `space rex ls`.
+
+## Good to know
+
+- Terminals you already had open stay as they are. Only new ones go through Rex.
+- If Rex isn't running, new terminals just open your normal shell.
+- Want a plain terminal for once? `space terminal --exec -- "$SHELL"`
+- To turn it off again, take the `wrapper` line out and run `systemctl --user disable --now space-rex`.
+
+For the details of how Spaces and Rex keep in step, see [`space-rex`](../../sessions/rex/README.md).
+
+## Keep Tailscale on after restarts
+
+`rex server tailscale on` only lasts until the Rex server restarts. To have the server turn Tailscale on every time it starts:
+
+```sh
+mkdir -p ~/.config/systemd/user/rex.service.d
+printf '[Service]\nExecStart=\nExecStart=%s server run --log-format text --tailscale\n' "$(command -v rex)" > ~/.config/systemd/user/rex.service.d/tailscale.conf
+systemctl --user daemon-reload
+```

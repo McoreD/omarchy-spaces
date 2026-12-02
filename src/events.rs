@@ -527,9 +527,6 @@ fn space_changed_fields(prev: &Space, next: &Space) -> Vec<&'static str> {
     if prev.status != next.status {
         changed.push("status");
     }
-    if prev.kept != next.kept {
-        changed.push("kept");
-    }
     if prev.left_at != next.left_at {
         changed.push("left_at");
     }
@@ -715,7 +712,6 @@ mod tests {
                 terminal: Some(term(None)),
             }]),
             status: None,
-            kept: false,
             left_at: None,
             tabs: Some(vec![tab(&format!("{id}:1"), 1, "app", true, None)]),
         }

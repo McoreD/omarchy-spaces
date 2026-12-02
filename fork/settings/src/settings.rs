@@ -243,7 +243,7 @@ pub static SETTINGS: &[Setting] = &[
     Setting {
         key: "tabs.style",
         label: "Tabs",
-        help: "Like a browser, numbers close up as tabs end and an empty space ends when you leave it; like Omarchy, they stay, 1-5 always show, and an empty space is kept until you close it.",
+        help: "Like a browser, numbers close up as tabs end; like Omarchy, they stay and 1-5 always show.",
         kind: Kind::Choice(TAB_STYLES),
         default: Initial::Choice("browser"),
         get: |config| Value::Choice(config.tabs.style.clone()),
@@ -653,12 +653,9 @@ fn edit(setting: &Setting, value: Option<&Value>, browser: Option<&str>) -> Resu
     let now = omarchy_spaces::config::tab_style();
     if was == omarchy_spaces::config::TabStyle::Omarchy
         && now == omarchy_spaces::config::TabStyle::Browser
+        && let Err(e) = omarchy_spaces::commands::tab::renumber()
     {
-        // Chosen, so the spaces kept empty may go.
-        omarchy_spaces::config::note_release();
-        if let Err(e) = omarchy_spaces::commands::tab::renumber() {
-            eprintln!("space-settings: warning: the tabs couldn't be numbered again: {e:#}");
-        }
+        eprintln!("space-settings: warning: the tabs couldn't be numbered again: {e:#}");
     }
     Ok(())
 }

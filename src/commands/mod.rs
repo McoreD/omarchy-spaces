@@ -311,8 +311,8 @@ pub(crate) fn fresh_space(hypr: &Hypr, key: u8, had: Option<&str>) -> Result<Str
 
 /// The command from `[new_space]` or `[new_tab]` to open a new space or tab
 /// with, in place of the terminal. A command of your own (`-- <cmd...>`, so
-/// `--exec` too) wins over it, and so does `--silent`: a space or tab with no
-/// window yet only lasts while you are on it, so it has to be gone to.
+/// `--exec` too) wins over it, and so does `--silent`: a tab with no window
+/// yet only lasts while you are on it, so it has to be gone to.
 pub(super) fn opens_with(
     configured: Option<String>,
     given: &[String],
@@ -587,20 +587,6 @@ pub(crate) fn session_workspace(space: &str, tab: u8) -> String {
 pub(crate) fn remember(space: &str, key: u8) {
     if let Err(e) = Last::update(&paths::state_dir(), |last| last.set(space, key)) {
         eprintln!("space: warning: {e:#}");
-    }
-}
-
-/// Whether a space that has nothing open is kept until it's closed
-/// (`tabs.style = "omarchy"`), rather than ending when you leave it.
-pub(crate) fn keeps_empty() -> bool {
-    config::tab_style() == TabStyle::Omarchy
-}
-
-/// Forgets where a space was left, as it has ended: but not a space that is
-/// kept when it's empty, which is still there to go back to.
-pub(super) fn forget_ended(space: &str) {
-    if !keeps_empty() {
-        forget(space);
     }
 }
 

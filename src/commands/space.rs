@@ -4,13 +4,14 @@
 use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
 use serde::Serialize;
 
 use super::{
-    focus_with, forget, forget_ended, fresh_space, keeps_empty, moved, open_terminal_then,
-    opens_with, remember, resolve_dir, run_on_new, take_turn, target_space,
+    focus, focus_with, forget, fresh_space, moved, open_terminal_then, opens_with, remember,
+    resolve_dir, run_on_new, take_turn, target_space,
 };
 use crate::config::Config;
 use crate::context;
@@ -46,13 +47,8 @@ struct CreatedSpace {
 }
 
 /// `space new [dir]`: a new space in `dir`, by default the folder you are
-/// in, with a terminal there, or what `[new_space] command` runs in its place.
-/// It is called after the folder its terminal is in, and follows it, or after
-/// `dir` if it has none. A space with no window yet (`command = ""`, or one
-/// whose window is still to come) lasts while you are on it: Hyprland keeps
-/// the workspace of a monitor that shows it, and lets it go once you leave it
-/// with nothing open, which ends the space, as a space ends with its windows.
-/// With `tabs.style = "omarchy"` an empty one is kept until you close it.
+/// in, with a terminal open there. It is called after the folder that
+/// terminal is in, and follows it.
 pub fn new(opts: NewOptions) -> Result<()> {
     let custom_name = match opts.name {
         Some(raw) => spaces::clean_name(&raw)?,
@@ -84,7 +80,12 @@ pub fn new(opts: NewOptions) -> Result<()> {
         opts.silent,
     );
     let window = if on_new.is_some() {
-        switch(&hypr, &id)?;
+        let active = hypr.active_workspace()?;
+        let here = name::locate(active.id, &active.name);
+        if let Some(left_at) = here.key() {
+            remember(here.space(), left_at);
+        }
+        focus(&hypr, &id, first)?;
         reserve::release(&paths::reserved_dir(), &workspace);
         None
     } else {
@@ -113,15 +114,6 @@ pub fn new(opts: NewOptions) -> Result<()> {
     // reports in.
     let mut store = Store::lock(&paths::state_dir())?;
     let entry = store.entry(&id);
-    // Something was to open and nothing showed up (a terminal that is late, or
-    // a command whose window comes later): not a space to keep, unless a
-    // window comes after all. `command = ""` opens nothing, so it is an empty
-    // space, kept as one when `tabs.style` says so.
-    let opens_nothing = on_new.as_deref().is_some_and(|c| c.trim().is_empty());
-    if !opens_nothing && window.is_none() {
-        entry.fresh = true;
-        entry.kept = false;
-    }
     if explicit_dir || !opts.exec {
         entry.folder.get_or_insert(Folder::here(&dir));
     }
@@ -293,19 +285,7 @@ fn switch_with(hypr: &Hypr, target: &str, no_warp: bool) -> Result<()> {
     if let Some(left_at) = here.key() {
         remember(here.space(), left_at);
     }
-    focus_with(hypr, target, key, no_warp)?;
-    // A space left with nothing open is gone (see `new`), and with it where
-    // you left it, unless it's kept.
-    if active.windows == 0
-        && here.space() != HOME
-        && let Ok(workspaces) = hypr.workspaces()
-        && !workspaces
-            .iter()
-            .any(|ws| name::locate(ws.id, &ws.name).space() == here.space())
-    {
-        forget_ended(here.space());
-    }
-    Ok(())
+    focus_with(hypr, target, key, no_warp)
 }
 
 /// A space's workspaces on a monitor.
@@ -519,11 +499,11 @@ fn restamp(store: &mut Store, order: &[String]) {
     }
 }
 
-/// `space close [space]`: closes every window of a space, the caller's or
-/// active one by default, which ends it. If you are in it, you go back to the
+/// `space close [space]`: closes a space and every window in it, the
+/// caller's or active one by default. If you are in it, you go back to the
 /// space you were in before, or `home`. Each app is asked, as `super+w` asks
-/// it, so it can still stop to save. With `tabs.style = "omarchy"` it is also
-/// the only way to end a space, an empty one included.
+/// it, so it can still stop to save: the space ends once they all have, and
+/// stays, with those still open, if one doesn't.
 pub fn close(target: Option<String>) -> Result<()> {
     let hypr = Hypr::from_env()?;
     let (rows, seen) = live::load_rows(Some(&hypr))?;
@@ -549,42 +529,61 @@ pub fn close(target: Option<String>) -> Result<()> {
 
     if live.active.as_deref() == Some(id.as_str()) {
         let last = Last::load(&paths::state_dir())?;
+        let spaces: BTreeSet<&str> = rows.iter().map(|r| r.id.as_str()).collect();
         let to = last
-            .latest_except(&id, |s| s == HOME || rows.iter().any(|r| r.id == s))
+            .latest_except(&id, |s| s == HOME || spaces.contains(s))
             .unwrap_or(HOME)
             .to_string();
         switch(&hypr, &to)?;
     }
-    if keeps_empty() {
-        end_kept(&id, live.spaces().contains(&id))?;
-    }
+    // Marked first, as this may be running in one of the windows: whoever
+    // reads the spaces next ends it once they're gone.
+    let set_closing = |closing: bool| -> Result<()> {
+        let mut store = Store::lock(&paths::state_dir())?;
+        if let Some(entry) = store.spaces.get_mut(&id) {
+            entry.closing = closing;
+        }
+        store.save()
+    };
+    set_closing(true)?;
     for address in &windows {
         hypr.dispatch(&hypr::close_window(address))?;
     }
+
+    if !closed(&hypr, &id)? {
+        set_closing(false)?;
+        println!("'{label}' stays open: some of its windows didn't close");
+        return Ok(());
+    }
+    live::load_rows(Some(&hypr))?;
     forget(&id);
     match windows.len() {
-        0 => println!("No windows open in '{label}'"),
-        1 => println!("Closed 1 window in '{label}'"),
-        n => println!("Closed {n} windows in '{label}'"),
+        0 => println!("Closed '{label}'"),
+        1 => println!("Closed '{label}' and its window"),
+        n => println!("Closed '{label}' and its {n} windows"),
     }
     Ok(())
 }
 
-/// Ends a space that is kept when it's empty. One Hyprland still has is only
-/// marked, as its windows are about to close and the watcher mustn't make it
-/// again meanwhile; it goes with its workspaces. One it has none of is gone
-/// at once.
-fn end_kept(id: &str, live: bool) -> Result<()> {
-    let mut store = Store::lock(&paths::state_dir())?;
-    if live {
-        if let Some(entry) = store.spaces.get_mut(id) {
-            entry.closing = state::now();
-            entry.kept = false;
+/// Whether Hyprland no longer has any of a space's workspaces, waiting a
+/// little for the windows asked to close to go.
+fn closed(hypr: &Hypr, id: &str) -> Result<bool> {
+    const WAIT: Duration = Duration::from_secs(2);
+    const STEP: Duration = Duration::from_millis(50);
+    let start = Instant::now();
+    loop {
+        let up = hypr
+            .workspaces()?
+            .iter()
+            .any(|ws| name::locate(ws.id, &ws.name).space() == id);
+        if !up {
+            return Ok(true);
         }
-    } else {
-        store.spaces.remove(id);
+        if start.elapsed() >= WAIT {
+            return Ok(false);
+        }
+        std::thread::sleep(STEP);
     }
-    store.save()
 }
 
 /// `space ls`: every space, the active one marked, with a window count.

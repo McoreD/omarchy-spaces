@@ -44,17 +44,19 @@ To replace them, set `tabsWidget` to a widget entry, written as in the bar's own
 - `"tabs": false` hides Spaces' own tabs (if `tabsWidget` is also set, `tabsWidget` still shows, with no fallback to Spaces' own tabs).
 - Until a widget loads, the slot shows Spaces' own unless `"tabs": false`.
 
-A widget in `tabsWidget` is an ordinary bar widget (`bar`, `moduleName`, `settings`), plus `maxWidth` (room before the clock) and `spaces`: `version` (now `1`; it goes up when a field changes or goes, so check it), `space` (`{ id, label, named, icon, folder, meta, status, terminals }`), `spaces` (all spaces in sidebar order, each `{ id, label, named, icon, folder, meta, status, active, windows, leftAt, terminals }`), `tabs` (`{ id, slot, label, named, status, active }`), `sidebarOpen` (on this screen), `renaming`, `renameText`, `renameSelected`, `goToTab(idOrNumber)`, `newTab()`, `renameTab(id)`, `reorderTab(id, position)`, `openTabMenu(id, x, y)` (window coordinates from `mapToItem(null, x, y)`), `toggleSidebar()`. Treat ids as opaque. These properties are assigned once the widget loads, so bind to them rather than marking them `required` or reading them in `Component.onCompleted`. Set `textFormat: Text.PlainText` on any `Text` showing tab or space names. A new or edited `.qml` file may need `omarchy restart shell` before it loads.
+A widget in `tabsWidget` is an ordinary bar widget (`bar`, `moduleName`, `settings`), plus `maxWidth` (room before the clock) and `spaces`: `version` (now `1`; it goes up when a field changes or goes, so check it), `space` (`{ id, label, named, icon, folder, meta, status, terminals }`; each terminal `{ address, tab, folder, program, label, title, status, statusChangedAt }`, the last in Unix ms, counted from when the shell started), `spaces` (all spaces in sidebar order, each `{ id, label, named, icon, folder, meta, status, active, windows, leftAt, terminals }`), `tabs` (`{ id, slot, label, named, status, active }`), `sidebarOpen` (on this screen), `renaming`, `renameText`, `renameSelected`, `goToSpace(id)`, `goToTab(idOrNumber)`, `goToWindow(address)`, `newSpace()`, `newTab()`, `renameSpace(id)`, `renameTab(id)`, `reorderSpace(id, position)`, `reorderTab(id, position)`, `openSpaceMenu(id, x, y)`, `openTabMenu(id, x, y)` (window coordinates from `mapToItem(null, x, y)`), `toggleSidebar()`, `search()`. Treat ids as opaque. These properties are assigned once the widget loads, so bind to them rather than marking them `required` or reading them in `Component.onCompleted`. Set `textFormat: Text.PlainText` on any `Text` showing tab or space names. A new or edited `.qml` file may need `omarchy restart shell` before it loads.
 
 ## Customizing the sidebar (`~/.config/omarchy/shell.json`)
 
-`sidebar` sets the sidebar: `width` (expanded width, default `200`) and `space.widgets`, a list of widgets shown on a line under each space's name, side by side, while the sidebar is expanded. Each entry takes the same forms as `tabsWidget` (a plugin's widget id, also listed in `plugins`; `{ "id": "my-widget", "type": "qml" }`; or `{ "source": "~/path/MyWidget.qml" }`), the rest of it being the widget's settings:
+`sidebar` sets the sidebar: `width` (expanded width, default `200`), `tooltips` (`false` stops the rail naming the space under the pointer), `widgets` (what it shows, top down; default `["header", "spaces", "search"]`) and `space.widgets` (widgets on a line under each space's name while expanded). `widgets` takes Spaces' own `"header"` (`title`), `"spaces"` (`newSpace: false`) and `"search"` (`placeholder`) and widgets of yours; any entry can set `height`, `weight` (the spaces have `1`), `minHeight` and `maxHeight` (up to `1` is a share of the sidebar's height). A widget of yours takes the same forms as `tabsWidget` (a plugin's widget id, also listed in `plugins`; `{ "id": "my-widget", "type": "qml" }`; or `{ "source": "~/path/MyWidget.qml" }`), the rest of it being its settings:
 
 ```json
-{ "id": "com.t4t5.spaces", "sidebar": { "width": 240, "space": { "widgets": [{ "id": "space-git", "type": "qml" }] } } }
+{ "id": "com.t4t5.spaces", "sidebar": { "width": 240, "widgets": ["header", "spaces", { "id": "my-agents", "type": "qml" }, "search"], "space": { "widgets": [{ "id": "space-git", "type": "qml" }] } } }
 ```
 
-A space widget is a QML item that gets, if it declares them (bind to them, don't mark them `required`): `space` (`{ id, label, named, icon, folder, meta, status, active, windows, leftAt, terminals }`), `settings`, `foreground`, `accent`, `statusColors` and `maxWidth` (the room on the line). It's made as wide as its `implicitWidth` or its share of the line, so elide to `width`; `visible: false` takes no room. It only shows: clicks and drags go to the row. It runs once per space per screen, so don't run commands from it: have a script keep the data in `space meta` and show `space.meta`. Example (a git branch per space): `~/.config/omarchy/plugins/com.t4t5.spaces/examples/space-git/`.
+A sidebar widget (`sidebar.widgets`) is a QML item that gets, if it declares them: `spaces` (as a tabs widget does), `sidebar` (`opened`, `expansion` from 0 on the rail to 1, `slot` the rail's icon column width, `visibleWidth`), `settings`, `foreground`, `accent`, `statusColors` and `maxHeight`. It sizes itself with `implicitHeight`; `visible: false` takes no room. It also shows on the rail, so draw something `slot` wide at the left edge there.
+
+A space widget (`sidebar.space.widgets`) is a QML item that gets, if it declares them (bind to them, don't mark them `required`): `space` (`{ id, label, named, icon, folder, meta, status, active, windows, leftAt, terminals }`), `settings`, `foreground`, `accent`, `statusColors` and `maxWidth` (the room on the line). It's made as wide as its `implicitWidth` or its share of the line, so elide to `width`; `visible: false` takes no room. It only shows: clicks and drags go to the row. It runs once per space per screen, so don't run commands from it: have a script keep the data in `space meta` and show `space.meta`. Example (a git branch per space): `~/.config/omarchy/plugins/com.t4t5.spaces/examples/space-git/`.
 
 ## Configuration (`~/.config/omarchy-spaces/config.toml`)
 
@@ -62,7 +64,7 @@ Create this file with only the keys you want to override (changes apply immediat
 
 ```toml
 [terminal]
-# wrapper = ["space", "rex", "shell"] # a command your shell runs through in new terminals (for Rex, also `systemctl --user enable --now space-rex`)
+# wrapper = ["space", "rex", "shell"] # a command your shell runs through in new terminals (for Rex, also `systemctl --user enable --now space-rex`; full setup: `~/.config/omarchy/plugins/com.t4t5.spaces/docs/guide/rex.md`)
 
 [restore]
 auto = true       # reopen spaces after logout/reboot
@@ -94,7 +96,7 @@ end
 ```
 
 Available helpers on `require("hypr.omarchy-spaces")`:
-- **Spaces**: `toggle_sidebar()`, `toggle_rail()`, `find_space()`, `find_window()`, `new_space()`, `next_space()`, `prev_space()`, `go_to_space(n)`, `rename_space()`.
+- **Spaces**: `toggle_sidebar()`, `toggle_rail()`, `find_space()`, `find_window()`, `new_space()`, `close_space()`, `next_space()`, `prev_space()`, `go_to_space(n)`, `rename_space()`.
 - **Tabs**: `bind_tab_keys()`, `new_tab()`, `go_to_tab(n)`, `next_tab()`, `prev_tab()`, `rename_tab()`, `send_tab([target])`.
 - **Windows**: `terminal()`, `move_window_to_tab(n[, follow])`, `send_window([target[, follow]])`.
 

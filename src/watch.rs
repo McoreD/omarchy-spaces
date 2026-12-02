@@ -24,7 +24,7 @@
 //! prints, and when its binary has been replaced (`cargo install`), so that
 //! whatever started it can start it again: the plugin restarts it.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::Path;
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -40,7 +40,7 @@ use crate::paths;
 use crate::restore;
 use crate::session;
 use crate::spaces::Store;
-use crate::state::Last;
+use crate::state::{self, Last};
 use crate::{events, kitty, sound, status, terminal, view};
 
 /// How often the active space's terminals' shells are read.
@@ -101,6 +101,8 @@ pub fn watch(sounds: bool) -> Result<()> {
     let mut seen: HashMap<String, u64> = HashMap::new();
     // What each agent was last doing, to ring on a change.
     let mut words: HashMap<String, String> = HashMap::new();
+    // When each window's effective status last changed (Unix ms).
+    let mut status_since: HashMap<String, (status::Status, u64)> = HashMap::new();
     let mut seeded = false;
     let mut turns = status::Turns::default();
     // `None` until the config can be read.
@@ -110,9 +112,6 @@ pub fn watch(sounds: bool) -> Result<()> {
     let mut style = config::tab_style();
     let mut focused = hypr.active_window_address()?;
     let mut read_all = true;
-    // Set when the style went back to a browser's: the spaces kept empty end
-    // with this reading, and where they were left is forgotten with them.
-    let mut ended_kept = false;
     let mut restore_wait = RestoreWait::new(&state_dir, Instant::now());
     let mut was_restoring = false;
     let mut slow_at = Instant::now();
@@ -219,7 +218,6 @@ pub fn watch(sounds: bool) -> Result<()> {
             if style != now {
                 if style == TabStyle::Omarchy {
                     renumber_in_background();
-                    ended_kept = true;
                 }
                 style = now;
                 refresh(&hypr, &mut snapshot);
@@ -289,10 +287,11 @@ pub fn watch(sounds: bool) -> Result<()> {
         seen.retain(|key, _| live_keys.contains(key));
         words.retain(|key, _| live_keys.contains(key));
         live.set_statuses(|agent| seen.get(&agent.process) == Some(&agent.turn));
+        let status_changed = update_status_since(&mut status_since, &live.statuses, state::now());
 
         let mut store = Store::lock(&state_dir)?;
-        // Another command changed the spaces, perhaps adding one that the
-        // snapshot is too old to have, which it would then prune.
+        // Another command changed the spaces, perhaps naming a tab that the
+        // snapshot is too old to have, whose name it would then drop.
         if store.spaces != known {
             known = std::mem::take(&mut store.spaces);
             drop(store);
@@ -300,30 +299,9 @@ pub fn watch(sounds: bool) -> Result<()> {
             read_all = true;
             continue;
         }
-        let before: BTreeSet<String> = if ended_kept {
-            store.spaces.keys().cloned().collect()
-        } else {
-            BTreeSet::new()
-        };
         let rows = live::rows(&mut store, Some(&live), &last);
         if let Err(e) = store.save() {
             eprintln!("space: warning: {e:#}");
-        }
-        if ended_kept {
-            ended_kept = false;
-            let gone: Vec<&String> = before
-                .iter()
-                .filter(|id| !store.spaces.contains_key(*id))
-                .collect();
-            if !gone.is_empty()
-                && let Err(e) = Last::update(&state_dir, |visits| {
-                    for id in &gone {
-                        visits.remove(id);
-                    }
-                })
-            {
-                eprintln!("space: warning: {e:#}");
-            }
         }
         known = store.saved().clone();
         let session = restore::session_of(
@@ -351,7 +329,7 @@ pub fn watch(sounds: bool) -> Result<()> {
         if let Some(hub) = &hub {
             hub.publish(events::State::of(&snapshot, &live, &rows, restoring));
         }
-        let json = serde_json::to_string(&view::state(&snapshot, &live, &rows))?;
+        let json = serde_json::to_string(&view::state(&snapshot, &live, &rows, &status_changed))?;
         if json != printed {
             // Nobody reading any more: done.
             if writeln!(out, "{json}").and_then(|()| out.flush()).is_err() {
@@ -382,6 +360,7 @@ pub fn watch(sounds: bool) -> Result<()> {
             match message {
                 Message::Hyprland(event) => {
                     changed = changed.max(Change::of(&event));
+                    follow_title(&event, &mut snapshot);
                     let before = focused.clone();
                     follow(&event, &mut focused);
                     if focused != before {
@@ -454,6 +433,51 @@ fn follow(event: &str, focused: &mut Option<String>) {
         let data = data.trim().trim_start_matches("0x");
         *focused = (!data.is_empty() && data != ",").then(|| format!("0x{data}"));
     }
+}
+
+/// Updates a window's live title in place from Hyprland's `windowtitlev2` event
+/// (`<addr>,<title>`), so titles stay current without a full clients read.
+fn follow_title(event: &str, snapshot: &mut live::Snapshot) {
+    let Some(("windowtitlev2", data)) = event.split_once(">>") else {
+        return;
+    };
+    let Some((raw_addr, title)) = data.split_once(',') else {
+        return;
+    };
+    let addr = raw_addr.trim().trim_start_matches("0x");
+    if addr.is_empty() {
+        return;
+    }
+    let full = format!("0x{addr}");
+    if let Some(window) = snapshot
+        .space_windows
+        .iter_mut()
+        .find(|w| w.address == full)
+    {
+        window.title = title.to_string();
+    }
+}
+
+/// Records the Unix ms timestamp when each window entered its current status
+/// and returns a flat `address -> status_changed_at` map for `view::state`.
+fn update_status_since(
+    since: &mut HashMap<String, (status::Status, u64)>,
+    statuses: &HashMap<String, status::Status>,
+    now_ms: u64,
+) -> HashMap<String, u64> {
+    since.retain(|addr, _| statuses.contains_key(addr));
+    for (addr, &status) in statuses {
+        match since.get(addr) {
+            Some((prev, _)) if *prev == status => {}
+            _ => {
+                since.insert(addr.clone(), (status, now_ms));
+            }
+        }
+    }
+    since
+        .iter()
+        .map(|(addr, &(_, at))| (addr.clone(), at))
+        .collect()
 }
 
 /// Tracks whether a restore is running or about to start right after login.
@@ -587,6 +611,55 @@ mod tests {
         assert_eq!(focused.as_deref(), Some("0x55a4"));
         follow("activewindowv2>>", &mut focused);
         assert_eq!(focused, None);
+    }
+
+    #[test]
+    fn tracks_when_each_window_status_changed() {
+        let mut since = HashMap::new();
+        let mut statuses = HashMap::from([("0x1".into(), status::Status::Working)]);
+        assert_eq!(
+            update_status_since(&mut since, &statuses, 1000).get("0x1"),
+            Some(&1000)
+        );
+        // Same status keeps its original timestamp.
+        assert_eq!(
+            update_status_since(&mut since, &statuses, 2000).get("0x1"),
+            Some(&1000)
+        );
+        // Status change updates the timestamp.
+        statuses.insert("0x1".into(), status::Status::Waiting);
+        assert_eq!(
+            update_status_since(&mut since, &statuses, 3000).get("0x1"),
+            Some(&3000)
+        );
+        // Cleared status is pruned.
+        statuses.clear();
+        assert!(update_status_since(&mut since, &statuses, 4000).is_empty());
+        assert!(since.is_empty());
+    }
+
+    #[test]
+    fn follows_window_title_updates_in_place() {
+        let mut snapshot = live::Snapshot::default();
+        snapshot.space_windows.push(live::SpaceWindow {
+            address: "0x55a4".into(),
+            place: terminal::Place {
+                pid: 1,
+                nth: 0,
+                of: 1,
+            },
+            space: "s1".into(),
+            tab: Some(1),
+            class: "kitty".into(),
+            title: "old".into(),
+            rect: Default::default(),
+            floating: false,
+            fullscreen: 0,
+            grouped: vec![],
+            focus: 0,
+        });
+        follow_title("windowtitlev2>>55a4,fix, commas too", &mut snapshot);
+        assert_eq!(snapshot.space_windows[0].title, "fix, commas too");
     }
 
     #[test]

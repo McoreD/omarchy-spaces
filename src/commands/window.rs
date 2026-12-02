@@ -8,7 +8,7 @@ use serde::Serialize;
 use space_session::Handle;
 
 use super::space::{landing_tab, neighbour};
-use super::{SpaceTarget, forget_ended, hold_tabs, keeps_empty, remember, selector, take_turn};
+use super::{SpaceTarget, forget, hold_tabs, remember, selector, take_turn};
 use crate::hypr::{self, Hypr};
 use crate::list;
 use crate::live;
@@ -161,11 +161,10 @@ pub fn send_window(target: SpaceTarget, silent: bool, window: Option<&str>) -> R
         return Ok(());
     }
     // Where you left the space, unless that was its last window and it's
-    // gone (a kept space isn't).
+    // gone.
     if let Some(left_at) = here.key() {
         let left = here.space();
         let still_there = left == HOME
-            || keeps_empty()
             || hypr.workspaces()?.iter().any(|ws| {
                 ws.windows > 0
                     && matches!(name::locate(ws.id, &ws.name),
@@ -174,7 +173,7 @@ pub fn send_window(target: SpaceTarget, silent: bool, window: Option<&str>) -> R
         if still_there {
             remember(left, left_at);
         } else {
-            forget_ended(left);
+            forget(left);
         }
     }
     Ok(())

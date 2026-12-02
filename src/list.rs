@@ -59,9 +59,6 @@ pub(crate) struct Space {
     /// What most needs you among the agents in its windows, if any is
     /// working, done or waiting.
     pub status: Option<Status>,
-    /// Whether it stays when its last window closes, until you close it
-    /// (`tabs.style = "omarchy"`).
-    pub kept: bool,
     /// When it was last left, in Unix milliseconds, or `null` if never.
     pub left_at: Option<u64>,
     /// Its tabs, monitor by monitor, in the order they show. `null` when
@@ -153,7 +150,6 @@ fn space(row: &Row, hyprland: Option<(&Snapshot, &Live)>) -> Space {
         active: row.active,
         windows: hyprland.map(|(snapshot, live)| windows_of(row, snapshot, live)),
         status: row.status,
-        kept: row.kept,
         left_at: (row.left_at > 0).then_some(row.left_at),
         tabs: hyprland.map(|(snapshot, live)| tabs_of(row, snapshot, live)),
     }

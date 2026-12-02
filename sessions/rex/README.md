@@ -10,6 +10,8 @@ Rex personal server companion for [Omarchy Spaces](../../README.md).
 
 ## Turn it on
 
+This needs a Rex server running on this computer. [The Rex guide](../../docs/guide/rex.md) walks through the whole setup, from installing Rex and pairing your phone over Tailscale to these two steps.
+
 1. Add this to `~/.config/omarchy-spaces/config.toml`, keeping your normal `space` keybindings (`Super+Enter`, `Super+N`, `Super+T`) and the bar and sidebar `+` buttons as they are:
 
    ```toml
@@ -25,7 +27,7 @@ Rex personal server companion for [Omarchy Spaces](../../README.md).
 
 Every terminal Spaces opens then runs in a Rex block in its space's Rex session, with splits on a tab sharing a Rex window. If Rex is offline, you get your `$SHELL`. For a plain local terminal anyway, run `space terminal --exec -- "$SHELL"`.
 
-The daemon keeps the two in step: blocks opened in Rex show up in their space (`--adopt-new-spaces` also opens a space for a Rex session from another device), renames and moves go both ways, and closing a window with `Super+W` closes its block, unless Hyprland or your session was ending. A window on the scratchpad keeps its block.
+The daemon keeps the two in step: blocks opened in Rex show up in their space (`--adopt-new-spaces` also opens a space for a Rex session from another device), renames and moves go both ways, and closing a window with `Super+W` closes its block, unless Hyprland or your session was ending. A window on the scratchpad keeps its block. A space's Rex session lasts as long as the space: closing its last window leaves the session open, empty, as the space stays, and a new terminal there opens in it again. Closing the space closes its session, and ending the session in Rex closes the space, unless it holds other windows, such as a browser: they stay, and a new terminal there starts a new session.
 
 To turn it off, take `[terminal] wrapper` out again and run `systemctl --user disable --now space-rex`.
 

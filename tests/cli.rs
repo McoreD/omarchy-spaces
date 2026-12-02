@@ -1388,7 +1388,7 @@ fn send_next_and_prev_and_home() {
 }
 
 #[test]
-fn sending_a_spaces_last_window_away_ends_it() {
+fn sending_a_spaces_last_window_away_leaves_it_empty() {
     let env = Env::new();
     env.add_terminal("s1:1", &env.dir("ren"));
     env.add_terminal("s2:1", &env.dir("mail"));
@@ -1402,15 +1402,13 @@ fn sending_a_spaces_last_window_away_ends_it() {
     assert_eq!(env.active(), "s2:2");
     env.ok(&["tab", "go", "1"]);
 
-    // Following: mail is gone, and so is where you left it.
+    // Following: mail stays, empty, but where you left it is gone.
     env.ok(&["window", "send", "ren"]);
     assert_eq!(env.active(), "s1:1");
-    let labels: Vec<String> = env
-        .ls_json()
-        .iter()
-        .map(|r| r["label"].as_str().unwrap().to_string())
-        .collect();
-    assert_eq!(labels, ["home", "ren"]);
+    let rows = env.ls_json();
+    let labels: Vec<&str> = rows.iter().map(|r| r["label"].as_str().unwrap()).collect();
+    assert_eq!(labels, ["home", "ren", "mail"]);
+    assert_eq!(rows[2]["windows"], json!([]));
     let visits = fs::read_to_string(env.state().join("last")).unwrap();
     assert!(!visits.contains("s2\t"), "{visits}");
 }
@@ -1666,8 +1664,8 @@ fn restored_spaces_keep_their_ids_and_new_ones_get_their_own() {
     let env = Env::new();
     let (notes, mail) = (env.dir("notes"), env.dir("mail"));
     fs::create_dir_all(env.state()).unwrap();
-    // As a restart leaves them, with a space ended since: the sidebar's order
-    // isn't the ids', and nothing has pruned the entries.
+    // As a restart leaves them: the sidebar's order isn't the ids', and `s4`
+    // was empty, with nothing to restore.
     let entries = json!({ "version": 1, "next": 5, "spaces": {
         "s1": { "name": "Taxes", "icon": "T", "order": 20 },
         "s3": { "order": 10 },
@@ -1688,18 +1686,24 @@ fn restored_spaces_keep_their_ids_and_new_ones_get_their_own() {
         rows.map(|r| (r["id"].clone(), r["named"].clone()))
             .collect()
     };
+    // In the order they had, the empty one too.
     assert_eq!(
         spaces(&env),
-        [(json!("s3"), json!(false)), (json!("s1"), json!(true))]
+        [
+            (json!("s3"), json!(false)),
+            (json!("s1"), json!(true)),
+            (json!("s4"), json!(true))
+        ]
     );
 
     // Not `s2`, which some space once was, nor `s4`.
     env.ok(&["new", notes.to_str().unwrap()]);
     let rows = spaces(&env);
-    assert_eq!(rows[2], (json!("s5"), json!(false)));
+    assert_eq!(rows[3], (json!("s5"), json!(false)));
     env.close_window(&env.newest_window());
+    env.ok(&["close", "s5"]);
     env.ok(&["new", notes.to_str().unwrap()]);
-    assert_eq!(spaces(&env)[2].0, "s6");
+    assert_eq!(spaces(&env)[3].0, "s6");
 }
 
 #[test]
@@ -2202,7 +2206,7 @@ fn next_with_only_home_stays_put() {
 }
 
 #[test]
-fn spaces_end_with_their_windows_and_keep_the_order_they_were_made_in() {
+fn spaces_stay_until_closed_and_keep_the_order_they_were_made_in() {
     let env = Env::new();
     env.ok(&["new"]);
     let first = env.newest_window();
@@ -2217,7 +2221,12 @@ fn spaces_end_with_their_windows_and_keep_the_order_they_were_made_in() {
     };
     assert_eq!(labels(&env), ["home", "zebra", "apple"]);
 
+    // Its last window closing leaves it, empty, as it was.
     env.close_window(&first);
+    assert_eq!(labels(&env), ["home", "zebra", "apple"]);
+    assert_eq!(env.ls_json()[1]["windows"], json!([]));
+
+    env.ok(&["close", "zebra"]);
     assert_eq!(labels(&env), ["home", "apple"]);
     let store = fs::read_to_string(env.state().join("spaces.json")).unwrap();
     assert!(!store.contains("\"s1\""), "{store}");
@@ -2238,18 +2247,35 @@ fn close_closes_the_spaces_windows_and_leaves_it() {
     env.ok(&["go", "ren"]);
     env.ok(&["tab", "go", "2"]);
 
-    assert_eq!(env.ok(&["close"]), "Closed 2 windows in 'ren'\n");
+    assert_eq!(env.ok(&["close"]), "Closed 'ren' and its 2 windows\n");
     assert_eq!(env.windows(), ["1", "s1:1"]);
     assert_eq!(env.active(), "s1:1", "back to the space before");
 
-    assert_eq!(env.ok(&["close", "tax"]), "Closed 1 window in 'tax'\n");
+    assert_eq!(env.ok(&["close", "tax"]), "Closed 'tax' and its window\n");
     assert_eq!(env.windows(), ["1"]);
     assert_eq!(env.active(), "1", "then home");
+    assert_eq!(env.ls_json().len(), 1, "both gone");
 
     let err = env.fails(&["close", "home"]);
     assert!(err.contains("one by one"), "{err}");
     let err = env.fails(&["close", "nope"]);
     assert!(err.contains("no space called 'nope'"), "{err}");
+}
+
+#[test]
+fn a_space_being_closed_ends_once_its_windows_have() {
+    let env = Env::new();
+    env.add_window("s1:1");
+    fs::create_dir_all(env.state()).unwrap();
+    // As `space close` leaves them when it's closed along with its space,
+    // before the windows have gone.
+    let entries = json!({ "version": 1, "next": 3, "spaces": {
+        "s1": { "order": 10, "closing": true },
+        "s2": { "order": 20, "closing": true } } });
+    fs::write(env.state().join("spaces.json"), entries.to_string()).unwrap();
+
+    let ids: Vec<Value> = env.ls_json()[1..].iter().map(|r| r["id"].clone()).collect();
+    assert_eq!(ids, [json!("s1")], "s1 still has a window");
 }
 
 #[test]
@@ -2279,11 +2305,13 @@ fn tab_send_renames_a_tab_into_another_space_and_goes_there() {
     env.ok(&["go", "ren"]);
     assert_eq!(env.active(), "s1:1");
 
-    // Another tab than the one you're on, and ren's only one: it ends.
+    // Another tab than the one you're on, and ren's only one: ren stays,
+    // empty.
     env.ok(&["go", "mail"]);
     env.ok(&["tab", "send", "s1:1", "s2"]);
     assert_eq!(env.active(), "s2:3");
-    assert_eq!(env.ls_json().len(), 2);
+    assert_eq!(env.ls_json().len(), 3);
+    assert_eq!(env.ls_json()[1]["windows"], json!([]));
     let visits = fs::read_to_string(env.state().join("last")).unwrap();
     assert!(!visits.contains("s1\t"), "{visits}");
 
@@ -2455,11 +2483,11 @@ fn tab_close_closes_a_tabs_windows_and_moves_on_to_another() {
     );
     assert_eq!(env.active(), "s1:4");
 
-    // Its only tab: the space ends.
+    // Its only tab: you stay on it, empty, as the space stays.
     env.ok(&["tab", "close", "s1:4"]);
     assert_eq!(env.windows(), ["1"]);
-    assert_eq!(env.active(), "1");
-    assert_eq!(env.ls_json().len(), 1);
+    assert_eq!(env.active(), "s1:4");
+    assert_eq!(env.ls_json().len(), 2);
 }
 
 #[test]
@@ -4716,6 +4744,7 @@ fn watch_exposes_folder_meta_and_terminals_for_widgets() {
     let env = Env::new();
     let app = env.dir("app");
     let w1 = env.add_terminal("s1:1", &app);
+    env.title_window(&w1, "kitty", "Claude Code — fix sidebar");
     env.set_active("s1:1");
     env.ok(&[
         "meta",
@@ -4742,7 +4771,9 @@ fn watch_exposes_folder_meta_and_terminals_for_widgets() {
     assert_eq!(s1["terminals"][0]["address"], w1);
     assert_eq!(s1["terminals"][0]["tab"], "s1:1");
     assert_eq!(s1["terminals"][0]["folder"], app.to_str().unwrap());
+    assert_eq!(s1["terminals"][0]["title"], "Claude Code — fix sidebar");
     assert_eq!(s1["terminals"][0]["status"], "working");
+    assert!(s1["terminals"][0]["status_changed_at"].as_u64().unwrap() > 0);
     drop(watch);
 }
 
@@ -4945,50 +4976,6 @@ fn window_go_does_nothing_for_a_window_that_is_gone() {
     assert!(env.dispatched().is_empty());
     // Not an address at all.
     env.fails(&["window", "go", "nope"]);
-}
-
-#[test]
-fn an_empty_space_lasts_while_you_are_on_it_and_ends_when_you_leave() {
-    let env = Env::new();
-    let dir = env.dir("Projects/ren");
-    let arg = dir.to_str().unwrap();
-    env.add_terminal("s19:1", &env.dir("Projects/other"));
-    env.set_active("s19:1");
-
-    env.write_config("[new_space]\ncommand = \"\"\n");
-    env.ok(&["new", arg]);
-    assert_eq!(env.active(), "s1:1");
-    assert!(env.windows().iter().all(|w| w != "s1:1"), "nothing opened");
-    let launched = env.dispatched();
-    assert!(
-        launched.iter().all(|d| !d.starts_with("hl.dsp.exec_cmd(")),
-        "{launched:?}"
-    );
-
-    // It is a space, named after its folder, with no windows.
-    let rows = env.ls_json();
-    let ids: Vec<&Value> = rows.iter().map(|r| &r["id"]).collect();
-    assert_eq!(ids, ["home", "s1", "s19"]);
-    assert_eq!(rows[1]["label"], "ren");
-    assert_eq!(rows[1]["active"], true);
-    assert_eq!(rows[1]["windows"].as_array().unwrap().len(), 0);
-
-    // What Hyprland runs as workspaces come and go doesn't end it, nor does
-    // opening something in it, in its folder.
-    env.ok(&["renumber"]);
-    assert_eq!(env.ls_json().len(), 3);
-    assert_eq!(env.active(), "s1:1");
-    env.ok(&["terminal"]);
-    assert_eq!(env.launched(1), [dir.display().to_string()]);
-
-    // Leaving it empty ends it.
-    env.ok(&["go", "s19"]);
-    assert_eq!(env.active(), "s19:1");
-    let rows = env.ls_json();
-    let ids: Vec<&Value> = rows.iter().map(|r| &r["id"]).collect();
-    assert_eq!(ids, ["home", "s19"]);
-    let last = fs::read_to_string(env.state().join("last")).unwrap_or_default();
-    assert!(!last.contains("s1\t") && !last.contains("\"s1\""), "{last}");
 }
 
 const OMARCHY_TABS: &str = "[tabs]\nstyle = \"omarchy\"\n";
@@ -5825,183 +5812,6 @@ exit 0
     );
 }
 
-/// A kept space: ren, named "Work", with an icon and metadata, whose last
-/// window (on tab 3) was closed, and left for mail. Returns mail's window.
-fn keeps_ren_empty(env: &Env) -> String {
-    env.add_window("1");
-    let first = env.add_terminal("s1:1", &env.dir("ren"));
-    let third = env.add_window("s1:3");
-    let mail = env.add_terminal("s2:1", &env.dir("mail"));
-    env.ok(&["go", "s1"]);
-    env.ok(&["rename", "s1", "Work"]);
-    env.ok(&["icon", "s1", "w"]);
-    env.ok(&["meta", "set", "-s", "s1", "branch", "feat/x"]);
-    env.ok(&["tab", "go", "3"]);
-    env.ok(&["go", "s2"]);
-    env.close_window(&first);
-    env.close_window(&third);
-    mail
-}
-
-#[test]
-fn the_omarchy_tab_style_keeps_an_empty_space_until_it_is_closed() {
-    let env = Env::new();
-    env.write_config(OMARCHY_TABS);
-    let order_of = |env: &Env| {
-        let rows = env.ls_json();
-        rows.iter().position(|r| r["id"] == "s1")
-    };
-    keeps_ren_empty(&env);
-
-    // Its last window closed and it was left: it is still a space, shown empty.
-    let rows = env.ls_json();
-    let ids: Vec<&Value> = rows.iter().map(|r| &r["id"]).collect();
-    assert_eq!(ids, ["home", "s1", "s2"]);
-    assert_eq!(rows[1]["label"], "Work");
-    assert_eq!(rows[1]["icon"], "w");
-    assert_eq!(rows[1]["meta"]["branch"], "feat/x");
-    assert_eq!(rows[1]["windows"].as_array().unwrap().len(), 0);
-    assert_eq!(rows[1]["kept"], true);
-    assert_eq!(rows[1]["tabs"], json!([]));
-    assert_eq!(rows[0]["kept"], false, "home is not a kept space");
-    assert!(!env.workspace_names().contains(&"s1:3".to_string()));
-
-    // Every command that reads the spaces keeps it, and `renumber` too.
-    env.ok(&["renumber"]);
-    assert_eq!(order_of(&env), Some(1));
-
-    // Going to it lands on the tab it was left on, empty.
-    env.ok(&["go", "Work"]);
-    assert_eq!(env.active(), "s1:3");
-    let rows = env.ls_json();
-    assert_eq!(rows[1]["active"], true);
-    assert_eq!(rows[1]["windows"].as_array().unwrap().len(), 0);
-
-    // Opening something in it works, and so does sending a window there.
-    let dir = env.dir("ren");
-    env.ok(&["terminal"]);
-    assert_eq!(env.launched(1), [dir.display().to_string()]);
-    env.ok(&["go", "s2"]);
-    assert_eq!(order_of(&env), Some(1), "left empty again, still there");
-    env.ok(&["go", "home"]);
-    let moved = env.add_window("1");
-    env.ok(&["window", "send", "s1", "--window", &moved]);
-    assert_eq!(env.window_place(&moved), "s1:3");
-    env.close_window(&moved);
-    env.ok(&["go", "home"]);
-
-    // Only closing ends it, on an empty space too, with no workspace.
-    assert!(!env.workspace_names().iter().any(|n| n.starts_with("s1:")));
-    assert_eq!(env.ok(&["close", "Work"]), "No windows open in 'Work'\n");
-    let ids: Vec<Value> = env.ls_json().iter().map(|r| r["id"].clone()).collect();
-    assert_eq!(ids, ["home", "s2"]);
-    let state = fs::read_to_string(env.state().join("spaces.json")).unwrap();
-    assert!(!state.contains("\"s1\""), "{state}");
-}
-
-#[test]
-fn the_omarchy_tab_style_closes_an_empty_space_you_are_in_and_never_reuses_its_id() {
-    let env = Env::new();
-    env.write_config(&format!("{OMARCHY_TABS}[new_space]\ncommand = \"\"\n"));
-    env.add_window("1");
-    env.add_terminal("s1:1", &env.dir("ren"));
-    env.ok(&["go", "s1"]);
-    // Opened empty, from home, with `command = ""`: kept once you leave it.
-    env.set_active("1");
-    env.ok(&["new"]);
-    assert_eq!(env.active(), "s2:1");
-    env.ok(&["go", "home"]);
-    env.ok(&["new", &env.dir("mail").display().to_string()]);
-    assert_eq!(env.active(), "s3:1");
-    env.ok(&["go", "home"]);
-    assert_eq!(env.active(), "1");
-    let ids: Vec<Value> = env.ls_json().iter().map(|r| r["id"].clone()).collect();
-    assert_eq!(ids, ["home", "s1", "s2", "s3"]);
-
-    env.ok(&["go", "s2"]);
-    // Closed from inside: back to the space before, and gone.
-    assert_eq!(env.ok(&["close"]), "No windows open in '~'\n");
-    assert_eq!(env.active(), "1");
-    let ids: Vec<Value> = env.ls_json().iter().map(|r| r["id"].clone()).collect();
-    assert_eq!(ids, ["home", "s1", "s3"]);
-
-    // Its id is nobody else's.
-    env.ok(&["new"]);
-    let ids: Vec<Value> = env.ls_json().iter().map(|r| r["id"].clone()).collect();
-    assert_eq!(ids, ["home", "s1", "s3", "s4"]);
-}
-
-#[test]
-fn the_omarchy_tab_style_leaves_the_space_when_its_only_tab_is_closed() {
-    let env = Env::new();
-    env.write_config(OMARCHY_TABS);
-    env.add_window("1");
-    env.add_terminal("s2:1", &env.dir("mail"));
-    env.add_terminal("s1:2", &env.dir("ren"));
-    env.ok(&["go", "s2"]);
-    env.ok(&["go", "s1"]);
-    assert_eq!(env.ok(&["tab", "close"]), "Closed 1 window on tab 2\n");
-    assert_eq!(
-        env.active(),
-        "s2:1",
-        "moves on, as it does with browser tabs"
-    );
-    let rows = env.ls_json();
-    let ids: Vec<&Value> = rows.iter().map(|r| &r["id"]).collect();
-    assert_eq!(ids, ["home", "s1", "s2"], "but the space stays");
-    assert_eq!(rows[1]["windows"].as_array().unwrap().len(), 0);
-    env.ok(&["go", "s1"]);
-    assert_eq!(env.active(), "s1:2", "on the tab it was left on");
-}
-
-#[test]
-fn the_browser_tab_style_still_ends_an_empty_space() {
-    let env = Env::new();
-    env.add_window("1");
-    keeps_ren_empty(&env);
-    let rows = env.ls_json();
-    let ids: Vec<&Value> = rows.iter().map(|r| &r["id"]).collect();
-    assert_eq!(ids, ["home", "s2"]);
-    assert!(rows.iter().all(|r| r["kept"] == false));
-}
-
-#[test]
-fn going_back_to_the_browser_tab_style_ends_the_empty_spaces_cleanly() {
-    let env = Env::new();
-    env.write_config(OMARCHY_TABS);
-    keeps_ren_empty(&env);
-    assert_eq!(env.ls_json().len(), 3);
-
-    env.write_config("[tabs]\nstyle = \"browser\"\n");
-    let ids: Vec<Value> = env.ls_json().iter().map(|r| r["id"].clone()).collect();
-    assert_eq!(ids, ["home", "s2"]);
-    let state = fs::read_to_string(env.state().join("spaces.json")).unwrap();
-    assert!(!state.contains("\"s1\""), "{state}");
-    assert!(!state.contains("closing"), "{state}");
-}
-
-#[test]
-fn a_kept_space_shows_empty_on_the_watch_line_and_survives_a_watch_restart() {
-    let env = Env::new();
-    env.write_config(OMARCHY_TABS);
-    keeps_ren_empty(&env);
-    let watch = Watch::start(&env);
-    watch.joined(&env);
-    let state = watch.settled(Duration::from_millis(400));
-    let spaces = state["spaces"].as_array().unwrap();
-    let ids: Vec<&Value> = spaces.iter().map(|s| &s["id"]).collect();
-    assert_eq!(ids, ["home", "s1", "s2"]);
-    assert_eq!(spaces[1]["kept"], true);
-    assert_eq!(spaces[1]["windows"], 0);
-    assert_eq!(spaces[1]["label"], "Work");
-    assert!(spaces[0].get("kept").is_none(), "left out when not kept");
-    drop(watch);
-
-    // Another process, as after a restart of the shell or the watch.
-    let ids: Vec<Value> = env.ls_json().iter().map(|r| r["id"].clone()).collect();
-    assert_eq!(ids, ["home", "s1", "s2"]);
-}
-
 #[test]
 fn the_omarchy_tab_style_keeps_empty_spaces_across_a_restart_in_their_place() {
     let env = Env::new();
@@ -6042,130 +5852,6 @@ fn the_omarchy_tab_style_keeps_empty_spaces_across_a_restart_in_their_place() {
     env.ok(&["new", notes.to_str().unwrap()]);
     let ids: Vec<Value> = env.ls_json().iter().map(|r| r["id"].clone()).collect();
     assert_eq!(ids, ["home", "s3", "s4", "s1", "s5"]);
-}
-
-fn backups(env: &Env) -> Vec<PathBuf> {
-    fs::read_dir(env.state())
-        .unwrap()
-        .flatten()
-        .map(|f| f.path())
-        .filter(|p| p.to_string_lossy().contains("spaces.json.bak-"))
-        .collect()
-}
-
-#[test]
-fn a_config_that_says_nothing_of_the_style_never_ends_kept_spaces() {
-    for (what, text) in [
-        ("empty", Some("")),
-        (
-            "cut after [tabs]",
-            Some("[new_space]\ncommand = \"\"\n\n[tabs]\n"),
-        ),
-        ("no style", Some("[sounds]\nenabled = true\n")),
-        ("missing", None),
-    ] {
-        let env = Env::new();
-        env.write_config(OMARCHY_TABS);
-        keeps_ren_empty(&env);
-        assert_eq!(env.ls_json()[1]["label"], "Work");
-        let path = env.home().join(".config/omarchy-spaces/config.toml");
-        match text {
-            Some(t) => fs::write(&path, t).unwrap(),
-            None => fs::remove_file(&path).unwrap(),
-        }
-        // Read as a browser's, but nobody chose it: not listed, not forgotten.
-        let ids: Vec<Value> = env.ls_json().iter().map(|r| r["id"].clone()).collect();
-        assert_eq!(ids, ["home", "s2"], "{what}");
-        env.ok(&["renumber"]);
-        assert!(backups(&env).is_empty(), "{what}: nothing was dropped");
-        env.write_config(OMARCHY_TABS);
-        let rows = env.ls_json();
-        let ids: Vec<&Value> = rows.iter().map(|r| &r["id"]).collect();
-        assert_eq!(ids, ["home", "s1", "s2"], "{what}: back, as it was");
-        assert_eq!(rows[1]["label"], "Work", "{what}");
-        assert_eq!(rows[1]["meta"]["branch"], "feat/x", "{what}");
-    }
-}
-
-#[test]
-fn choosing_the_browser_style_ends_kept_spaces_after_backing_spaces_json_up() {
-    // By hand, as `space-settings set` and `unset` do (fork/settings).
-    let env = Env::new();
-    env.write_config(OMARCHY_TABS);
-    keeps_ren_empty(&env);
-    env.ls_json();
-    let before = fs::read_to_string(env.state().join("spaces.json")).unwrap();
-    assert!(backups(&env).is_empty());
-    env.write_config("[tabs]\nstyle = \"browser\"\n");
-    let ids: Vec<Value> = env.ls_json().iter().map(|r| r["id"].clone()).collect();
-    assert_eq!(ids, ["home", "s2"]);
-    let copies = backups(&env);
-    assert_eq!(copies.len(), 1);
-    assert_eq!(fs::read_to_string(&copies[0]).unwrap(), before);
-    let state = fs::read_to_string(env.state().join("spaces.json")).unwrap();
-    assert!(
-        !state.contains("\"s1\"") && !state.contains("kept"),
-        "{state}"
-    );
-}
-
-#[test]
-fn a_space_whose_window_never_came_is_not_kept() {
-    let env = Env::new();
-    env.write_config(OMARCHY_TABS);
-    env.add_window("1");
-    env.hypr.lock().unwrap().terminal_start = Duration::from_secs(60);
-    env.ok(&["new", &env.dir("ren").display().to_string()]);
-    assert_eq!(env.active(), "s1:1");
-    env.ok(&["go", "home"]);
-    let ids: Vec<Value> = env.ls_json().iter().map(|r| r["id"].clone()).collect();
-    assert_eq!(ids, ["home"], "nothing ever opened in it");
-}
-
-#[test]
-fn a_cancelled_close_lapses_and_the_space_is_kept_again() {
-    let env = Env::new();
-    env.write_config(OMARCHY_TABS);
-    keeps_ren_empty(&env);
-    env.ok(&["go", "s1"]);
-    let window = env.add_window("s1:1");
-    env.ok(&["go", "home"]);
-    // `close` marked it, and the app refused to close.
-    env.ok(&["ls"]);
-    let path = env.state().join("spaces.json");
-    let mut file: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    file["spaces"]["s1"]["closing"] = json!(1);
-    fs::write(&path, file.to_string()).unwrap();
-    env.close_window(&window);
-    // A mark that old has lapsed (as after a restart), so it is kept.
-    let ids: Vec<Value> = env.ls_json().iter().map(|r| r["id"].clone()).collect();
-    assert_eq!(ids, ["home", "s1", "s2"]);
-    let state = fs::read_to_string(&path).unwrap();
-    assert!(!state.contains("closing"), "{state}");
-}
-
-#[test]
-fn the_id_of_a_kept_space_is_the_callers_space() {
-    let env = Env::new();
-    env.write_config(OMARCHY_TABS);
-    keeps_ren_empty(&env);
-    env.ok(&["go", "s2"]);
-    let out = env
-        .command(&["rename", "Scripted"])
-        .env("SPACE_ID", "s1")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let rows = env.ls_json();
-    assert_eq!(
-        rows[1]["label"], "Scripted",
-        "the kept space, not the focused one"
-    );
-    assert_eq!(rows[2]["named"], false);
 }
 
 /// Chrome is the default browser, with these profiles in its `Local State`:
@@ -6957,20 +6643,6 @@ fn an_empty_new_space_command_opens_an_empty_space() {
     // Another space doesn't take its id while you are still on it.
     env.ok(&["new", alex.to_str().unwrap()]);
     assert_eq!(env.active(), "s2:1");
-}
-
-#[test]
-fn the_omarchy_tab_style_keeps_a_space_made_by_an_empty_command() {
-    let env = Env::new();
-    let alex = env.dir("Projects/alex");
-    env.add_window("1");
-    env.write_config(&format!("{OMARCHY_TABS}[new_space]\ncommand = \"\"\n"));
-    env.ok(&["new", alex.to_str().unwrap()]);
-    assert_eq!(env.active(), "s1:1");
-    env.ok(&["go", "home"]);
-    let ids: Vec<Value> = env.ls_json().iter().map(|r| r["id"].clone()).collect();
-    assert_eq!(ids, ["home", "s1"], "an empty space is kept");
-    assert_eq!(env.ls_json()[1]["kept"], true);
 }
 
 #[test]

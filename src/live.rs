@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use anyhow::{Result, bail};
 
 use crate::browser;
-use crate::config::{self, TabStyle};
 use crate::context;
 use crate::folder::Folder;
 use crate::hypr::{self, Hypr};
@@ -30,6 +29,7 @@ pub(crate) struct Terminal {
     /// The tab it's on; 0 for a `home` workspace that has no number.
     pub tab: u8,
     pub pid: u32,
+    pub title: String,
     pub shell: terminal::Shell,
 }
 
@@ -101,9 +101,6 @@ pub(crate) struct Snapshot {
 #[derive(Default)]
 pub(crate) struct Live {
     pub active: Option<String>,
-    /// How the tabs were numbered when the snapshot was read, which says
-    /// whether an empty space is kept (`TabStyle::Omarchy`) or ends.
-    pub style: TabStyle,
     windows: BTreeMap<String, u32>,
     workspaces: BTreeMap<String, BTreeSet<u8>>,
     pub terminals: BTreeMap<String, Vec<Terminal>>,
@@ -497,6 +494,7 @@ pub(crate) fn live_from_with_reports(
                     address: window.address.clone(),
                     tab: window.tab.unwrap_or(0),
                     pid: window.place.pid,
+                    title: window.title.clone(),
                     shell,
                 });
         } else if let Some(rep) = report(window) {
@@ -509,7 +507,6 @@ pub(crate) fn live_from_with_reports(
     }
     Live {
         active: snapshot.active().map(str::to_string),
-        style: snapshot.blocks.style,
         windows: snapshot.windows.clone(),
         workspaces: snapshot.workspaces.clone(),
         terminals,
@@ -589,9 +586,6 @@ pub struct Row {
     pub status: Option<Status>,
     /// The names you gave its tabs, by what their workspaces are numbered.
     pub tabs: BTreeMap<u8, String>,
-    /// Whether it stays when its last window closes, until you close it
-    /// (`tabs.style = "omarchy"`).
-    pub kept: bool,
 }
 
 /// A terminal window, as the bar names its tab.
@@ -608,6 +602,8 @@ pub struct TerminalRow {
     pub program: Option<String>,
     /// What its tab shows: the program, or else the folder's name.
     pub label: String,
+    /// The window's live title from Hyprland.
+    pub title: String,
     /// What the agent in it is doing, if one reports it and isn't idle.
     pub status: Option<Status>,
     /// The opaque session handle reported by this terminal, if attached.
@@ -622,6 +618,7 @@ impl TerminalRow {
             folder: t.shell.folder.clone(),
             program: t.shell.program.clone(),
             label: t.shell.label(),
+            title: t.title.clone(),
             status: live.statuses.get(&t.address).copied(),
             session: t.shell.session.clone(),
         }
@@ -704,73 +701,37 @@ fn named_after(terminal: &Terminal) -> Folder {
 }
 
 /// Every space: `home` first, then the rest in the order they were made.
-/// Without `live` (no Hyprland), the spaces the store remembers. Updates the
-/// store: new spaces, the terminals they follow, and gone ones pruned.
+/// Those Hyprland has and those the store remembers, which stay when their
+/// last window goes, until they're closed. Updates the store: new spaces, the
+/// terminals they follow, and closed ones gone.
 pub(crate) fn rows(store: &mut Store, live: Option<&Live>, last: &Last) -> Vec<Row> {
-    // With the Omarchy style of tabs an empty space is kept until it's closed.
-    let keep = live.map_or_else(
-        || config::tab_style() == TabStyle::Omarchy,
-        |live| live.style == TabStyle::Omarchy,
-    );
-    let now = state::now();
-    let ids: Vec<String> = match live {
-        Some(live) => {
-            let spaces = live.spaces();
-            // Spaces that were kept go only once the browser style was
-            // chosen, not when the config merely says nothing of it.
-            let release = !keep && store.has_kept() && config::browser_chosen();
-            store.prune(&spaces, keep, release, now);
-            if keep {
-                config::forget_release();
+    if let Some(live) = live {
+        let spaces = live.spaces();
+        // One being closed ends once its windows have.
+        store
+            .spaces
+            .retain(|id, entry| !entry.closing || spaces.contains(id));
+        for id in spaces {
+            let entry = store.entry(&id);
+            if entry.order == 0 {
+                entry.order = state::now();
             }
-            for id in &spaces {
-                let entry = store.entry(id);
-                if entry.order == 0 {
-                    entry.order = now;
-                }
-                if live.windows.get(id).is_some_and(|n| *n > 0) {
-                    entry.fresh = false;
-                }
-            }
-            // Those listed: the spaces Hyprland has, and with the Omarchy
-            // style, those kept.
-            let ids: Vec<String> = store
-                .spaces
-                .keys()
-                .filter(|id| *id != HOME && (keep || spaces.contains(*id)))
-                .cloned()
-                .collect();
-            for id in &ids {
-                let open = live.workspaces.get(id);
-                let entry = store.entry(id);
-                // A tab's name goes with its tab: a kept space has none open.
-                entry
-                    .tabs
-                    .retain(|tab, _| open.is_some_and(|open| open.contains(tab)));
-                if keep {
-                    entry.kept = !entry.fresh && !entry.is_closing(now);
-                }
-            }
-            if let Some(home) = store.spaces.get_mut(HOME) {
-                let open = live.workspaces.get(HOME);
-                home.tabs
-                    .retain(|tab, _| open.is_some_and(|open| open.contains(tab)));
-            }
-            let mut ids = ids;
-            ids.sort_by_key(|id| (store.get(id).map_or(0, |e| e.order), id.clone()));
-            ids
         }
-        None => {
-            let mut ids: Vec<String> = store
-                .spaces
-                .iter()
-                .filter(|(id, entry)| *id != HOME && (keep || !entry.kept))
-                .map(|(id, _)| id.clone())
-                .collect();
-            ids.sort_by_key(|id| (store.get(id).map_or(0, |e| e.order), id.clone()));
-            ids
+        // A tab's name goes with its tab.
+        for (id, entry) in store.spaces.iter_mut() {
+            let open = live.workspaces.get(id);
+            entry
+                .tabs
+                .retain(|tab, _| open.is_some_and(|open| open.contains(tab)));
         }
-    };
+    }
+    let mut ids: Vec<String> = store
+        .spaces
+        .keys()
+        .filter(|id| *id != HOME)
+        .cloned()
+        .collect();
+    ids.sort_by_key(|id| (store.get(id).map_or(0, |e| e.order), id.clone()));
 
     let row = |id: &str,
                label: String,
@@ -801,7 +762,6 @@ pub(crate) fn rows(store: &mut Store, live: Option<&Live>, last: &Last) -> Vec<R
                 .and_then(|l| Some((l, l.terminals.get(id)?)))
                 .map(|(l, list)| list.iter().map(|t| TerminalRow::new(t, l)).collect())
                 .unwrap_or_default(),
-            kept: false,
             status: live.and_then(|l| {
                 l.addresses
                     .get(id)
@@ -833,7 +793,6 @@ pub(crate) fn rows(store: &mut Store, live: Option<&Live>, last: &Last) -> Vec<R
             .map(Vec::as_slice)
             .unwrap_or_default();
         let entry = store.entry(&id);
-        let kept = keep && !entry.fresh && !entry.is_closing(now);
         let named = entry.name.is_some();
         let (label, folder) = match live {
             Some(_) => describe(&id, entry, terminals),
@@ -843,9 +802,7 @@ pub(crate) fn rows(store: &mut Store, live: Option<&Live>, last: &Last) -> Vec<R
         let icon = entry.icon.clone();
         let meta = entry.meta.clone();
         let tabs = entry.tabs.clone();
-        let mut row = row(&id, label, named, icon, meta, folder, tabs);
-        row.kept = kept;
-        out.push(row);
+        out.push(row(&id, label, named, icon, meta, folder, tabs));
     }
     out
 }
@@ -869,8 +826,8 @@ pub(crate) fn lock_rows(hypr: Option<&Hypr>) -> Result<(Store, Vec<Row>, Option<
             None => None,
         };
         let mut store = Store::lock(&state_dir)?;
-        // Another command changed the spaces meanwhile, perhaps adding one
-        // that `live` is too old to have, which it would then prune.
+        // Another command changed the spaces meanwhile, perhaps naming a tab
+        // that `live` is too old to have, whose name it would then drop.
         if store.spaces != known {
             known = store.spaces;
             continue;
@@ -981,6 +938,7 @@ mod tests {
             address: address.into(),
             tab,
             pid,
+            title: String::new(),
             shell: terminal::Shell {
                 pid: 1,
                 inner_pid: None,
@@ -1114,88 +1072,6 @@ mod tests {
         assert_eq!(remote_entry.folder, Some(Folder::here(notes_s)));
     }
 
-    /// Hyprland with the tabs of `style`, having these spaces' workspaces.
-    fn hyprland(style: TabStyle, spaces: &[&str]) -> Live {
-        let mut live = Live {
-            style,
-            ..Live::default()
-        };
-        for id in spaces {
-            live.workspaces.entry(id.to_string()).or_default().insert(1);
-            live.windows.insert(id.to_string(), 1);
-        }
-        live
-    }
-
-    fn seen(store: &mut Store, live: &Live) -> Vec<(String, bool)> {
-        rows(store, Some(live), &Last::default())
-            .into_iter()
-            .map(|row| (row.id, row.kept))
-            .collect()
-    }
-
-    #[test]
-    fn an_empty_space_is_kept_with_the_omarchy_style_and_ends_with_the_browser_one() {
-        let ids = |rows: &[(String, bool)]| rows.iter().map(|r| r.0.clone()).collect::<Vec<_>>();
-        for (style, kept) in [(TabStyle::Omarchy, true), (TabStyle::Browser, false)] {
-            let dir = tempfile::tempdir().unwrap();
-            let mut store = Store::lock(dir.path()).unwrap();
-            let listed = seen(&mut store, &hyprland(style, &["s1", "s2"]));
-            assert_eq!(ids(&listed), ["home", "s1", "s2"]);
-            assert!(listed.iter().skip(1).all(|r| r.1 == kept), "{listed:?}");
-            let name = store.entry("s1");
-            name.name = Some("Work".into());
-            name.icon = Some("w".into());
-            name.meta.insert("k".into(), serde_json::json!(1));
-            name.tabs.insert(1, "first".into());
-            let order = store.get("s1").unwrap().order;
-
-            // s1's last window closed, and it was left.
-            let listed = seen(&mut store, &hyprland(style, &["s2"]));
-            if kept {
-                assert_eq!(ids(&listed), ["home", "s1", "s2"]);
-                let entry = store.get("s1").unwrap();
-                assert_eq!(entry.name.as_deref(), Some("Work"));
-                assert_eq!(entry.icon.as_deref(), Some("w"));
-                assert_eq!(entry.meta["k"], serde_json::json!(1));
-                assert_eq!(entry.order, order, "keeps its place");
-                assert!(entry.tabs.is_empty(), "a tab's name goes with its tab");
-                let rows = rows(
-                    &mut store,
-                    Some(&hyprland(style, &["s2"])),
-                    &Last::default(),
-                );
-                assert_eq!(rows[1].windows, Some(0));
-                assert_eq!(rows[1].workspaces, Some(Vec::new()));
-                assert_eq!(rows[1].label, "Work");
-            } else {
-                assert_eq!(ids(&listed), ["home", "s2"]);
-                assert!(store.get("s1").is_none());
-            }
-        }
-    }
-
-    #[test]
-    fn a_closing_space_ends() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut store = Store::lock(dir.path()).unwrap();
-        seen(
-            &mut store,
-            &hyprland(TabStyle::Omarchy, &["s1", "s2", "s3"]),
-        );
-        // s1 is being closed: its windows are on their way out.
-        store.entry("s1").closing = state::now();
-        let listed = seen(
-            &mut store,
-            &hyprland(TabStyle::Omarchy, &["s1", "s2", "s3"]),
-        );
-        assert_eq!(listed[1], ("s1".to_string(), false), "will not be kept");
-        // Hyprland has dropped s1 and s2, which were empty.
-        let listed = seen(&mut store, &hyprland(TabStyle::Omarchy, &["s3"]));
-        let ids: Vec<&str> = listed.iter().map(|r| r.0.as_str()).collect();
-        assert_eq!(ids, ["home", "s2", "s3"], "s1 ended, s2 is kept");
-    }
-
     fn row(id: &str, label: &str) -> Row {
         Row {
             id: id.into(),
@@ -1212,7 +1088,6 @@ mod tests {
             terminals: Vec::new(),
             status: None,
             tabs: BTreeMap::new(),
-            kept: false,
         }
     }
 

@@ -338,7 +338,7 @@ pub fn restore(file: Option<PathBuf>, auto: bool) -> Result<()> {
             id: String::new(),
             // In the sidebar, they keep their order.
             order: now + spaces.len() as u64,
-            started: now,
+            since: now,
             reopened_itself: HashSet::new(),
         };
         if !space.saved.windows.is_empty() {
@@ -451,10 +451,10 @@ struct Restoring {
     id: String,
     /// The windows of `saved`, those open by now.
     addresses: Vec<Option<String>>,
+    /// Its place in the sidebar, unless it kept one from before the restart.
     order: u64,
-    /// When the restore began: a place in the sidebar from before it is one
-    /// that a kept space had.
-    started: u64,
+    /// When the restore started: a place given since is the watcher's.
+    since: u64,
     /// The windows of `saved` that their browser opened again itself.
     reopened_itself: HashSet<usize>,
 }
@@ -629,10 +629,7 @@ impl Restoring {
             entry.name = entry.name.take().or_else(|| saved.name.clone());
             entry.icon = entry.icon.take().or_else(|| saved.icon.clone());
             entry.folder = entry.folder.take().or_else(|| saved.folder.clone());
-            // A space that was kept, empty, through the restart keeps its
-            // place, among those that were kept with it.
-            let kept = crate::commands::keeps_empty() && (1..self.started).contains(&entry.order);
-            if !kept {
+            if entry.order == 0 || entry.order >= self.since {
                 entry.order = self.order;
             }
         }

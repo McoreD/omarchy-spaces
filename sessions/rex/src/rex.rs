@@ -3,8 +3,8 @@
 //!
 //! - [`watch_sessions`] turns Rex's control events into the live shell blocks
 //!   the daemon adopts ([`RexEvent`]).
-//! - [`UndoCloser`] closes blocks at once but undoably, so a logout or
-//!   compositor restart can bring them back.
+//! - [`UndoCloser`] closes blocks and sessions at once, undoably, so a logout
+//!   or compositor restart can bring them back.
 //! - [`transfer_block`] moves a Rex window to another session, creating the
 //!   destination and tidying the source as needed.
 //! - [`chosen_window_label`] hides the default labels Rex gives windows.
@@ -39,6 +39,11 @@ pub enum RexEvent {
     Down {
         session_id: String,
         block_id: String,
+    },
+    /// A session was destroyed, by any client. Comes before the `Down` of
+    /// each of its blocks.
+    SessionEnded {
+        session_id: String,
     },
     SessionLabelChanged {
         session_id: String,
@@ -109,9 +114,78 @@ impl UndoCloser {
         }
     }
 
-    /// Closes `block_id` at once. The last block in a session destroys the
-    /// session instead, so Rex keeps the whole session undoable while hiding
-    /// it from every client.
+    fn ensure_connected(&mut self) -> client::Result<()> {
+        self.poll_connection();
+        if self.ctrl.is_none() {
+            self.ctrl = Some(RexControl::connect(&self.endpoint, Some(CONTROL_TIMEOUT))?);
+        }
+        Ok(())
+    }
+
+    fn close_if_idle(&mut self) {
+        if self.stack.is_empty()
+            && let Some(ctrl) = self.ctrl.take()
+        {
+            ctrl.close();
+        }
+    }
+
+    fn drop_connection(&mut self) {
+        if let Some(ctrl) = self.ctrl.take() {
+            ctrl.close();
+        }
+        self.stack.clear();
+    }
+
+    fn run_close(
+        &mut self,
+        now: Instant,
+        undoable: bool,
+        close: impl Fn(&mut RexControl, bool) -> client::Result<()>,
+    ) -> client::Result<()> {
+        let ctrl = self.ctrl.as_mut().expect("connected");
+        let held = if undoable {
+            match close(ctrl, true) {
+                Ok(()) => true,
+                Err(err) if err.api().is_some() => {
+                    // Older Rex server without `undoable` support: fall back to a plain close.
+                    if let Err(err) = close(ctrl, false) {
+                        if err.api().is_none() {
+                            self.drop_connection();
+                        }
+                        return Err(err);
+                    }
+                    false
+                }
+                Err(err) => {
+                    self.drop_connection();
+                    return Err(err);
+                }
+            }
+        } else {
+            if let Err(err) = close(ctrl, false) {
+                if err.api().is_none() {
+                    self.drop_connection();
+                }
+                return Err(err);
+            }
+            false
+        };
+
+        if let Some(ctrl) = self.ctrl.as_mut() {
+            let _ = ctrl.take_events();
+        }
+        if held {
+            self.stack.push(now);
+        } else {
+            self.close_if_idle();
+        }
+        Ok(())
+    }
+
+    /// Closes `block_id` at once. Its session stays, even with no blocks
+    /// left, as its space does: [`Self::destroy_session`] ends it once the
+    /// space is closed.
     pub fn close_block(
         &mut self,
         session_hint: Option<&str>,
@@ -119,10 +193,7 @@ impl UndoCloser {
         now: Instant,
         undoable: bool,
     ) -> client::Result<()> {
-        self.poll_connection();
-        if self.ctrl.is_none() {
-            self.ctrl = Some(RexControl::connect(&self.endpoint, Some(CONTROL_TIMEOUT))?);
-        }
+        self.ensure_connected()?;
         let ctrl = self.ctrl.as_mut().expect("connected");
         let found = match session_hint {
             Some(hint) => match ctrl.attach_session(hint) {
@@ -131,63 +202,50 @@ impl UndoCloser {
             },
             None => find_block_session(ctrl, block_id, None),
         };
-        let Some((session_id, view)) = found else {
+        // Attached to its session, as an undoable close needs.
+        let Some((session_id, _)) = found else {
             let _ = ctrl.take_events();
-            if self.stack.is_empty()
-                && let Some(ctrl) = self.ctrl.take()
-            {
-                ctrl.close();
-            }
+            self.close_if_idle();
             return Ok(());
         };
 
-        let has_other = view.has_other_block(block_id);
-        let close = |ctrl: &mut RexControl, undoable: bool| {
-            if has_other {
-                ctrl.close_block(&session_id, block_id, undoable)
-            } else {
-                ctrl.destroy_session(&session_id, undoable)
-            }
-        };
+        self.run_close(now, undoable, |ctrl, undoable| {
+            ctrl.close_block(&session_id, block_id, undoable)
+        })
+    }
 
-        let held = if undoable {
-            match close(ctrl, true) {
-                Ok(()) => true,
-                Err(err) if err.api().is_some() => {
-                    // Older Rex server without `undoable` support: fall back to a plain close.
-                    close(ctrl, false)?;
-                    false
-                }
-                Err(err) => {
-                    if let Some(ctrl) = self.ctrl.take() {
-                        ctrl.close();
-                    }
-                    self.stack.clear();
-                    return Err(err);
-                }
-            }
-        } else {
-            if let Err(err) = close(ctrl, false) {
+    /// Destroys `session_id` and every block in it, for a space that was
+    /// closed. One that's gone already is left be.
+    pub fn destroy_session(
+        &mut self,
+        session_id: &str,
+        now: Instant,
+        undoable: bool,
+    ) -> client::Result<()> {
+        self.ensure_connected()?;
+        let exists = match self.ctrl.as_mut().expect("connected").list_sessions() {
+            Ok(sessions) => sessions.iter().any(|session| session.id == session_id),
+            Err(err) => {
                 if err.api().is_none() {
-                    if let Some(ctrl) = self.ctrl.take() {
-                        ctrl.close();
-                    }
-                    self.stack.clear();
+                    self.drop_connection();
                 }
                 return Err(err);
             }
-            false
         };
-
-        let _ = ctrl.take_events();
-        if held {
-            self.stack.push(now);
-        } else if self.stack.is_empty()
-            && let Some(ctrl) = self.ctrl.take()
-        {
-            ctrl.close();
+        if !exists {
+            let _ = self.ctrl.as_mut().expect("connected").take_events();
+            self.close_if_idle();
+            return Ok(());
         }
-        Ok(())
+        if let Err(err) = self.ctrl.as_mut().expect("connected").attach(session_id) {
+            if err.api().is_none() {
+                self.drop_connection();
+            }
+            return Err(err);
+        }
+        self.run_close(now, undoable, |ctrl, undoable| {
+            ctrl.destroy_session(session_id, undoable)
+        })
     }
 
     /// Commits held closes once the newest one is older than `grace` by closing
@@ -235,12 +293,14 @@ impl UndoCloser {
 
 /// Transfers the Rex window holding `block_id` into `dest_session_id` (creating
 /// a new Rex session with `dest_label` when `dest_session_id` is `None`).
-/// Returns the destination `session_id`.
+/// Returns the destination `session_id`. A source session left empty is
+/// destroyed, unless `kept` says a space still holds it.
 pub fn transfer_block(
     endpoint: &Endpoint,
     block_id: &str,
     dest_session_id: Option<&str>,
     dest_label: Option<&str>,
+    kept: impl Fn(&str) -> bool,
 ) -> Result<Option<String>> {
     let mut ctrl = RexControl::connect(endpoint, Some(CONTROL_TIMEOUT))?;
     let Some((source_session, source_view)) = find_block_session(&mut ctrl, block_id, None) else {
@@ -268,7 +328,7 @@ pub fn transfer_block(
         .map(|win| win.window_id.as_str())
     else {
         if created_dest {
-            let _ = destroy_session(&mut ctrl, &to_session_id);
+            let _ = destroy_attached(&mut ctrl, &to_session_id);
         }
         return Err(anyhow!(
             "no Rex window found for block {block_id} in session {source_session}"
@@ -278,16 +338,18 @@ pub fn transfer_block(
     ctrl.attach(&source_session)?;
     if let Err(err) = ctrl.transfer_window(&source_session, window_id, &to_session_id) {
         if created_dest {
-            let _ = destroy_session(&mut ctrl, &to_session_id);
+            let _ = destroy_attached(&mut ctrl, &to_session_id);
         }
         return Err(err.into());
     }
 
-    destroy_if_empty(&mut ctrl, &source_session, block_id);
+    if !kept(&source_session) {
+        destroy_if_empty(&mut ctrl, &source_session, block_id);
+    }
     Ok(Some(to_session_id))
 }
 
-fn destroy_session(ctrl: &mut RexControl, session_id: &str) -> client::Result<()> {
+fn destroy_attached(ctrl: &mut RexControl, session_id: &str) -> client::Result<()> {
     ctrl.attach(session_id)?;
     ctrl.destroy_session(session_id, false)
 }
@@ -355,6 +417,9 @@ fn handle_watch_event(
             )?;
         }
         Event::SessionDestroyed { session_id } => {
+            emit(RexEvent::SessionEnded {
+                session_id: session_id.clone(),
+            })?;
             if let Some((_, blocks)) = tracked.remove(&session_id) {
                 for block_id in blocks {
                     emit(RexEvent::Down {
@@ -575,7 +640,8 @@ mod tests {
         let listener = UnixListener::bind(&sock).unwrap();
 
         let server = thread::spawn(move || {
-            // Connection 1: two closes (non-last block, then last block), then rollback of only the newer one.
+            // Connection 1: two closes (non-last block, then last block, which
+            // leaves the session be), then rollback of only the newer one.
             {
                 let mut ws = accept_control(&listener);
                 let mut seen: Vec<(String, Value)> = Vec::new();
@@ -597,11 +663,9 @@ mod tests {
                             }
                         }
                         "block.close" => {
-                            assert_eq!(payload["block_id"], "block:b1");
-                            assert_eq!(payload["undoable"], true);
-                            json!({})
-                        }
-                        "session.destroy" => {
+                            let closes = seen.iter().filter(|(m, _)| m == "block.close").count();
+                            let block = if closes == 1 { "block:b1" } else { "block:b2" };
+                            assert_eq!(payload["block_id"], block);
                             assert_eq!(payload["session_id"], "session:s1");
                             assert_eq!(payload["undoable"], true);
                             json!({})
@@ -622,7 +686,7 @@ mod tests {
                         "session.attach",
                         "block.close",
                         "session.attach",
-                        "session.destroy",
+                        "block.close",
                         "client.undo_close",
                     ]
                 );
@@ -643,12 +707,12 @@ mod tests {
                                 "view": rex_view(&[("w1", None, &["block:old"])])
                             }
                         }),
-                        "session.destroy" if req["payload"].get("undoable").is_some() => json!({
+                        "block.close" if req["payload"].get("undoable").is_some() => json!({
                             "type": "response",
                             "id": id,
                             "error": {"code": "bad_request", "message": "unknown field undoable"}
                         }),
-                        "session.destroy" => {
+                        "block.close" => {
                             fallback_seen = true;
                             json!({"type": "response", "id": id, "payload": {}})
                         }
@@ -702,6 +766,81 @@ mod tests {
             )
             .unwrap();
         assert!(!closer.has_uncommitted());
+
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn undo_closer_destroys_sessions_for_good_and_skips_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("server.sock");
+        let listener = UnixListener::bind(&sock).unwrap();
+
+        let server = thread::spawn(move || {
+            // Connection 1: missing session is skipped cleanly and disconnects.
+            {
+                let mut ws = accept_control(&listener);
+                let mut methods = Vec::new();
+                while let Some(req) = server_recv(&mut ws) {
+                    let id = req["id"].as_str().unwrap();
+                    let method = req["method"].as_str().unwrap();
+                    methods.push(method.to_string());
+                    assert_eq!(method, "session.list");
+                    server_send(
+                        &mut ws,
+                        json!({"type": "response", "id": id, "payload": {"sessions": []}}),
+                    );
+                }
+                assert_eq!(methods, ["session.list"]);
+            }
+
+            // Connection 2: a live session is destroyed for good, and nothing is
+            // held to roll back.
+            {
+                let mut ws = accept_control(&listener);
+                let mut methods = Vec::new();
+                while let Some(req) = server_recv(&mut ws) {
+                    let id = req["id"].as_str().unwrap();
+                    let method = req["method"].as_str().unwrap();
+                    methods.push(method.to_string());
+                    let resp_payload = match method {
+                        "session.list" => json!({"sessions": [{"session_id": "session:s1"}]}),
+                        "session.attach" => {
+                            assert_eq!(req["payload"]["session_id"], "session:s1");
+                            json!({"view": rex_view(&[])})
+                        }
+                        "session.destroy" => {
+                            assert_eq!(req["payload"]["session_id"], "session:s1");
+                            assert_ne!(req["payload"]["undoable"], true);
+                            json!({})
+                        }
+                        other => panic!("unexpected method {other}"),
+                    };
+                    server_send(
+                        &mut ws,
+                        json!({"type": "response", "id": id, "payload": resp_payload}),
+                    );
+                }
+                assert_eq!(
+                    methods,
+                    ["session.list", "session.attach", "session.destroy"]
+                );
+            }
+        });
+
+        let t0 = Instant::now();
+        let grace = Duration::from_secs(8);
+        let mut closer = UndoCloser::new(sock);
+
+        closer.destroy_session("session:gone", t0, false).unwrap();
+        assert!(!closer.has_uncommitted());
+
+        closer.destroy_session("session:s1", t0, false).unwrap();
+        assert!(!closer.has_uncommitted());
+        assert_eq!(
+            closer.rollback_recent(t0 + Duration::from_secs(1), grace),
+            0
+        );
 
         server.join().unwrap();
     }

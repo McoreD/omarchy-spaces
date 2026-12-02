@@ -39,7 +39,7 @@ What is on each page:
 
 - **General, Restore**: whether your spaces, the agents' conversations and the browser's windows come back after a restart (see [Restoring your spaces](restore.md)).
 - **General, Sounds**: whether to play a sound when an agent needs you or finishes unseen.
-- **General, Tabs**: Like a browser, or Like Omarchy: whether the numbers close up as tabs end, or stay, with 1–5 always on the bar, and whether an empty space ends when you leave it or is kept until you close it (see [Spaces and tabs](spaces-and-tabs.md#tabs)).
+- **General, Tabs**: Like a browser, or Like Omarchy: whether the numbers close up as tabs end, or stay, with 1–5 always on the bar (see [Spaces and tabs](spaces-and-tabs.md#tabs)).
 - **Browser**: Open links in: Automatic, or one of the profiles of your default browser (a Chromium-family one), as radio rows in two columns, so a long list is about half as tall. The profiles are read from the browser each time the screen opens, so one you add or rename is there. See [Browser](browser.md#links-and-choosing-a-profile-fork).
 
 A switch is a tick box and a choice, where a setting has one, is a list of radio rows. Each change is saved to `~/.config/omarchy-spaces/config.toml` as you make it (`space-settings set`), leaving the rest of the file as it is, and the screen shows what the file says each time it opens. If a change can't be saved, the reason shows under that setting. If the file has a value that isn't valid for a setting, that setting shows its default with a note, and changing it replaces the bad value; the other settings are read as usual. Up and Down move through the rows (the section titles are skipped) and, in a grid or in two columns, by a row, with Left and Right moving along it; Space or Enter changes the one under the cursor, a click does too, and Escape or a click outside closes the screen. The list scrolls with the cursor. `omarchy-shell shell call com.t4t5.spaces settings ''` opens it, or closes it if it's open.
@@ -122,17 +122,18 @@ A widget for `tabsWidget` is an ordinary bar widget: Spaces sets `bar`, `moduleN
 `spaces` has:
 
 - `version`: the version of this API, now `1`.
-- `space`: the space shown on this screen, `{ id, label, named, icon, folder, meta, status, terminals }`. `icon` is a glyph, emoji, image path, or `""`; `folder` is the space's folder path or `""`; `meta` is its metadata object (`space meta`); `status` is `""`, `"working"`, `"done"` or `"waiting"`; `terminals` is its terminal windows, each `{ address, tab, folder, program, label, status }`.
+- `space`: the space shown on this screen, `{ id, label, named, icon, folder, meta, status, terminals }`. `icon` is a glyph, emoji, image path, or `""`; `folder` is the space's folder path or `""`; `meta` is its metadata object (`space meta`); `status` is `""`, `"working"`, `"done"` or `"waiting"`; `terminals` is its terminal windows, each `{ address, tab, folder, program, label, title, status, statusChangedAt }`. A terminal's `title` is its window's title, and `statusChangedAt` when its `status` last changed, in milliseconds since 1970 (`0` with no status). Spaces counts that from when it started watching, so it starts over when the shell restarts.
 - `spaces`: every space in sidebar order, each `{ id, label, named, icon, folder, meta, status, active, windows, leftAt, terminals }`.
 - `tabs`: its tabs, each `{ id, slot, label, named, status, active }`. `slot` is the tab's number; `status` is `""`, `"working"`, `"done"` or `"waiting"`.
 - `sidebarOpen`: whether the sidebar is expanded on this screen.
 - `renaming`, `renameText` and `renameSelected`: the id of the tab being renamed, the name typed so far, and whether all of it is selected (so the next keypress replaces it). Spaces takes the keys: Enter keeps the name, Escape drops it.
-- `goToTab(target)`: by a tab's id or its number.
-- `newTab()`.
-- `renameTab(id)`: starts renaming a tab, or with `""` the one you're on.
-- `reorderTab(id, position)`: moves a tab to a position, counting from 1.
-- `openTabMenu(id, x, y)`: opens a tab's menu at a point in the bar's window, from `mapToItem(null, x, y)`.
+- `goToSpace(id)`, `goToTab(target)` and `goToWindow(address)`: a tab by its id or its number, a window by its address.
+- `newSpace()` and `newTab()`.
+- `renameSpace(id)` and `renameTab(id)`: starts renaming a space or a tab, or with `""` the one you're on.
+- `reorderSpace(id, position)` and `reorderTab(id, position)`: moves it to a position, counting from 1. Spaces count from the first below `home`.
+- `openSpaceMenu(id, x, y)` and `openTabMenu(id, x, y)`: opens its menu at a point in the widget's window, from `mapToItem(null, x, y)`.
 - `toggleSidebar()`.
+- `search()`: searches the spaces, expanding the sidebar first if it's collapsed.
 
 Treat the `id`s as opaque: pass them back to `spaces`, but don't read anything into their form. New fields can be added to `spaces` at any time. Spaces is young, so a field may still change or go, but when one does `version` goes up and the change is in the release notes, so a widget can check `spaces.version` before relying on it.
 
@@ -183,6 +184,7 @@ The `sidebar` key on the `com.t4t5.spaces` entry in `~/.config/omarchy/shell.jso
   "id": "com.t4t5.spaces",
   "sidebar": {
     "width": 240,
+    "widgets": ["header", "spaces", { "id": "my-agents", "type": "qml" }, "search"],
     "space": {
       "widgets": [{ "id": "space-git", "type": "qml" }]
     }
@@ -192,9 +194,36 @@ The `sidebar` key on the `com.t4t5.spaces` entry in `~/.config/omarchy/shell.jso
 
 - `width`: how wide the sidebar is when expanded, `200` by default.
 - `tooltips`: `false` to stop the rail naming the space under the pointer.
-- `space.widgets`: widgets to show on a line under each space's name, side by side, in order. Each is written as in the bar's own layout, as for `tabsWidget`: a plugin's widget by its id (in `plugins` as well), `{ "id": "my-widget", "type": "qml" }` for `~/.config/omarchy/bar/modules/my-widget.qml`, or `{ "source": "~/path/to/MyWidget.qml" }`. The rest of the entry is the widget's settings.
+- `widgets`: what the sidebar shows, from the top down. Leave it out for `["header", "spaces", "search"]`.
+- `space.widgets`: widgets to show on a line under each space's name, side by side, in order.
 
-With widgets, each row is tall enough for the two lines. They show only while the sidebar is expanded.
+Widgets of your own are written as in the bar's own layout, as for `tabsWidget`: a plugin's widget by its id (in `plugins` as well), `{ "id": "my-widget", "type": "qml" }` for `~/.config/omarchy/bar/modules/my-widget.qml`, or `{ "source": "~/path/to/MyWidget.qml" }`. The rest of the entry is the widget's settings.
+
+### What the sidebar shows
+
+`widgets` can hold Spaces' own parts, by name, as well as widgets of yours:
+
+- `"header"`: the title and the toggle. It hides while the header is on the bar (see [The logo](#the-logo)). `title` changes its title from `Spaces`.
+- `"spaces"`: the spaces. `"newSpace": false` hides **New space** under them.
+- `"search"`: the search. `placeholder` changes its text from `Search`.
+
+Each part is as tall as it needs to be, apart from the spaces, which take the room the others leave. Any entry can change that:
+
+- `height`: how tall it is.
+- `weight`: takes a share of the room the others leave, by its weight. The spaces have `1`.
+- `minHeight` and `maxHeight`: how short or tall it can be. A number up to `1` is a share of the sidebar's height, so `0.4` is two fifths of it.
+
+### Writing a sidebar widget
+
+A widget in `widgets` is a QML item. Spaces sets these properties once it loads, if it has them, and again as they change, so bind to them rather than marking them `required`:
+
+- `spaces`: the spaces, and what you can do with them, as for [a tabs widget](#writing-a-tabs-widget). `goToWindow(address)` with a terminal from `spaces.spaces` goes to it, say.
+- `sidebar`: `opened`, whether it's expanded on this screen; `expansion`, how far, from `0` on the rail to `1`; `slot`, how wide the rail's column of icons is; and `visibleWidth`, how much of the widget shows as the sidebar slides.
+- `settings`: the rest of its entry.
+- `foreground`, `accent` and `statusColors`: the sidebar's colours.
+- `maxHeight`: the most room it can have.
+
+Make it as tall as it needs to be with `implicitHeight`. A widget with nothing to show sets `visible: false`, and takes no room. It shows on the rail too: start it at the left edge, `slot` wide, to draw something in line with the badges there, and draw the rest as the sidebar expands.
 
 ### Writing a space widget
 
