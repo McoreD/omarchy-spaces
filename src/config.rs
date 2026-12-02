@@ -261,8 +261,19 @@ impl Config {
     /// warning of a setting it doesn't know. `Err` if it can't be used as a
     /// whole.
     pub fn parse(text: &str, path: &Path) -> Result<Self> {
-        let mut config: Self =
-            toml::from_str(text).with_context(|| format!("can't read {}", paths::tilde(path)))?;
+        let mut config: Self = toml::from_str(text)
+            .map_err(|e| {
+                let said = e.to_string();
+                // `auto` is `enabled`'s old name: serde only says the one.
+                if said.contains("duplicate field `enabled`") {
+                    anyhow::anyhow!(
+                        "{said}\n`[restore]` has both `auto` and `enabled`, which are the same setting: keep `enabled`"
+                    )
+                } else {
+                    anyhow::anyhow!(said)
+                }
+            })
+            .with_context(|| format!("can't read {}", paths::tilde(path)))?;
         // A style that isn't one is read as a browser's. `tab_style()` is the
         // one that warns of it, so that it's said once.
         if TabStyle::of(&config.tabs.style).is_none() {
@@ -549,6 +560,13 @@ mod tests {
         assert_eq!(bound.browser_profile(), Some("Profile 3"));
         assert_eq!(bound.browser_profile_browser(), Some("google-chrome"));
         assert!(bound.unknown().is_empty());
+        // `auto` and `enabled` together name both keys.
+        let err = read("[restore]\nauto = false\nenabled = true\n").unwrap_err();
+        let said = format!("{err:#}");
+        assert!(
+            said.contains("`auto`") && said.contains("`enabled`"),
+            "{said}"
+        );
         // Automatic ignores any leftover profile_browser; non-string doesn't break loading.
         let auto =
             read("[browser]\nprofile = \"auto\"\nprofile_browser = \"google-chrome\"\n").unwrap();

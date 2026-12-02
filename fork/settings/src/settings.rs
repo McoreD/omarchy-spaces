@@ -13,7 +13,7 @@ use std::fs;
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value as Json, json};
-use toml_edit::{Array, DocumentMut, Item as Node, Table, Value as Toml};
+use toml_edit::{Array, DocumentMut, Item as Node, Key, Table, Value as Toml};
 
 use crate::profiles::{DefaultProfiles, pick_profile_from, profile_options_from};
 use omarchy_spaces::config::{AUTO, Config};
@@ -779,14 +779,36 @@ pub fn schema_json() -> Result<String> {
 /// after it as they were. Nothing changes when `old` isn't there, or `new` is.
 fn renamed(text: &str, section: &str, old: &str, new: &str) -> Result<String> {
     let mut doc: DocumentMut = text.parse()?;
-    if let Some(table) = doc.get_mut(section).and_then(Node::as_table_like_mut)
-        && !table.contains_key(new)
-        && let Some(item) = table.remove(old)
-    {
-        table.insert(new, item);
+    if let Some(table) = doc.get_mut(section).and_then(Node::as_table_mut) {
+        if table.contains_key(new) {
+            // Both there: `new` stands and `old` goes.
+            table.remove(old);
+        } else if table.contains_key(old) {
+            // In place: the same place among the keys, and the same comments
+            // and spacing around it, with only the name changed.
+            let keys: Vec<String> = table.iter().map(|(key, _)| key.to_string()).collect();
+            let mut entries = Vec::new();
+            for key in keys {
+                if let Some(entry) = table.remove_entry(&key) {
+                    entries.push(entry);
+                }
+            }
+            for (key, item) in entries {
+                if key.get() == old {
+                    let renamed = Key::new(new).with_leaf_decor(key.leaf_decor().clone());
+                    table.insert_formatted(&renamed, item);
+                } else {
+                    table.insert_formatted(&key, item);
+                }
+            }
+        }
     } else if let Some(table) = doc.get_mut(section).and_then(Node::as_table_like_mut) {
-        // Both there: `new` stands and `old` goes.
-        table.remove(old);
+        // An inline table: no comments of its own to keep.
+        if table.contains_key(new) {
+            table.remove(old);
+        } else if let Some(item) = table.remove(old) {
+            table.insert(new, item);
+        }
     }
     Ok(doc.to_string())
 }
@@ -1193,6 +1215,12 @@ mod tests {
         assert_eq!(
             renamed(text, "restore", "auto", "enabled").unwrap(),
             "[restore]\nenabled = false # why\n"
+        );
+        // Its place among the keys, and the comment above it, stay.
+        let text = "[restore]\n# first\nbrowsers = true\n\n# whether it opens again\nauto = false # why\nagents = true\n";
+        assert_eq!(
+            renamed(text, "restore", "auto", "enabled").unwrap(),
+            "[restore]\n# first\nbrowsers = true\n\n# whether it opens again\nenabled = false # why\nagents = true\n"
         );
         let both = "[restore]\nauto = false\nenabled = true\n";
         assert_eq!(
