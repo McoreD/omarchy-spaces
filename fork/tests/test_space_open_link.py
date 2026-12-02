@@ -427,6 +427,37 @@ class Hook(Base):
         self.assertEqual(slurp(entry), "own\n")
 
 
+class Writing(unittest.TestCase):
+    def test_a_file_is_written_through_a_temp_file_of_its_own_and_none_is_left(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "browser-profile-missing")
+            # A temp file of the old fixed name, as a second process might
+            # hold open, is not touched by a write.
+            stale = path + ".tmp"
+            with open(stale, "w") as f:
+                f.write("theirs")
+            sol.write_atomic(path, "a\nb")
+            self.assertEqual(slurp(path), "a\nb")
+            self.assertEqual(slurp(stale), "theirs")
+            self.assertEqual(sorted(os.listdir(folder)), sorted([os.path.basename(stale), os.path.basename(path)]))
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o644)
+
+    def test_clearing_a_marker_rewrites_the_file_without_truncating_it_in_place(self):
+        with tempfile.TemporaryDirectory() as folder:
+            old = sol.state_dir
+            sol.state_dir = lambda: folder
+            try:
+                path = os.path.join(folder, "browser-profile-missing")
+                with open(path, "w") as f:
+                    f.write("unreadable:chromium\nProfile 9")
+                held = os.stat(path).st_ino
+                sol.clear_unreadable("chromium")
+                self.assertEqual(slurp(path), "Profile 9")
+                self.assertNotEqual(os.stat(path).st_ino, held, "a new file replaced it")
+            finally:
+                sol.state_dir = old
+
+
 class Profiles(Base):
     def test_lists_the_default_browsers_profiles(self):
         e = self.env

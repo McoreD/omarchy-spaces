@@ -28,6 +28,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 
@@ -619,11 +620,7 @@ def note_missing(missing, folders, tell):
         changed = True
     if changed:
         try:
-            os.makedirs(state_dir(), exist_ok=True)
-            tmp = path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                f.write("\n".join(kept))
-            os.replace(tmp, path)
+            write_atomic(path, "\n".join(kept))
         except OSError:
             pass
 
@@ -704,8 +701,7 @@ def clear_unreadable(name):
     kept = [line for line in lines if line != f"unreadable:{name}"]
     if len(kept) != len(lines):
         try:
-            with open(path, "w", encoding="utf-8") as f:
-                f.write("\n".join(kept))
+            write_atomic(path, "\n".join(kept))
         except OSError:
             pass
 
@@ -899,11 +895,20 @@ def is_ours(entry):
 
 
 def write_atomic(path, text):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(text)
-    os.replace(tmp, path)
+    """Writes through a temp file of its own in the same folder, then renames
+    it over `path`: two of these at once (one process for each link) never
+    share a temp file or leave a half-written one."""
+    folder = os.path.dirname(path)
+    os.makedirs(folder, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=os.path.basename(path) + ".")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    except BaseException:
+        remove(tmp)
+        raise
 
 
 def remove(path):
