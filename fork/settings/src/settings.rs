@@ -412,8 +412,7 @@ fn judge_selected(
                 .collect();
             defaults(if bad.is_empty() {
                 format!(
-                    "config.toml has a value that isn't valid ({:#}), so Spaces uses the defaults until it is fixed",
-                    e.root_cause()
+                    "config.toml has a value that isn't valid ({e:#}), so Spaces uses the defaults until it is fixed"
                 )
             } else {
                 format!(

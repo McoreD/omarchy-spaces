@@ -157,6 +157,15 @@ fn config_gets_sets_and_unsets_every_kind_of_setting() {
 }
 
 #[test]
+fn a_config_with_both_auto_and_enabled_says_which_to_keep() {
+    let env = Env::new();
+    env.write_config("[restore]\nauto = false\nenabled = true\n");
+    let out = env.run(&["get", "restore.enabled"]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("keep `enabled`"), "{err}");
+}
+
+#[test]
 fn a_bad_value_means_the_defaults_for_every_setting_and_is_fixable() {
     let env = Env::new();
     env.write_config("[sounds]\nenabled = \"yes\"\n[restore]\nauto = false\n");
