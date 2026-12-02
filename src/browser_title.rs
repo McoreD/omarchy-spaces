@@ -2,11 +2,12 @@
 //! (fork-only, see fork/README.md). Chromium and its relatives, by window
 //! class; Spaces' browser adapters don't tell it.
 
-/// The page a regular window shows, from its title: `<page> - Google Chrome`.
-/// `None` for a new tab, and for a title that has more after the brand (a
-/// profile's name, another window's tab count), which isn't told from a page's.
-pub fn page_title(class: &str, title: &str) -> Option<String> {
-    let brands: &[&str] = match class {
+/// What a window of `class` shows, from its title, without the ` - <brand>`
+/// the browser adds: `None` when the class has no brand known, or the title
+/// doesn't end in it. The class is compared in lower case, as Hyprland and
+/// the adapters have it.
+pub fn without_brand<'a>(class: &str, title: &'a str) -> Option<&'a str> {
+    let brands: &[&str] = match class.to_lowercase().as_str() {
         "google-chrome" => &["Google Chrome"],
         "chromium" => &["Chromium"],
         "brave-browser" => &["Brave"],
@@ -14,9 +15,16 @@ pub fn page_title(class: &str, title: &str) -> Option<String> {
         "microsoft-edge" => &["Microsoft Edge", "Microsoft\u{200b} Edge"],
         _ => return None,
     };
-    let page = brands
+    brands
         .iter()
-        .find_map(|brand| title.strip_suffix(brand)?.strip_suffix(" - "))?;
+        .find_map(|brand| title.strip_suffix(brand)?.strip_suffix(" - "))
+}
+
+/// The page a regular window shows, from its title: `<page> - Google Chrome`.
+/// `None` for a new tab, and for a title that has more after the brand (a
+/// profile's name, another window's tab count), which isn't told from a page's.
+pub fn page_title(class: &str, title: &str) -> Option<String> {
+    let page = without_brand(class, title)?;
     (!page.is_empty() && page != "New Tab").then(|| page.to_string())
 }
 

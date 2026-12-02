@@ -77,7 +77,9 @@ fn recent_browser(clients: &[hypr::Client], space: &str) -> Option<Browser> {
     // 0 is the window that has focus, 1 the one before it; -1 has never had
     // it, so it goes last.
     windows.sort_by_key(|client| (client.focus < 0, client.focus));
-    windows.into_iter().find_map(of_window)
+    windows
+        .into_iter()
+        .find_map(|client| of_window(client, clients))
 }
 
 /// The page a new window opens on when no page was asked for.
@@ -104,14 +106,19 @@ fn browser_argv(browser: &Browser) -> Option<Vec<String>> {
 /// windows (Incognito, Guest, another profile's) would be taken for it.
 /// `None` when it can't be told: a window of the wrong profile is worse than
 /// none.
-fn of_window(client: &hypr::Client) -> Option<Browser> {
+fn of_window(client: &hypr::Client, clients: &[hypr::Client]) -> Option<Browser> {
     let pid = u32::try_from(client.pid).ok()?;
     ADAPTERS
         .iter()
-        .find_map(|adapter| of_window_in(*adapter, pid, client))
+        .find_map(|adapter| of_window_in(*adapter, pid, client, clients))
 }
 
-fn of_window_in(adapter: &dyn BrowserAdapter, pid: u32, client: &hypr::Client) -> Option<Browser> {
+fn of_window_in(
+    adapter: &dyn BrowserAdapter,
+    pid: u32,
+    client: &hypr::Client,
+    clients: &[hypr::Client],
+) -> Option<Browser> {
     if !adapter.owns_window_class(&client.class) || adapter.web_app_site(&client.class).is_some() {
         return None;
     }
@@ -137,6 +144,22 @@ fn of_window_in(adapter: &dyn BrowserAdapter, pid: u32, client: &hypr::Client) -
         (Some(&one), None) => one,
         _ => return None,
     };
+    // As many windows of the process with this title as the session notes
+    // with it, or the window could be another's (Incognito, Guest, a web
+    // app's) that shows the same page.
+    let same = clients
+        .iter()
+        .filter(|other| other.pid == client.pid && other.title == client.title)
+        .count();
+    let noted = files
+        .iter()
+        .filter(|file| file.profile == profile)
+        .flat_map(|file| adapter.read_session(file))
+        .filter(|noted| is_title_of(&client.class, &client.title, &noted.title))
+        .count();
+    if same > noted {
+        return None;
+    }
     Some(Browser {
         name: name.to_string(),
         class: String::new(),
@@ -153,8 +176,7 @@ fn of_window_in(adapter: &dyn BrowserAdapter, pid: u32, client: &hypr::Client) -
 /// after the page ("Docs - Work" for "Docs", ` (Incognito)`), a class whose
 /// brand isn't known, or an empty page title, tells nothing.
 fn is_title_of(class: &str, title: &str, page: &str) -> bool {
-    !page.is_empty()
-        && (title == page || browser_title::page_title(class, title).as_deref() == Some(page))
+    !page.is_empty() && (title == page || browser_title::without_brand(class, title) == Some(page))
 }
 
 /// Omarchy's default browser, if an adapter knows it. Its profile is left
@@ -269,7 +291,8 @@ mod tests {
     }
 
     fn profile(adapter: &Fake, class: &str, title: &str) -> Option<String> {
-        of_window_in(adapter, 7, &client(class, title)).and_then(|b| b.profile)
+        let window = client(class, title);
+        of_window_in(adapter, 7, &window, std::slice::from_ref(&window)).and_then(|b| b.profile)
     }
 
     #[test]
@@ -303,6 +326,47 @@ mod tests {
             profile(&one, "google-chrome", "Docs - Google Chrome (Incognito)"),
             None
         );
+    }
+
+    #[test]
+    fn a_new_tab_window_is_the_profile_that_alone_has_one() {
+        assert!(is_title_of(
+            "google-chrome",
+            "New Tab - Google Chrome",
+            "New Tab"
+        ));
+        assert!(is_title_of("Google-Chrome", "Docs - Google Chrome", "Docs"));
+        let one = Fake {
+            profiles: vec![("Default", "Docs"), ("Profile 1", "New Tab")],
+        };
+        assert_eq!(
+            profile(&one, "google-chrome", "New Tab - Google Chrome"),
+            Some("Profile 1".into())
+        );
+        let both = Fake {
+            profiles: vec![("Default", "New Tab"), ("Profile 1", "New Tab")],
+        };
+        assert_eq!(
+            profile(&both, "google-chrome", "New Tab - Google Chrome"),
+            None
+        );
+    }
+
+    #[test]
+    fn another_window_of_the_process_with_the_same_title_makes_it_unsure() {
+        let one = Fake {
+            profiles: vec![("Default", "Docs")],
+        };
+        let a = client("google-chrome", "Docs - Google Chrome");
+        let mut b = client("google-chrome", "Docs - Google Chrome");
+        b.address = "0x2".into();
+        let both = [a.clone(), b];
+        assert!(of_window_in(&one, 7, &a, &both).is_none());
+        assert!(of_window_in(&one, 7, &a, std::slice::from_ref(&a)).is_some());
+        // A window of another process with that title doesn't count.
+        let mut other = client("google-chrome", "Docs - Google Chrome");
+        other.pid = 8;
+        assert!(of_window_in(&one, 7, &a, &[a.clone(), other]).is_some());
     }
 
     #[test]
