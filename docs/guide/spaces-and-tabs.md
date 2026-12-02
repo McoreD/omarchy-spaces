@@ -6,7 +6,7 @@ A **space** holds one piece of work. Each space has its own **tabs**, and each t
 
 **Opening.** Click `+` at the end of the list. The space opens in the folder you're in, or in your home folder if you aren't in one, with a terminal, or with what your [`[new_space] command`](configuration.md#what-a-new-space-or-tab-opens-with) runs in its place. You go there once the first window is up, so you never see the space empty. Scripts that open a space with `space new --silent` or `-- <cmd>` get a terminal.
 
-**Opening nothing.** With `command = ""` in `[new_space]`, the space opens empty and you go there. It's like a browser's new tab: it stays while you're on it, and you can open things in it (`space terminal`, a new tab, a window sent there), in its folder. If you leave it while it's still empty, it ends and leaves the sidebar, unless `tabs.style` is `omarchy`, which keeps it until you close it. Once it has a window, it's a space like any other.
+**Opening nothing.** With `command = ""` in `[new_space]`, the space opens empty and you go there. It's like a browser's new tab: it stays while you're on it, and you can open things in it (`space terminal`, a new tab, a window sent there), in its folder. If you leave it while it's still empty, it stays, like every space, until you close it. Once it has a window, it's a space like any other.
 
 **Naming.** A space is called after the folder its first terminal is in: the repository's folder when it's in one, `~` for your home folder. The name follows that terminal as it changes folder. One opened without a terminal is called after the folder it was opened in. Rename the space when you want a name that stays; an empty name has it called after its folder again.
 

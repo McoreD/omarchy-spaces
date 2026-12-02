@@ -805,7 +805,6 @@ const SCHEMA = {
     { key: "tabs.style", section: "tabs", section_title: "Tabs", page: "General", label: "Tabs", help: "", type: "choice", default: "browser", value: "omarchy",
       options: [{ value: "browser", label: "Like a browser" }, { value: "omarchy", label: "Like Omarchy" }] },
     { key: "restore.enabled", section: "restore", section_title: "Restore", page: "General", label: "Restore on start", help: "Open them again.", type: "bool", default: true, value: true },
-    { key: "restore.agents", section: "restore", section_title: "Restore", page: "General", label: "Agents", help: "", type: "bool", default: true, value: false },
   ],
 }
 const schema = () => parseSchema(JSON.stringify(SCHEMA))
@@ -813,7 +812,7 @@ const settingNamed = (key) => schema().find((setting) => setting.key === key)
 
 test("reads the schema, leaving out what isn't well formed", () => {
   const settings = schema()
-  assert.deepEqual(settings.map((s) => s.key), ["new_space.open", "tabs.style", "restore.enabled", "restore.agents"])
+  assert.deepEqual(settings.map((s) => s.key), ["new_space.open", "tabs.style", "restore.enabled"])
   assert.equal(settings[0].sectionTitle, "New spaces")
   assert.equal(settings[0].none, true)
   assert.equal(settings[1].none, false)
@@ -822,7 +821,7 @@ test("reads the schema, leaving out what isn't well formed", () => {
   assert.deepEqual(settings[1].groups, {})
   assert.equal(settings[1].problem, "")
   assert.equal(settings[1].options[0].icon, "")
-  assert.deepEqual(schemaValues(settings), { "new_space.open": ["files", "claude"], "tabs.style": "omarchy", "restore.enabled": true, "restore.agents": false })
+  assert.deepEqual(schemaValues(settings), { "new_space.open": ["files", "claude"], "tabs.style": "omarchy", "restore.enabled": true })
   assert.deepEqual(parseSchema("oops"), [])
   assert.deepEqual(parseSchema(""), [])
   assert.deepEqual(parseSchema('{"settings": 3}'), [])
@@ -835,12 +834,12 @@ test("the panel lists each section, setting and option, and the cursor skips the
   assert.deepEqual(items.map((item) => item.kind), [
     "section", "heading", "option", "option", "option", "subheading", "grid",
     "section", "heading", "option", "option",
-    "section", "option", "option",
+    "section", "option",
   ])
   assert.equal(items[0].title, "New spaces")
   assert.deepEqual(items.filter((item) => item.kind === "option").map((item) => item.value || item.name),
-    ["none", "terminal", "files", "browser", "omarchy", "Restore on start", "Agents"])
-  assert.equal(items.filter((item) => item.kind === "section").length, 3, "restore's two share a section")
+    ["none", "terminal", "files", "browser", "omarchy", "Restore on start"])
+  assert.equal(items.filter((item) => item.kind === "section").length, 3, "one each for the rest")
   assert.equal(items[2].name, "None")
   assert.equal(items[4].icon, "folio")
   assert.equal(items[12].help, "Open them again.", "a switch carries its own help")
@@ -860,8 +859,8 @@ test("the panel lists each section, setting and option, and the cursor skips the
   assert.equal(nextFocus(items, 4, 1), 6, "the grid is one stop")
   assert.equal(nextFocus(items, 6, 1), 9, "over the section and the heading")
   assert.equal(nextFocus(items, 9, -1), 6)
-  assert.equal(nextFocus(items, 13, 1), 2, "round to the top")
-  assert.equal(nextFocus(items, 2, -1), 13, "round to the bottom")
+  assert.equal(nextFocus(items, 12, 1), 2, "round to the top")
+  assert.equal(nextFocus(items, 2, -1), 12, "round to the bottom")
   assert.equal(nextFocus([{ kind: "section" }], 0, 1), -1)
   assert.equal(firstFocus([]), -1)
   assert.equal(leadIn(items, 2), 0, "the section and the heading")
@@ -994,8 +993,8 @@ test("the cursor moves through a grid by cell and row, and in and out of it", ()
   assert.deepEqual(go(at(6, 2), "down"), at(9, 0), "out the bottom, to the next row")
   assert.deepEqual(go(at(6, 1), "up"), at(4, 0), "out the top, to the row above")
   assert.deepEqual(go(at(9, 0), "up"), at(6, 2), "into the grid from below: its last row, its first column")
-  assert.deepEqual(go(at(13, 0), "down"), at(2, 0), "round to the top")
-  assert.deepEqual(go(at(2, 0), "up"), at(13, 0), "round to the bottom")
+  assert.deepEqual(go(at(12, 0), "down"), at(2, 0), "round to the top")
+  assert.deepEqual(go(at(2, 0), "up"), at(12, 0), "round to the bottom")
   // The column is kept between a row of cells and the next.
   assert.deepEqual(go(at(6, 1), "up", 3), at(4, 0))
   assert.deepEqual(moveCursor(items, at(9, 0), "up", 3), at(6, 0), "three to a row: the grid's one row")

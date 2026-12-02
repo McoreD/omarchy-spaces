@@ -15,7 +15,7 @@ Which profile a link opens in: the space's (meta key `browser.profile`, with
 spaces (`[browser] profile` in config.toml), else the one the space's windows
 are in. A link opens as a tab only in a window of the space that is sure to be
 of that profile; else it gets a window of its own in the space. What this can't
-tell (Firefox, a profile it can't be sure of) it leaves to `space browser`.
+tell (a browser or a profile it can't be sure of) it leaves to `space browser`.
 
 See docs/guide/browser.md and fork/README.md.
 """
