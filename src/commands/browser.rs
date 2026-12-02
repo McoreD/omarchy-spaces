@@ -7,7 +7,8 @@ use std::process::Command;
 
 use anyhow::Result;
 
-use crate::browser::{ADAPTERS, Browser, SessionFile};
+use crate::browser::{ADAPTERS, Browser, BrowserAdapter, SessionFile};
+use crate::browser_title;
 use crate::desktop;
 use crate::hypr::{self, Hypr};
 use crate::launch;
@@ -95,70 +96,65 @@ fn browser_argv(browser: &Browser) -> Option<Vec<String>> {
 
 /// The browser a window is, with its profile and no pages, if an adapter
 /// knows it by the session files its process has open: to open another window
-/// like its regular ones. One process may run several profiles, so with more
-/// than one it is the profile that has a window titled as this one, and only
-/// when that is exactly one. `None` when it can't be told: a window of the
-/// wrong profile is worse than none.
+/// like its regular ones. Only a regular window of a class the adapter owns
+/// counts: a web app's doesn't, and an Incognito or Guest window shows no
+/// title of the profile's session. One process may run several profiles, so
+/// it is the profile that has a window titled as this one, and only when that
+/// is exactly one, also when the process has a single profile: its other
+/// windows (Incognito, Guest, another profile's) would be taken for it.
+/// `None` when it can't be told: a window of the wrong profile is worse than
+/// none.
 fn of_window(client: &hypr::Client) -> Option<Browser> {
     let pid = u32::try_from(client.pid).ok()?;
-    ADAPTERS.iter().find_map(|adapter| {
-        let files: Vec<SessionFile> = adapter
-            .session_files(pid)
-            .into_iter()
-            .filter(|file| file.group == REGULAR)
-            .collect();
-        if files.is_empty() {
-            return None;
-        }
-        let mut profiles: Vec<(&str, &str)> = files
+    ADAPTERS
+        .iter()
+        .find_map(|adapter| of_window_in(*adapter, pid, client))
+}
+
+fn of_window_in(adapter: &dyn BrowserAdapter, pid: u32, client: &hypr::Client) -> Option<Browser> {
+    if !adapter.owns_window_class(&client.class) || adapter.web_app_site(&client.class).is_some() {
+        return None;
+    }
+    let files: Vec<SessionFile> = adapter
+        .session_files(pid)
+        .into_iter()
+        .filter(|file| file.group == REGULAR)
+        .collect();
+    let mut profiles: Vec<(&str, &str)> = files
+        .iter()
+        .map(|file| (file.name, file.profile.as_str()))
+        .collect();
+    profiles.sort_unstable();
+    profiles.dedup();
+    let mut titled = profiles.iter().filter(|(_, profile)| {
+        files
             .iter()
-            .map(|file| (file.name, file.profile.as_str()))
-            .collect();
-        profiles.sort_unstable();
-        profiles.dedup();
-        let (name, profile) = match profiles[..] {
-            [only] => only,
-            _ => {
-                let mut titled = profiles.iter().filter(|(_, profile)| {
-                    files
-                        .iter()
-                        .filter(|file| file.profile == *profile)
-                        .flat_map(|file| adapter.read_session(file))
-                        .any(|noted| is_title_of(&client.title, &noted.title))
-                });
-                match (titled.next(), titled.next()) {
-                    (Some(&one), None) => one,
-                    _ => return None,
-                }
-            }
-        };
-        Some(Browser {
-            name: name.to_string(),
-            class: String::new(),
-            profile: Some(profile.to_string()),
-            app: false,
-            urls: Vec::new(),
-            tab: 0,
-        })
+            .filter(|file| file.profile == *profile)
+            .flat_map(|file| adapter.read_session(file))
+            .any(|noted| is_title_of(&client.class, &client.title, &noted.title))
+    });
+    let (name, profile) = match (titled.next(), titled.next()) {
+        (Some(&one), None) => one,
+        _ => return None,
+    };
+    Some(Browser {
+        name: name.to_string(),
+        class: String::new(),
+        profile: Some(profile.to_string()),
+        app: false,
+        urls: Vec::new(),
+        tab: 0,
     })
 }
 
-/// Whether a window titled `title` shows the page titled `page`: the title is
-/// that page's, with at most the browser's name after it (` - Chromium`, which
-/// holds no ` - ` itself). A title that only starts with the page's, or an
-/// empty page title, tells nothing. The same rule as `Browsers::refresh` and
-/// `space-open-link` apply.
-fn is_title_of(title: &str, page: &str) -> bool {
-    if page.is_empty() {
-        return false;
-    }
-    match title.strip_prefix(page) {
-        Some("") => true,
-        Some(rest) => rest
-            .strip_prefix(" - ")
-            .is_some_and(|brand| !brand.contains(" - ")),
-        None => false,
-    }
+/// Whether a window of `class` titled `title` shows the page titled `page`:
+/// the title is that page's alone, or with the browser's own brand after it
+/// (` - Chromium`), as `browser_title::page_title` knows it. Anything else
+/// after the page ("Docs - Work" for "Docs", ` (Incognito)`), a class whose
+/// brand isn't known, or an empty page title, tells nothing.
+fn is_title_of(class: &str, title: &str, page: &str) -> bool {
+    !page.is_empty()
+        && (title == page || browser_title::page_title(class, title).as_deref() == Some(page))
 }
 
 /// Omarchy's default browser, if an adapter knows it. Its profile is left
@@ -185,14 +181,142 @@ fn default_browser() -> Option<Browser> {
 
 #[cfg(test)]
 mod tests {
-    use super::is_title_of;
+    use super::*;
+    use crate::browser::{ClassPattern, Noted};
+    use crate::desktop::Entries;
 
     #[test]
-    fn a_title_is_a_pages_with_at_most_the_browsers_name_after() {
-        assert!(is_title_of("beta", "beta"));
-        assert!(is_title_of("beta - Google Chrome", "beta"));
-        assert!(!is_title_of("beta - more - Google Chrome", "beta"));
-        assert!(!is_title_of("beta and more - Google Chrome", "beta"));
-        assert!(!is_title_of("anything", ""));
+    fn a_title_is_a_pages_with_at_most_the_browsers_brand_after() {
+        let is = |title, page| is_title_of("google-chrome", title, page);
+        assert!(is("beta", "beta"));
+        assert!(is("beta - Google Chrome", "beta"));
+        assert!(!is("beta - more - Google Chrome", "beta"));
+        assert!(!is("beta and more - Google Chrome", "beta"));
+        assert!(!is("anything", ""));
+        // Not the brand: a profile's name, or another browser's.
+        assert!(!is("Docs - Work", "Docs"));
+        assert!(!is("Docs - Work - Google Chrome", "Docs"));
+        assert!(is("Docs - Work - Google Chrome", "Docs - Work"));
+        assert!(!is("Docs - Chromium", "Docs"));
+        assert!(!is_title_of("unknown", "Docs - Chromium", "Docs"));
+    }
+
+    struct Fake {
+        profiles: Vec<(&'static str, &'static str)>,
+    }
+
+    impl BrowserAdapter for Fake {
+        fn owns_browser(&self, name: &str) -> bool {
+            name == "google-chrome"
+        }
+        fn owns_window_class(&self, class: &str) -> bool {
+            class == "google-chrome" || class.starts_with("chrome-app.")
+        }
+        fn session_files(&self, _pid: u32) -> Vec<SessionFile> {
+            self.profiles
+                .iter()
+                .map(|(profile, _)| SessionFile {
+                    path: profile.into(),
+                    name: "google-chrome",
+                    profile: profile.to_string(),
+                    group: REGULAR,
+                })
+                .collect()
+        }
+        fn read_session(&self, file: &SessionFile) -> Vec<Noted> {
+            self.profiles
+                .iter()
+                .filter(|(profile, _)| *profile == file.profile)
+                .map(|(_, title)| Noted {
+                    id: 1,
+                    browser: Browser {
+                        name: "google-chrome".into(),
+                        class: String::new(),
+                        profile: None,
+                        app: false,
+                        urls: Vec::new(),
+                        tab: 0,
+                    },
+                    title: title.to_string(),
+                })
+                .collect()
+        }
+        fn window_group(&self, _: &crate::browser::Window) -> u8 {
+            REGULAR
+        }
+        fn web_app_site<'a>(&self, class: &'a str) -> Option<&'a str> {
+            class.strip_prefix("chrome-app.")
+        }
+        fn class_pattern(&self, _: &Browser) -> ClassPattern {
+            ClassPattern::exact("google-chrome")
+        }
+        fn browser_command(&self, _: &Browser, _: &Entries) -> Option<Vec<String>> {
+            None
+        }
+        fn opens_itself(&self, _: &Browser) -> bool {
+            false
+        }
+    }
+
+    fn client(class: &str, title: &str) -> hypr::Client {
+        serde_json::from_value(serde_json::json!({
+            "pid": 7,
+            "class": class,
+            "title": title,
+            "workspace": {"id": 1, "name": "1"},
+        }))
+        .unwrap()
+    }
+
+    fn profile(adapter: &Fake, class: &str, title: &str) -> Option<String> {
+        of_window_in(adapter, 7, &client(class, title)).and_then(|b| b.profile)
+    }
+
+    #[test]
+    fn a_web_app_window_takes_no_profile() {
+        let one = Fake {
+            profiles: vec![("Default", "Docs")],
+        };
+        assert_eq!(
+            profile(&one, "google-chrome", "Docs - Google Chrome"),
+            Some("Default".into())
+        );
+        assert_eq!(
+            profile(&one, "chrome-app.docs.example__-Default", "Docs"),
+            None
+        );
+        assert_eq!(profile(&one, "firefox", "Docs - Google Chrome"), None);
+    }
+
+    #[test]
+    fn a_lone_profile_needs_a_title_of_its_session_too() {
+        let one = Fake {
+            profiles: vec![("Default", "Docs")],
+        };
+        // Another profile's or an Incognito window of the same process.
+        assert_eq!(profile(&one, "google-chrome", "Mail - Google Chrome"), None);
+        assert_eq!(
+            profile(&one, "google-chrome", "Docs - Work - Google Chrome"),
+            None
+        );
+        assert_eq!(
+            profile(&one, "google-chrome", "Docs - Google Chrome (Incognito)"),
+            None
+        );
+    }
+
+    #[test]
+    fn two_profiles_with_the_same_title_are_not_told_apart() {
+        let two = Fake {
+            profiles: vec![("Default", "Docs"), ("Profile 1", "Docs")],
+        };
+        assert_eq!(profile(&two, "google-chrome", "Docs - Google Chrome"), None);
+        let two = Fake {
+            profiles: vec![("Default", "Docs"), ("Profile 1", "Mail")],
+        };
+        assert_eq!(
+            profile(&two, "google-chrome", "Mail - Google Chrome"),
+            Some("Profile 1".into())
+        );
     }
 }

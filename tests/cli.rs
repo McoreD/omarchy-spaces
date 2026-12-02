@@ -7875,9 +7875,9 @@ fn browser_space(env: &Env) {
 fn space_browser_opens_the_profile_of_the_most_recently_focused_window() {
     let env = Env::new();
     browser_space(&env);
-    let old = chrome_window(&env, "s1:1", "A - Google Chrome", &[("Default", "a")]);
-    let recent = chrome_window(&env, "s1:1", "B - Google Chrome", &[("Profile 3", "b")]);
-    let never = chrome_window(&env, "s1:1", "C - Google Chrome", &[("Profile 5", "c")]);
+    let old = chrome_window(&env, "s1:1", "A - Google Chrome", &[("Default", "A")]);
+    let recent = chrome_window(&env, "s1:1", "B - Google Chrome", &[("Profile 3", "B")]);
+    let never = chrome_window(&env, "s1:1", "C - Google Chrome", &[("Profile 5", "C")]);
     // 0 has focus; -1 never had it and is the last to be chosen, though it is
     // the least number.
     env.set_focus(&old.address, 4);
@@ -7897,7 +7897,7 @@ fn space_browser_opens_the_profile_of_the_most_recently_focused_window() {
         &env,
         "special:scratch",
         "D - Google Chrome",
-        &[("Profile 7", "d")],
+        &[("Profile 7", "D")],
     );
     env.set_focus(&scratch.address, 0);
     env.set_focus(&old.address, 2);
@@ -7940,7 +7940,7 @@ fn space_browser_never_guesses_between_two_profiles_of_one_process() {
 fn space_browser_goes_back_to_the_profile_the_space_last_had() {
     let env = Env::new();
     browser_space(&env);
-    let w = chrome_window(&env, "s1:1", "A - Google Chrome", &[("Profile 3", "a")]);
+    let w = chrome_window(&env, "s1:1", "A - Google Chrome", &[("Profile 3", "A")]);
     env.set_focus(&w.address, 0);
     assert!(space_browser(&env).contains("--profile-directory=Profile 3"));
     // Its windows are gone: it is remembered.
