@@ -18,7 +18,8 @@ use crate::name;
 /// back what was read takes a lock too (`lock`), so two `space` processes
 /// racing on a keypress don't undo each other's change.
 /// A symlink is written through to its target (a dangling one makes the
-/// target), and the file keeps its mode, from the moment it exists.
+/// target), and the file keeps its mode, from the moment it exists. A new
+/// one is private to the user (0600), as state is.
 pub fn write_atomic(path: &Path, contents: &str) -> Result<()> {
     use std::io::Write;
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -34,7 +35,7 @@ pub fn write_atomic(path: &Path, contents: &str) -> Result<()> {
         name.to_string_lossy(),
         std::process::id()
     ));
-    let mode = fs::metadata(path).map_or(0o666, |meta| meta.permissions().mode() & 0o7777);
+    let mode = fs::metadata(path).map_or(0o600, |meta| meta.permissions().mode() & 0o7777);
     let _ = fs::remove_file(&tmp);
     let mut file = File::options()
         .write(true)
@@ -312,6 +313,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let last = Last::load(&dir.path().join("nowhere")).unwrap();
         assert_eq!(last.get("ren"), None);
+    }
+
+    #[test]
+    fn a_new_file_is_private_to_the_user() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sub/browser.json");
+        write_atomic(&path, "{}").unwrap();
+        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
     }
 
     #[test]
