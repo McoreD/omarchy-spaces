@@ -74,18 +74,15 @@ fn deserialize_wrapper<'de, D: Deserializer<'de>>(
     Ok(argv)
 }
 
-/// `[restore]`: whether the plugin restores on start, and what comes back.
+/// `[restore]`: whether your spaces open again after a restart. What comes back
+/// isn't configurable: everything that can.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Restore {
     /// Whether the plugin opens your last spaces again after a restart. `space
-    /// restore` does either way.
-    pub auto: bool,
-    /// Whether a restart picks up the agents' conversations again.
-    pub agents: bool,
-    /// Whether a restart opens the browser's windows again, and so whether
-    /// what they hold is saved.
-    pub browsers: bool,
+    /// restore` does either way. 0.4.0 called it `auto`.
+    #[serde(alias = "auto")]
+    pub enabled: bool,
     #[serde(flatten)]
     unknown: Unknown,
 }
@@ -93,9 +90,7 @@ pub struct Restore {
 impl Default for Restore {
     fn default() -> Self {
         Self {
-            auto: true,
-            agents: true,
-            browsers: true,
+            enabled: true,
             unknown: Unknown::new(),
         }
     }
@@ -179,7 +174,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let config = Config::load_from(&dir.path().join("config.toml")).unwrap();
         let restore = config.restore;
-        assert!(restore.auto && restore.agents && restore.browsers);
+        assert!(restore.enabled);
         assert!(!config.sounds.enabled, "no new noises unless you ask");
         assert_eq!(config.terminal.wrapper, None);
     }
@@ -198,13 +193,11 @@ mod tests {
 
     #[test]
     fn reads_restore() {
-        let restore = read("[restore]\nbrowsers = false\n").unwrap().restore;
-        assert!(restore.auto && restore.agents && !restore.browsers);
-
-        let restore = read("[restore]\nauto = false\nagents = false\n")
-            .unwrap()
-            .restore;
-        assert!(!restore.auto && !restore.agents && restore.browsers);
+        let config = read("[restore]\nenabled = false\n").unwrap();
+        assert!(!config.restore.enabled);
+        let config = read("[restore]\nauto = false\n").unwrap();
+        assert!(!config.restore.enabled, "0.4.0's name still works");
+        assert!(config.unknown().is_empty());
     }
 
     #[test]
@@ -249,12 +242,12 @@ mod tests {
         let config = read(
             "roots = [\"~/dev\"]\n\
              [terminal]\nfont = \"mono\"\n\
-             [restore]\nbrowsers = false\napps = true\n\
+             [restore]\nenabled = false\nbrowsers = false\n\
              [sounds]\nenabled = true\nbell = { a = 1.5 }\n\
              [icons]\nsize = 2\n",
         )
         .unwrap();
-        assert!(!config.restore.browsers && config.restore.auto);
+        assert!(!config.restore.enabled);
         assert!(config.sounds.enabled);
         assert_eq!(
             config.unknown(),
@@ -262,7 +255,7 @@ mod tests {
                 "icons",
                 "roots",
                 "terminal.font",
-                "restore.apps",
+                "restore.browsers",
                 "sounds.bell",
             ]
         );
