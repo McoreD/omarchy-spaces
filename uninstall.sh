@@ -65,6 +65,8 @@ bring_windows_home() {
 # The link is followed first, and the copy is always made, so nothing dangles.
 find_opener() {
   local src copy
+  # Nothing hooked, nothing to put back: no copy to make.
+  [[ -f $state/omarchy-browser.desktop.orig || -f $state/omarchy-browser.desktop.none ]] || return 0
   src=$(command -v space-open-link || true)
   [[ -n $src ]] && src=$(readlink -f "$src" 2>/dev/null)
   if [[ -z $src || ! -f $src ]]; then
