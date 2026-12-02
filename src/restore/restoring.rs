@@ -13,7 +13,7 @@ use crate::monitors::Blocks;
 use crate::paths;
 use crate::reserve;
 use crate::session;
-use crate::spaces::Store;
+use crate::spaces::{self, Store};
 
 use super::HIDDEN;
 use super::plan::Planned;
@@ -307,12 +307,8 @@ impl Restoring {
         for (tab, name) in &saved.tabs {
             entry.tabs.entry(*tab).or_insert_with(|| name.clone());
         }
-        for (key, value) in &saved.meta {
-            entry
-                .meta
-                .entry(key.clone())
-                .or_insert_with(|| value.clone());
-        }
+        // The browser profile and its browser go together (fork guard).
+        spaces::fill_meta(&mut entry.meta, saved.meta.clone());
         if !saved.home {
             entry.name = entry.name.take().or_else(|| saved.name.clone());
             entry.icon = entry.icon.take().or_else(|| saved.icon.clone());

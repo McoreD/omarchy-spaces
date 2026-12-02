@@ -272,6 +272,23 @@ pub fn fold_browser_profile(
     }
 }
 
+/// Adds the keys of `from` that `meta` lacks. The browser profile and its
+/// browser are one unit: if `meta` has either, none of `from`'s is taken, so an
+/// old `browser.profile_browser` never attaches to a newer `browser.profile`.
+pub fn fill_meta(
+    meta: &mut BTreeMap<String, serde_json::Value>,
+    from: impl IntoIterator<Item = (String, serde_json::Value)>,
+) {
+    let unit = [BROWSER_PROFILE_KEY, BROWSER_PROFILE_BROWSER_KEY];
+    let has_unit = unit.iter().any(|key| meta.contains_key(*key));
+    for (key, value) in from {
+        if has_unit && unit.contains(&key.as_str()) {
+            continue;
+        }
+        meta.entry(key).or_insert(value);
+    }
+}
+
 /// A metadata key: non-empty, no whitespace or control characters.
 pub fn clean_meta_key(raw: &str) -> Result<String> {
     let key = raw.trim();
@@ -397,6 +414,30 @@ pub fn clean_icon(raw: &str) -> Result<Option<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn meta_is_filled_with_the_browser_profile_as_one_unit() {
+        let value = |text: &str| serde_json::Value::String(text.into());
+        let old = [
+            (BROWSER_PROFILE_KEY.to_string(), value("Old")),
+            (
+                BROWSER_PROFILE_BROWSER_KEY.to_string(),
+                value("brave-browser"),
+            ),
+            ("note".to_string(), value("x")),
+        ];
+        // A newer profile without a browser keeps none of the old browser.
+        let mut meta = BTreeMap::from([(BROWSER_PROFILE_KEY.to_string(), value("New"))]);
+        fill_meta(&mut meta, old.clone());
+        assert_eq!(meta[BROWSER_PROFILE_KEY], "New");
+        assert!(!meta.contains_key(BROWSER_PROFILE_BROWSER_KEY));
+        assert_eq!(meta["note"], "x");
+        // With neither, both come along.
+        let mut meta = BTreeMap::new();
+        fill_meta(&mut meta, old);
+        assert_eq!(meta[BROWSER_PROFILE_KEY], "Old");
+        assert_eq!(meta[BROWSER_PROFILE_BROWSER_KEY], "brave-browser");
+    }
 
     #[test]
     fn round_trips() {
