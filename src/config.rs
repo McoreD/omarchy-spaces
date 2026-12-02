@@ -262,17 +262,7 @@ impl Config {
     /// whole.
     pub fn parse(text: &str, path: &Path) -> Result<Self> {
         let mut config: Self = toml::from_str(text)
-            .map_err(|e| {
-                let said = e.to_string();
-                // `auto` is `enabled`'s old name: serde only says the one.
-                if said.contains("duplicate field `enabled`") {
-                    anyhow::anyhow!(
-                        "{said}\n`[restore]` has both `auto` and `enabled`, which are the same setting: keep `enabled`"
-                    )
-                } else {
-                    anyhow::anyhow!(said)
-                }
-            })
+            .map_err(restore_auto_hint)
             .with_context(|| format!("can't read {}", paths::tilde(path)))?;
         // A style that isn't one is read as a browser's. `tab_style()` is the
         // one that warns of it, so that it's said once.
@@ -411,6 +401,20 @@ fn style_in(table: &toml::Table, config: &Path) -> TabStyle {
         );
         TabStyle::default()
     })
+}
+
+/// A toml error as it is said, with a note when `[restore]` has both `auto`
+/// and `enabled`, as serde only says the one. The toml error stays the cause.
+fn restore_auto_hint(e: toml::de::Error) -> anyhow::Error {
+    let duplicate = e.to_string().contains("duplicate field `enabled`");
+    let error = anyhow::Error::new(e);
+    if duplicate {
+        error.context(
+            "`[restore]` has both `auto` and `enabled`, which are the same setting: keep `enabled`",
+        )
+    } else {
+        error
+    }
 }
 
 #[cfg(test)]

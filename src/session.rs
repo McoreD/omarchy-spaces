@@ -269,6 +269,7 @@ fn merge(left: Session, mut saved: Session) -> Session {
         for (tab, name) in left.tabs {
             home.tabs.entry(tab).or_insert(name);
         }
+        // fork: keep `home`'s meta across the merge.
         crate::spaces::fill_meta(&mut home.meta, left.meta);
     }
     saved.spaces.splice(0..0, spaces);
