@@ -108,6 +108,12 @@ Item {
   // the shell runs, and the rows of that page.
   property var settingsPages: []
   property string settingsPage: ""
+  // The tabs: those pages, then About, the panel's own page (Spaces.ABOUT_PAGE),
+  // which shows what `space-settings about --json` said (Spaces.aboutRows):
+  // read as About is shown, null until then.
+  readonly property var settingsTabs: Spaces.panelTabs(root.settingsPages)
+  property var aboutInfo: null
+  property string aboutError: ""
   property var settingsItems: []
   property var settingsValues: ({})
   // The writes still to do, the argument of each by key, and the key being
@@ -193,6 +199,7 @@ Item {
     root.settingsErrors = ({})
     root.settingsOpen = true
     root.readSettings()
+    if (root.settingsPage === Spaces.ABOUT_PAGE) root.readAbout()
   }
 
   function closeSettings() {
@@ -215,6 +222,13 @@ Item {
     if (page === root.settingsPage) return
     root.settingsItems = Spaces.settingsItems(root.settingsList, page)
     root.settingsPage = page
+    if (page === Spaces.ABOUT_PAGE) root.readAbout()
+  }
+
+  function readAbout() {
+    root.aboutError = ""
+    aboutProc.running = false
+    aboutProc.running = true
   }
 
   function settingNamed(key) {
@@ -279,7 +293,7 @@ Item {
         var list = Spaces.parseSchema(text)
         var pages = Spaces.schemaPages(list)
         // Nothing read (an error): the page stays, to come back to.
-        var page = pages.length > 0 ? Spaces.currentPage(pages, root.settingsPage) : root.settingsPage
+        var page = pages.length > 0 ? Spaces.currentPage(Spaces.panelTabs(pages), root.settingsPage) : root.settingsPage
         var items = Spaces.settingsItems(list, page)
         root.settingsList = list
         if (!Spaces.sameItems(pages, root.settingsPages)) root.settingsPages = pages
@@ -304,6 +318,24 @@ Item {
       if (!root.readAgain) return
       root.readAgain = false
       root.readSettings()
+    }
+  }
+
+  Process {
+    id: aboutProc
+    command: ["space-settings", "about", "--json"]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        var info = Spaces.parseAbout(text)
+        if (info !== null) root.aboutInfo = info
+      }
+    }
+    stderr: StdioCollector {
+      id: aboutErrors
+    }
+    onExited: function(code) {
+      if (code === 0) return
+      root.aboutError = String(aboutErrors.text || "").trim() || "Couldn't read the versions"
     }
   }
 

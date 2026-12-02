@@ -462,3 +462,67 @@ fn it_prints_its_own_name_with_a_failure() {
     let err = env.fails(&["get", "nosuch.key"]);
     assert!(err.contains("no setting 'nosuch.key'"), "{err}");
 }
+
+/// A `space` on PATH that prints `space <version>` for `--version`.
+fn fake_space(env: &Env, version: &str) {
+    let stub = env.home().join("stubs/space");
+    fs::write(&stub, format!("#!/bin/sh\necho 'space {version}'\n")).unwrap();
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// The version in the workspace's root Cargo.toml, as the build baked it in.
+fn workspace_version() -> String {
+    let manifest =
+        fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.toml")).unwrap();
+    let line = manifest
+        .lines()
+        .skip_while(|l| l.trim() != "[package]")
+        .find(|l| l.starts_with("version"))
+        .unwrap();
+    line.split('"').nth(1).unwrap().to_string()
+}
+
+#[test]
+fn about_json_has_its_shape() {
+    let env = Env::new();
+    fake_space(&env, &workspace_version());
+    let about: Value = serde_json::from_str(&env.ok(&["about", "--json"])).unwrap();
+    assert_eq!(about["space"], json!(workspace_version()));
+    assert_eq!(about["settings"], json!(env!("CARGO_PKG_VERSION")));
+    assert!(about["commit"]["sha"].is_string());
+    assert!(about["commit"]["date"].is_string());
+    assert!(about["dirty"].is_boolean() || about["dirty"].is_null());
+    assert!(about["upstream_tag"].is_string());
+    assert!(about["ahead"].is_u64() || about["ahead"].is_null());
+    assert_eq!(about["fork"], "https://github.com/McoreD/omarchy-spaces");
+    assert_eq!(about["upstream"], "https://github.com/t4t5/omarchy-spaces");
+    assert_eq!(about["mismatch"], false);
+    assert!(about.get("mismatch_reason").is_none());
+}
+
+#[test]
+fn about_flags_a_space_of_another_version() {
+    let env = Env::new();
+    fake_space(&env, "0.0.1");
+    let about: Value = serde_json::from_str(&env.ok(&["about", "--json"])).unwrap();
+    assert_eq!(about["space"], "0.0.1");
+    assert_eq!(about["mismatch"], true);
+    let reason = about["mismatch_reason"].as_str().unwrap();
+    assert!(reason.contains("0.0.1") && reason.contains(&workspace_version()));
+    // The plain text carries the warning too.
+    let text = env.ok(&["about"]);
+    assert!(text.contains("warning"), "{text}");
+}
+
+#[test]
+fn about_without_a_space_on_path_says_null() {
+    let env = Env::new();
+    let stub = env.home().join("stubs/space");
+    fs::write(&stub, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+    let about: Value = serde_json::from_str(&env.ok(&["about", "--json"])).unwrap();
+    assert!(about["space"].is_null());
+    assert_eq!(about["mismatch"], false);
+    let text = env.ok(&["about"]);
+    assert!(text.starts_with("space    not found"), "{text}");
+}

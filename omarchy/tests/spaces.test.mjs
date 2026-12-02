@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 
-import { schemaPages, currentPage, pageAfter, atTop, LONG_CHOICE, readCounts, parseSchema, schemaValues, settingsItems, sameItems, isOn, nextFocus, firstFocus, leadIn, moveCursor, optionAt, cellLabel, gridColumns, toggled, settingArg, NONE, cursorIndex, EMPTY, fileUrl, filterIcons, gridMove, isGlyph, isImageIcon, isVersionError, needsUpdate, parseEmojis, parseGlyphs, parseManifestVersion, badgeColor, parseBarEntry, pluginSettings, sidebarSlot, isBuiltinSidebarBlock, sidebarBlockHeights, widgetWidths, tabsSlot, expandPath, customModuleUrl, headerOnBar, numeralFor, publicSpace, publicSpaceRow, publicTab, publicTerminal, closeTabWarning, fairCap, barLook, DEFAULT_PALETTE, monogram, themePalette, ease, filterRows, windowRows, searchRows, combinesSearch, windowDetail, parseFlag, sameRows, gapLeft, parseWindows, changesWindows, sameWindows, windowsOf, findTab, focusedMonitor, initialIndex, monitorNamed, nameInput, ordered, orderSettled, parseState, recessAlpha, renameCommand, rowActions, browserProfileChoices, profileChoicesError, profileActions, profileCommand, score, stepAction, statusColors, tabActions, windowMotion, startsDrag, dropIndex, dragShift, moveRow, tabDragOffset, tabDropIndex, reorderTabs, sameTabs, tabCells, tabGaps, tabShifts } from "../Spaces.mjs"
+import { ABOUT_PAGE, panelTabs, parseAbout, aboutRows, schemaPages, currentPage, pageAfter, atTop, LONG_CHOICE, readCounts, parseSchema, schemaValues, settingsItems, sameItems, isOn, nextFocus, firstFocus, leadIn, moveCursor, optionAt, cellLabel, gridColumns, toggled, settingArg, NONE, cursorIndex, EMPTY, fileUrl, filterIcons, gridMove, isGlyph, isImageIcon, isVersionError, needsUpdate, parseEmojis, parseGlyphs, parseManifestVersion, badgeColor, parseBarEntry, pluginSettings, sidebarSlot, isBuiltinSidebarBlock, sidebarBlockHeights, widgetWidths, tabsSlot, expandPath, customModuleUrl, headerOnBar, numeralFor, publicSpace, publicSpaceRow, publicTab, publicTerminal, closeTabWarning, fairCap, barLook, DEFAULT_PALETTE, monogram, themePalette, ease, filterRows, windowRows, searchRows, combinesSearch, windowDetail, parseFlag, sameRows, gapLeft, parseWindows, changesWindows, sameWindows, windowsOf, findTab, focusedMonitor, initialIndex, monitorNamed, nameInput, ordered, orderSettled, parseState, recessAlpha, renameCommand, rowActions, browserProfileChoices, profileChoicesError, profileActions, profileCommand, score, stepAction, statusColors, tabActions, windowMotion, startsDrag, dropIndex, dragShift, moveRow, tabDragOffset, tabDropIndex, reorderTabs, sameTabs, tabCells, tabGaps, tabShifts } from "../Spaces.mjs"
 
 // A line of `space watch`, with a tab on each of two monitors.
 const line = (spaces, more) => JSON.stringify({ version: 2, space: "0.1.0", focused: "eDP-1", monitors: [
@@ -1176,4 +1176,52 @@ test("a read that found the same windows is the same list", () => {
   assert.equal(sameWindows([w("a")], [w("b")]), false)
   assert.equal(sameWindows([w("a")], []), false)
   assert.equal(sameWindows([], []), true)
+})
+
+test("the About tab comes after the settings' pages", () => {
+  assert.equal(ABOUT_PAGE, "About")
+  assert.deepEqual(panelTabs(["General", "Browser"]), ["General", "Browser", "About"])
+  assert.deepEqual(panelTabs([]), ["About"])
+  assert.equal(pageAfter(panelTabs(["General"]), "General", 1), "About")
+  assert.equal(currentPage(panelTabs(["General"]), "About"), "About")
+})
+
+test("parseAbout takes the JSON of space-settings about and nothing else", () => {
+  assert.equal(parseAbout(""), null)
+  assert.equal(parseAbout("not json"), null)
+  assert.equal(parseAbout("[]"), null)
+  assert.equal(parseAbout("{\"a\":1}"), null)
+  assert.equal(parseAbout("{\"settings\":\"0.3.1\"}").settings, "0.3.1")
+})
+
+const ABOUT = {
+  space: "0.4.0", settings: "0.3.1", commit: { sha: "d29ab65", date: "2026-12-02" }, dirty: false,
+  upstream_tag: "v0.4.0", ahead: 3, fork: "https://github.com/McoreD/omarchy-spaces",
+  upstream: "https://github.com/t4t5/omarchy-spaces", mismatch: false,
+}
+
+test("aboutRows lists the versions and the two links", () => {
+  const rows = aboutRows(ABOUT)
+  assert.deepEqual(rows.map(function(r) { return r.label + "=" + r.value }), [
+    "space=0.4.0", "settings=0.3.1", "commit=d29ab65 (2026-12-02)", "based on=v0.4.0 + 3 commits",
+    "fork=https://github.com/McoreD/omarchy-spaces", "upstream=https://github.com/t4t5/omarchy-spaces",
+  ])
+  assert.deepEqual(rows.map(function(r) { return r.url }).filter(function(u) { return u !== "" }), [ABOUT.fork, ABOUT.upstream])
+})
+
+test("aboutRows says modified, one commit, no commits and unknown", () => {
+  assert.equal(aboutRows(Object.assign({}, ABOUT, { dirty: true }))[2].value, "d29ab65 (2026-12-02), modified")
+  assert.equal(aboutRows(Object.assign({}, ABOUT, { ahead: 1 }))[3].value, "v0.4.0 + 1 commit")
+  assert.equal(aboutRows(Object.assign({}, ABOUT, { ahead: 0 }))[3].value, "v0.4.0")
+  assert.equal(aboutRows(Object.assign({}, ABOUT, { upstream_tag: "unknown", ahead: null }))[3].value, "unknown")
+  assert.equal(aboutRows(Object.assign({}, ABOUT, { space: null }))[0].value, "not found")
+  assert.equal(aboutRows(Object.assign({}, ABOUT, { commit: { sha: "unknown", date: "unknown" } }))[2].value, "unknown")
+  assert.deepEqual(aboutRows(null), [])
+})
+
+test("aboutRows ends with a warning on a mismatch", () => {
+  const rows = aboutRows(Object.assign({}, ABOUT, { mismatch: true, mismatch_reason: "space is 0.3.9 but space-settings was built for 0.4.0" }))
+  assert.equal(rows.length, 7)
+  assert.equal(rows[6].warning, "space is 0.3.9 but space-settings was built for 0.4.0")
+  assert.equal(aboutRows(ABOUT).filter(function(r) { return r.warning }).length, 0)
 })

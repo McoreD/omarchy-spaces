@@ -1435,6 +1435,48 @@ export function schemaPages(settings) {
   return pages
 }
 
+// The About page is the panel's own, after the settings' pages: it is not a
+// setting, and `space-settings schema` knows nothing of it.
+export const ABOUT_PAGE = "About"
+
+// The tabs along the top: the settings' pages, then About.
+export function panelTabs(pages) {
+  return pages.concat([ABOUT_PAGE])
+}
+
+// What `space-settings about --json` printed, or null when it isn't that.
+export function parseAbout(text) {
+  try {
+    const about = JSON.parse(text)
+    return about !== null && typeof about === "object" && !Array.isArray(about) && typeof about.settings === "string" ? about : null
+  } catch (e) {
+    return null
+  }
+}
+
+// The About page's lines, top to bottom: { label, value, url } with `url` set
+// where the value is a link, then a { warning } line when the two binaries
+// differ in version.
+export function aboutRows(about) {
+  if (about === null || about === undefined) return []
+  const rows = []
+  rows.push({ label: "space", value: typeof about.space === "string" ? about.space : "not found", url: "" })
+  rows.push({ label: "settings", value: String(about.settings), url: "" })
+  const commit = about.commit || {}
+  const sha = typeof commit.sha === "string" ? commit.sha : "unknown"
+  const date = typeof commit.date === "string" && commit.date !== "unknown" ? " (" + commit.date + ")" : ""
+  rows.push({ label: "commit", value: sha + date + (about.dirty === true ? ", modified" : ""), url: "" })
+  const tag = typeof about.upstream_tag === "string" ? about.upstream_tag : "unknown"
+  const ahead = typeof about.ahead === "number" ? about.ahead : 0
+  rows.push({ label: "based on", value: tag === "unknown" ? "unknown" : (ahead > 0 ? tag + " + " + ahead + (ahead === 1 ? " commit" : " commits") : tag), url: "" })
+  if (typeof about.fork === "string") rows.push({ label: "fork", value: about.fork, url: about.fork })
+  if (typeof about.upstream === "string") rows.push({ label: "upstream", value: about.upstream, url: about.upstream })
+  if (about.mismatch === true) {
+    rows.push({ warning: typeof about.mismatch_reason === "string" && about.mismatch_reason !== "" ? about.mismatch_reason : "space and space-settings are of different versions" })
+  }
+  return rows
+}
+
 // The page to show: `wanted` if there is such a page, else the first; "" for
 // none.
 export function currentPage(pages, wanted) {

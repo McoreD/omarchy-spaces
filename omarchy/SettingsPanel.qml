@@ -24,7 +24,9 @@ import "Spaces.mjs" as Spaces
 // The settings are on pages, a row of tabs along the top (Spaces.schemaPages,
 // from the schema's `page` of each section), and only the page shown is drawn;
 // the card is as tall as it needs, up to the screen, and a page longer than
-// that scrolls with the cursor. A long choice is two columns of rows. Ctrl+Tab
+// that scrolls with the cursor. The last tab, About, is the panel's own page
+// (Spaces.ABOUT_PAGE): read-only version lines from `space-settings about
+// --json`, whose two links open on a click. A long choice is two columns of rows. Ctrl+Tab
 // and Ctrl+Shift+Tab switch page, as do Left and Right with the cursor on the
 // tabs, which Up from the first row reaches.
 PanelWindow {
@@ -41,9 +43,13 @@ PanelWindow {
   property int cell: 0
   // Whether the cursor is on the row of tabs, not in the page.
   property bool onTabs: false
-  readonly property var pages: controller ? controller.settingsPages : []
+  readonly property var pages: controller ? controller.settingsTabs : []
   readonly property string page: controller ? controller.settingsPage : ""
   readonly property bool tabsShown: pages.length > 1
+  // The About page is the panel's own, not a setting: it has no rows to move
+  // through, so the cursor stays on the tabs.
+  readonly property bool aboutShown: page === Spaces.ABOUT_PAGE
+  readonly property var aboutRows: controller ? Spaces.aboutRows(controller.aboutInfo) : []
   // How many cells of a grid fit in a row, as wide as the list.
   readonly property int cellMin: Math.round(rowHeight * 2.0)
   readonly property int gridCols: Spaces.gridColumns(list.width - Style.spacing.controlPaddingX, root.cellMin)
@@ -73,7 +79,7 @@ PanelWindow {
     if (!visible) return
     root.current = Spaces.firstFocus(root.items)
     root.cell = 0
-    root.onTabs = false
+    root.onTabs = root.aboutShown
     list.positionViewAtBeginning()
     Qt.callLater(function() { keys.forceActiveFocus() })
   }
@@ -82,6 +88,7 @@ PanelWindow {
   onPageChanged: {
     root.current = Spaces.firstFocus(root.items)
     root.cell = 0
+    if (root.aboutShown) root.onTabs = true
     list.positionViewAtBeginning()
   }
 
@@ -138,7 +145,7 @@ PanelWindow {
     if (root.onTabs) {
       if (dir === "left") root.turnPage(-1)
       else if (dir === "right") root.turnPage(1)
-      else if (dir === "down") {
+      else if (dir === "down" && !root.aboutShown) {
         root.onTabs = false
         root.reveal()
       }
@@ -325,11 +332,91 @@ PanelWindow {
         font.pixelSize: Style.font.bodySmall
       }
 
+      // The About page: the versions, read-only; the two links open on a click.
+      Column {
+        id: about
+        visible: root.aboutShown
+        width: parent.width
+        height: visible ? implicitHeight : 0
+        topPadding: Style.spacing.xxs
+        bottomPadding: Style.spacing.xxs
+
+        Text {
+          visible: !!root.controller && root.controller.aboutError !== ""
+          width: parent.width
+          leftPadding: Style.spacing.controlPaddingX
+          rightPadding: Style.spacing.controlPaddingX
+          wrapMode: Text.Wrap
+          textFormat: Text.PlainText
+          text: root.controller ? root.controller.aboutError : ""
+          color: root.foreground
+          opacity: 0.8
+          font.family: Style.font.family
+          font.pixelSize: Style.font.bodySmall
+        }
+
+        Repeater {
+          model: root.aboutShown ? root.aboutRows : []
+
+          delegate: Item {
+            id: line
+            required property var modelData
+            readonly property bool warning: modelData.warning !== undefined
+            readonly property bool link: !warning && modelData.url !== ""
+
+            width: about.width
+            height: Math.max(root.rowHeight, lineValue.implicitHeight + Style.spacing.xxs * 2)
+
+            Text {
+              id: lineLabel
+              visible: !line.warning
+              x: Style.spacing.controlPaddingX
+              width: Math.round(about.width * 0.27)
+              anchors.verticalCenter: parent.verticalCenter
+              textFormat: Text.PlainText
+              text: line.warning ? "" : line.modelData.label
+              color: root.foreground
+              opacity: 0.6
+              font.family: Style.font.family
+              font.pixelSize: Style.font.bodySmall
+              elide: Text.ElideRight
+            }
+
+            Text {
+              id: lineValue
+              anchors.left: line.warning ? parent.left : lineLabel.right
+              anchors.leftMargin: line.warning ? Style.spacing.controlPaddingX : Style.spacing.controlGap
+              anchors.right: parent.right
+              anchors.rightMargin: Style.spacing.controlPaddingX
+              anchors.verticalCenter: parent.verticalCenter
+              wrapMode: Text.WrapAnywhere
+              textFormat: Text.PlainText
+              text: line.warning ? "⚠ " + line.modelData.warning : line.modelData.value
+              color: line.warning || line.link ? root.accent : root.foreground
+              font.family: Style.font.family
+              font.pixelSize: line.warning ? Style.font.bodySmall : Style.font.body
+              font.underline: line.link && linkArea.containsMouse
+              font.bold: line.warning
+
+              MouseArea {
+                id: linkArea
+                anchors.fill: parent
+                enabled: line.link
+                hoverEnabled: true
+                cursorShape: line.link ? Qt.PointingHandCursor : Qt.ArrowCursor
+                onClicked: Qt.openUrlExternally(line.modelData.url)
+              }
+            }
+          }
+        }
+      }
+
       ListView {
         id: list
+        visible: !root.aboutShown
         width: parent.width
         // Scrolls when there are more settings than fit.
-        height: Math.min(contentHeight, root.height - card.y - root.edge * 2 - root.rowHeight * (root.tabsShown ? 3 : 2))
+        height: root.aboutShown ? 0 : Math.min(contentHeight, root.height - card.y - root.edge * 2 - root.rowHeight * (root.tabsShown ? 3 : 2))
         model: root.items
         clip: true
         boundsBehavior: Flickable.StopAtBounds

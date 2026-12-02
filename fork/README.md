@@ -67,6 +67,25 @@ A setting is its key in `config.toml`, `section.name`: `restore.auto`, `restore.
 
 `schema --json` prints `{ "version": 1, "sections": [...], "settings": [...] }`, each setting being `key`, `section`, `section_title`, `label`, `help`, `type` (`bool`, `choice` or `multi`), `default` and `value` (the current one), and for a choice or a list `options` (each `value`, `label` and an `icon` where it has one: a name in the icon theme) an option's `group` where it has one, and for a list `none` (whether the empty list is one of its values) and `groups` (each group's `name` and whether the panel draws it as a `grid`). `value` is what Spaces is using. When the config can't be loaded as a whole, every setting has the default as its `value` and a `problem` saying that Spaces is using the defaults until the file is fixed, and naming the setting at fault; a `tabs.style` that is neither style has `browser` and a `problem` of its own, and so has a `browser.profile` that isn't a profile of the browser (it has `auto`). `set` replaces a bad value. Only the options that can be used are listed: an agent that isn't installed isn't. It is what the [Settings screen](../docs/guide/sidebar.md#settings) is drawn from, and it runs `set` for each change.
 
+### `space-settings about`: version info
+
+```sh
+space-settings about          # a few aligned lines
+space-settings about --json   # the same, as JSON
+```
+
+It says which versions are in play, so a half-finished install (one binary updated, the other not) shows:
+
+- `space`: the version of the `space` on `PATH` (`space --version`), `null` if it can't be run.
+- `settings`: `space-settings`' own crate version.
+- `commit`: `{ sha, date }` of the fork commit it was built from, `dirty` whether the tree had uncommitted changes then, `upstream_tag` the nearest `v*` tag reachable from it and `ahead` the commits since that tag.
+- `fork` and `upstream`: the two repositories' URLs.
+- `mismatch`: `true`, with a `mismatch_reason`, when `space`'s version differs from the one in the workspace's root `Cargo.toml` at build time. It is `false` when they agree, or when either is unknown (no `space` on `PATH`).
+
+The git facts are baked in at build time by `fork/settings/build.rs`, which runs `git`; with no git, no repository or no tags (a tarball build) they are `"unknown"` (`ahead` and `dirty` are `null`). It runs again when `HEAD`, the ref it points to, the tags, the code or `Cargo.toml` change, so `dirty` is the tree's state at the last such change: commit, then build, for a clean one.
+
+The Settings screen has an **About** tab after the settings' pages (its own page, not a setting: `Spaces.ABOUT_PAGE`, `Spaces.aboutRows`). It runs `space-settings about --json` when it is shown, lists the lines read-only, opens the two URLs on a click, and shows a mismatch as a warning line. Tests: `fork/settings/tests/cli.rs` (`about_*`) and `omarchy/tests/spaces.test.mjs`.
+
 ### Adding a setting
 
 A setting is one entry in `SETTINGS` (`fork/settings/src/settings.rs`) and the field in `Config` (`src/config.rs`, in the main crate) that it controls. The entry is its `key` (`section.name`, as in `config.toml`), `label`, one line of `help`, its `kind`, its `default`, and `get`, how to read it from `Config`:

@@ -4,6 +4,7 @@
 //! keeps its configuration in the file, with no settings registry in `space`.
 //! See fork/README.md.
 
+mod about;
 mod profiles;
 // The registry keeps kinds (a list, `parse`) that no setting uses yet, for the
 // next one to need.
@@ -57,6 +58,13 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Print the versions in play: `space` on the PATH, this binary, and the
+    /// fork commit it was built from.
+    About {
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 fn config_key(raw: &str) -> Result<String, String> {
@@ -71,6 +79,14 @@ fn run(command: Cmd) -> anyhow::Result<()> {
         Cmd::Set { key, value } => settings::set(&key, &value)?,
         Cmd::Unset { key } => settings::unset(&key)?,
         Cmd::Schema { .. } => println!("{}", settings::schema_json()?),
+        Cmd::About { json } => {
+            let about = about::About::read();
+            if json {
+                println!("{}", about.json());
+            } else {
+                println!("{}", about.text());
+            }
+        }
     }
     Ok(())
 }
