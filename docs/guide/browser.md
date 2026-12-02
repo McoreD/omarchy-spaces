@@ -4,7 +4,7 @@
 
 1. Those of the space's most recently focused browser window.
 2. Else those the space last had, when it had one.
-3. Else Omarchy's default browser, in its default profile.
+3. Else Omarchy's default browser, in the profile the browser last used (the profile is left unset, so the browser picks it).
 
 The browsers it tells apart are the ones Spaces [restores](restore.md#what-comes-back): Chromium, Chrome, Brave and Edge. With another, it opens Omarchy's default browser.
 
