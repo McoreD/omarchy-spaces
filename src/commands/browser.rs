@@ -76,7 +76,7 @@ fn recent_browser(clients: &[hypr::Client], space: &str) -> Option<Browser> {
     // 0 is the window that has focus, 1 the one before it; -1 has never had
     // it, so it goes last.
     windows.sort_by_key(|client| (client.focus < 0, client.focus));
-    windows.into_iter().find_map(|client| of_window(client))
+    windows.into_iter().find_map(of_window)
 }
 
 /// The page a new window opens on when no page was asked for.
