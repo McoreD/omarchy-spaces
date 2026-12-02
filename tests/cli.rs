@@ -55,6 +55,9 @@ struct Hyprland {
     pids: std::collections::HashMap<u32, u32>,
     /// The classes of windows that aren't terminals.
     classes: std::collections::HashMap<u32, String>,
+    /// How long ago each window had focus (`focusHistoryID`): 0 when it has
+    /// it, -1 when it never did. Unset, 0.
+    focus: std::collections::HashMap<u32, i64>,
     /// The titles of windows, by address.
     titles: std::collections::HashMap<u32, String>,
     /// Windows that float.
@@ -308,7 +311,7 @@ impl Hyprland {
                                 .get(&address)
                                 .copied()
                                 .unwrap_or_else(|| 1000 + self.shared.get(&address).unwrap_or(&address));
-                            json!({ "address": format!("0x{address:x}"), "class": class, "title": title, "floating": self.floating.contains(&address), "stableId": format!("{address:x}"), "pid": pid, "workspace": { "id": id, "name": ws } })
+                            json!({ "address": format!("0x{address:x}"), "class": class, "title": title, "floating": self.floating.contains(&address), "stableId": format!("{address:x}"), "pid": pid, "focusHistoryID": self.focus.get(&address).copied().unwrap_or(0), "workspace": { "id": id, "name": ws } })
                         })
                         .collect(),
                 )
@@ -844,6 +847,11 @@ impl Env {
         let mut hypr = self.hypr.lock().unwrap();
         hypr.classes.insert(address, class.into());
         hypr.titles.insert(address, title.into());
+    }
+
+    fn set_focus(&self, address: &str, focus: i64) {
+        let address = u32::from_str_radix(address.trim_start_matches("0x"), 16).unwrap();
+        self.hypr.lock().unwrap().focus.insert(address, focus);
     }
 
     fn set_pid(&self, address: &str, pid: u32) {
@@ -7718,4 +7726,222 @@ fn non_terminal_windows_appear_in_ls_events_and_window_ls_with_session() {
     );
     drop(stream);
     drop(watch);
+}
+
+/// A Chrome window of `space`: a process that holds one session file of each
+/// of `profiles` open, with a window in each noted by the page it shows, and
+/// the window's title. The file's SNSS records are written by hand.
+struct ChromeWindow {
+    address: String,
+    child: std::process::Child,
+}
+
+impl Drop for ChromeWindow {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn snss_note(id: u8, payload: &[u8]) -> Vec<u8> {
+    let mut out = u16::try_from(payload.len() + 1)
+        .unwrap()
+        .to_le_bytes()
+        .to_vec();
+    out.push(id);
+    out.extend(payload);
+    out
+}
+
+fn snss_ints(id: u8, values: &[i32]) -> Vec<u8> {
+    let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+    snss_note(id, &bytes)
+}
+
+/// A session file with one regular window showing one page.
+fn snss_window(url: &str, title: &str) -> Vec<u8> {
+    let mut body: Vec<u8> = [10, 0, i32::try_from(url.len()).unwrap()]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    body.extend(url.bytes());
+    body.resize(body.len().next_multiple_of(4), 0);
+    let title: Vec<u16> = title.encode_utf16().collect();
+    body.extend(i32::try_from(title.len()).unwrap().to_le_bytes());
+    body.extend(title.iter().flat_map(|c| c.to_le_bytes()));
+    let mut page = u32::try_from(body.len()).unwrap().to_le_bytes().to_vec();
+    page.extend(body);
+    let mut out = b"SNSS\x03\0\0\0".to_vec();
+    out.extend(snss_ints(9, &[1, 0]));
+    out.extend(snss_ints(0, &[1, 10]));
+    out.extend(snss_ints(2, &[10, 0]));
+    out.extend(snss_note(6, &page));
+    out.extend(snss_ints(7, &[10, 0]));
+    out.extend(snss_ints(8, &[1, 0]));
+    out
+}
+
+/// Opens a Chrome window in `workspace`, titled `title`, run by a process that
+/// has a session file open for each of `profiles` (profile, page title).
+fn chrome_window(
+    env: &Env,
+    workspace: &str,
+    title: &str,
+    profiles: &[(&str, &str)],
+) -> ChromeWindow {
+    let mut paths = Vec::new();
+    for (profile, page) in profiles {
+        let dir = env
+            .home()
+            .join(".config/google-chrome")
+            .join(profile)
+            .join("Sessions");
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(format!("Session_{}", paths.len() + 1));
+        fs::write(&file, snss_window(&format!("https://{page}/"), page)).unwrap();
+        paths.push(file);
+    }
+    // `exec N<file` keeps each open in the `sleep` that follows.
+    let mut script = String::new();
+    for (i, _) in paths.iter().enumerate() {
+        script.push_str(&format!("exec {}<\"${}\"; ", 3 + i, i + 1));
+    }
+    script.push_str("exec sleep 60");
+    let child = Command::new("sh")
+        .arg("-c")
+        .arg(script)
+        .arg("sh")
+        .args(&paths)
+        .spawn()
+        .unwrap();
+    // Wait until the process holds its files: `sh` is `sleep` once it has.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        let open = fs::read_dir(format!("/proc/{}/fd", child.id()))
+            .map(|d| {
+                d.flatten()
+                    .filter_map(|fd| fs::read_link(fd.path()).ok())
+                    .filter(|p| paths.contains(p))
+                    .count()
+            })
+            .unwrap_or(0);
+        if open == paths.len() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let address = env.add_window(workspace);
+    env.title_window(&address, "google-chrome", title);
+    env.set_pid(&address, child.id());
+    ChromeWindow { address, child }
+}
+
+/// What `space browser` ran: the Chrome stub records its arguments.
+fn browser_ran(env: &Env) -> String {
+    let file = env.home().join("chrome-args");
+    for _ in 0..100 {
+        if let Ok(text) = fs::read_to_string(&file)
+            && text.ends_with('\n')
+        {
+            return text;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    String::new()
+}
+
+/// A space with a terminal, a Chrome stub that notes its arguments, and
+/// `space browser` run in it.
+fn space_browser(env: &Env) -> String {
+    let stub = env.home().join("stubs/chrome-stub");
+    fs::write(&stub, "#!/bin/sh\necho \"$*\" >> \"$HOME/chrome-args\"\n").unwrap();
+    let _ = fs::remove_file(env.home().join("chrome-args"));
+    env.ok(&["browser"]);
+    browser_ran(env)
+}
+
+fn browser_space(env: &Env) {
+    env.add_terminal("s1:1", &env.dir("ren"));
+    env.set_active("s1:1");
+}
+
+#[test]
+fn space_browser_opens_the_profile_of_the_most_recently_focused_window() {
+    let env = Env::new();
+    browser_space(&env);
+    let old = chrome_window(&env, "s1:1", "A - Google Chrome", &[("Default", "a")]);
+    let recent = chrome_window(&env, "s1:1", "B - Google Chrome", &[("Profile 3", "b")]);
+    let never = chrome_window(&env, "s1:1", "C - Google Chrome", &[("Profile 5", "c")]);
+    // 0 has focus; -1 never had it and is the last to be chosen, though it is
+    // the least number.
+    env.set_focus(&old.address, 4);
+    env.set_focus(&recent.address, 1);
+    env.set_focus(&never.address, -1);
+    let ran = space_browser(&env);
+    assert!(ran.contains("--profile-directory=Profile 3"), "{ran}");
+    assert!(ran.contains("--new-window chrome://newtab/"), "{ran}");
+
+    // The focused one wins over the rest.
+    env.set_focus(&old.address, 0);
+    let ran = space_browser(&env);
+    assert!(ran.contains("--profile-directory=Default"), "{ran}");
+
+    // Windows on a special workspace aren't the space's.
+    let scratch = chrome_window(
+        &env,
+        "special:scratch",
+        "D - Google Chrome",
+        &[("Profile 7", "d")],
+    );
+    env.set_focus(&scratch.address, 0);
+    env.set_focus(&old.address, 2);
+    let ran = space_browser(&env);
+    assert!(ran.contains("--profile-directory=Profile 3"), "{ran}");
+}
+
+#[test]
+fn space_browser_never_guesses_between_two_profiles_of_one_process() {
+    let env = Env::new();
+    browser_space(&env);
+    // One Chrome process runs both profiles. Its window is titled by the page
+    // only one of them shows.
+    let both = [("Default", "alpha"), ("Profile 3", "beta")];
+    let w = chrome_window(&env, "s1:1", "beta - Google Chrome", &both);
+    env.set_focus(&w.address, 0);
+    let ran = space_browser(&env);
+    assert!(ran.contains("--profile-directory=Profile 3"), "{ran}");
+
+    // A title both or neither show tells nothing: no profile is named (the
+    // space had one, which is used), and never `Default` for sorting first.
+    let env = Env::new();
+    browser_space(&env);
+    let w = chrome_window(&env, "s1:1", "New Tab - Google Chrome", &both);
+    env.set_focus(&w.address, 0);
+    let ran = space_browser(&env);
+    assert!(!ran.contains("--profile-directory"), "{ran}");
+    env.title_window(&w.address, "google-chrome", "beta and more - Google Chrome");
+    let ran = space_browser(&env);
+    assert!(!ran.contains("--profile-directory"), "{ran}");
+
+    // The next window whose profile is certain is used instead.
+    let other = chrome_window(&env, "s1:1", "g - Google Chrome", &[("Profile 5", "g")]);
+    env.set_focus(&other.address, 3);
+    let ran = space_browser(&env);
+    assert!(ran.contains("--profile-directory=Profile 5"), "{ran}");
+}
+
+#[test]
+fn space_browser_goes_back_to_the_profile_the_space_last_had() {
+    let env = Env::new();
+    browser_space(&env);
+    let w = chrome_window(&env, "s1:1", "A - Google Chrome", &[("Profile 3", "a")]);
+    env.set_focus(&w.address, 0);
+    assert!(space_browser(&env).contains("--profile-directory=Profile 3"));
+    // Its windows are gone: it is remembered.
+    drop(w);
+    env.hypr.lock().unwrap().windows.retain(|ws| ws != "s1:1");
+    let kept: Vec<u32> = env.hypr.lock().unwrap().addresses.clone();
+    let _ = kept;
+    let ran = space_browser(&env);
+    assert!(ran.contains("--profile-directory=Profile 3"), "{ran}");
 }
