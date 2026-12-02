@@ -457,6 +457,13 @@ export function profileCommand(space, folder, browser) {
   return ["sh", "-c", 'space meta set --space "$1" browser.profile_browser "$3" && space meta set --space "$1" browser.profile "$2"', "sh", space, folder, browser]
 }
 
+// `profileCommand` for a profile picked from the menu of `choices` (the result
+// of `browserProfileChoices`, or null): the browser it records is the one the
+// choices were of. Read it before the menu closes, which drops `choices`.
+export function pickedProfileCommand(choices, space, folder) {
+  return profileCommand(space, folder, choices && typeof choices.browser === "string" ? choices.browser : "")
+}
+
 // A tab's right-click menu on the bar, of its monitor (`model`): name it, as
 // double-clicking it does, move it to another space, of which there may be
 // none (`elsewhere`), or close it. An empty tab is only there while

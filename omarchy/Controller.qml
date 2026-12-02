@@ -459,8 +459,10 @@ Item {
   // default one.
   function pickProfile(folder) {
     var id = root.menuFor
+    // closeMenu() drops profileChoices, so build the command before it.
+    var command = id ? Spaces.pickedProfileCommand(root.profileChoices, id, folder) : null
     root.closeMenu()
-    if (id) root.run(Spaces.profileCommand(id, folder, root.profileChoices ? root.profileChoices.browser : ""))
+    if (command) root.run(command)
   }
 
   Process {
