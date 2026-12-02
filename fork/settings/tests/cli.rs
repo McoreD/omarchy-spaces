@@ -488,7 +488,7 @@ fn about_json_has_its_shape() {
     fake_space(&env, &workspace_version());
     let about: Value = serde_json::from_str(&env.ok(&["about", "--json"])).unwrap();
     assert_eq!(about["space"], json!(workspace_version()));
-    assert_eq!(about["settings"], json!(env!("CARGO_PKG_VERSION")));
+    assert_eq!(about["settings"], json!(workspace_version()));
     assert!(about["commit"]["sha"].is_string());
     assert!(about["commit"]["date"].is_string());
     assert!(about["dirty"].is_boolean() || about["dirty"].is_null());

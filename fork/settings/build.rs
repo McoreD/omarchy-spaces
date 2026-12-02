@@ -37,8 +37,12 @@ fn package_version(manifest: &str) -> Option<String> {
     None
 }
 
+/// Only a path that exists: Cargo reruns the script on every build for one
+/// that doesn't.
 fn rerun_if_changed(path: &Path) {
-    println!("cargo:rerun-if-changed={}", path.display());
+    if path.exists() {
+        println!("cargo:rerun-if-changed={}", path.display());
+    }
 }
 
 fn main() {
@@ -85,9 +89,32 @@ fn main() {
         &dir,
         &["describe", "--tags", "--match", "v*", "--abbrev=0", "HEAD"],
     );
-    let ahead = tag
-        .as_ref()
-        .and_then(|tag| git(&dir, &["rev-list", "--count", &format!("{tag}..HEAD")]))
+    // Fork commits only: those not in upstream's main (else not in its last
+    // tag), merges left out.
+    let upstream = git(
+        &dir,
+        &["rev-parse", "--verify", "-q", "refs/remotes/upstream/main"],
+    )
+    .map(|_| "refs/remotes/upstream/main".to_string());
+    if let Some(path) = git(
+        &dir,
+        &["rev-parse", "--git-path", "refs/remotes/upstream/main"],
+    ) {
+        rerun_if_changed(&dir.join(path));
+    }
+    let ahead = upstream
+        .or_else(|| tag.clone())
+        .and_then(|base| {
+            git(
+                &dir,
+                &[
+                    "rev-list",
+                    "--count",
+                    "--no-merges",
+                    &format!("{base}..HEAD"),
+                ],
+            )
+        })
         .unwrap_or_else(|| UNKNOWN.to_string());
 
     println!("cargo:rustc-env=SPACE_SETTINGS_GIT_SHA={sha}");

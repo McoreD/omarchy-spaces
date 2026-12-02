@@ -225,8 +225,13 @@ Item {
     if (page === Spaces.ABOUT_PAGE) root.readAbout()
   }
 
+  // Whether the last read of the versions ended (it can't be started if
+  // `space-settings` is missing: Quickshell then never says it exited).
+  property bool aboutEnded: true
+
   function readAbout() {
     root.aboutError = ""
+    root.aboutEnded = false
     aboutProc.running = false
     aboutProc.running = true
   }
@@ -327,14 +332,23 @@ Item {
     stdout: StdioCollector {
       onStreamFinished: {
         var info = Spaces.parseAbout(text)
-        if (info !== null) root.aboutInfo = info
+        // Not what it should be: nothing stale stays.
+        root.aboutInfo = info
       }
     }
     stderr: StdioCollector {
       id: aboutErrors
     }
+    onRunningChanged: if (!aboutProc.running) Qt.callLater(function() {
+      if (root.aboutEnded) return
+      root.aboutEnded = true
+      root.aboutInfo = null
+      root.aboutError = "Couldn't run space-settings"
+    })
     onExited: function(code) {
+      root.aboutEnded = true
       if (code === 0) return
+      root.aboutInfo = null
       root.aboutError = String(aboutErrors.text || "").trim() || "Couldn't read the versions"
     }
   }

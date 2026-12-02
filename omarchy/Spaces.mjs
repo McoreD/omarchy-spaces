@@ -1454,6 +1454,15 @@ export function parseAbout(text) {
   }
 }
 
+// The two repositories the About page links to: a value is a link only when it
+// is one of these, whatever the program printed.
+export const FORK_URL = "https://github.com/McoreD/omarchy-spaces"
+export const UPSTREAM_URL = "https://github.com/t4t5/omarchy-spaces"
+
+function aboutUrl(value) {
+  return value === FORK_URL || value === UPSTREAM_URL ? value : ""
+}
+
 // The About page's lines, top to bottom: { label, value, url } with `url` set
 // where the value is a link, then a { warning } line when the two binaries
 // differ in version.
@@ -1468,9 +1477,9 @@ export function aboutRows(about) {
   rows.push({ label: "commit", value: sha + date + (about.dirty === true ? ", modified" : ""), url: "" })
   const tag = typeof about.upstream_tag === "string" ? about.upstream_tag : "unknown"
   const ahead = typeof about.ahead === "number" ? about.ahead : 0
-  rows.push({ label: "based on", value: tag === "unknown" ? "unknown" : (ahead > 0 ? tag + " + " + ahead + (ahead === 1 ? " commit" : " commits") : tag), url: "" })
-  if (typeof about.fork === "string") rows.push({ label: "fork", value: about.fork, url: about.fork })
-  if (typeof about.upstream === "string") rows.push({ label: "upstream", value: about.upstream, url: about.upstream })
+  rows.push({ label: "based on", value: tag === "unknown" ? "unknown" : (ahead > 0 ? tag + " + " + ahead + (ahead === 1 ? " fork commit" : " fork commits") : tag), url: "" })
+  if (typeof about.fork === "string") rows.push({ label: "fork", value: about.fork, url: aboutUrl(about.fork) })
+  if (typeof about.upstream === "string") rows.push({ label: "upstream", value: about.upstream, url: aboutUrl(about.upstream) })
   if (about.mismatch === true) {
     rows.push({ warning: typeof about.mismatch_reason === "string" && about.mismatch_reason !== "" ? about.mismatch_reason : "space and space-settings are of different versions" })
   }

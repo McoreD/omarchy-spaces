@@ -21,7 +21,8 @@ pub struct Built {
 }
 
 pub const BUILT: Built = Built {
-    settings: env!("CARGO_PKG_VERSION"),
+    // The root package's version: what this tree is, not this crate's own.
+    settings: env!("SPACE_WORKSPACE_VERSION"),
     workspace: env!("SPACE_WORKSPACE_VERSION"),
     sha: env!("SPACE_SETTINGS_GIT_SHA"),
     date: env!("SPACE_SETTINGS_GIT_DATE"),
@@ -35,7 +36,7 @@ pub fn parse_space_version(output: &str) -> Option<String> {
     let line = output.lines().next()?;
     let mut words = line.split_whitespace();
     let first = words.next()?;
-    let version = words.next_back().unwrap_or(first);
+    let version = words.next().unwrap_or(first);
     version
         .chars()
         .next()
@@ -123,7 +124,7 @@ impl About {
                     (None, _) => "unknown".to_string(),
                     (Some(tag), Ok(0)) => tag.to_string(),
                     (Some(tag), Ok(n)) => {
-                        format!("{tag} + {n} commit{}", if n == 1 { "" } else { "s" })
+                        format!("{tag} + {n} fork commit{}", if n == 1 { "" } else { "s" })
                     }
                     (Some(tag), Err(_)) => tag.to_string(),
                 },
@@ -152,6 +153,10 @@ mod tests {
             Some("0.4.0")
         );
         assert_eq!(parse_space_version("0.4.0").as_deref(), Some("0.4.0"));
+        assert_eq!(
+            parse_space_version("space 0.4.0 (abc1234)").as_deref(),
+            Some("0.4.0")
+        );
         assert_eq!(parse_space_version("space: command not found"), None);
         assert_eq!(parse_space_version(""), None);
     }

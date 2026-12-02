@@ -74,17 +74,17 @@ space-settings about          # a few aligned lines
 space-settings about --json   # the same, as JSON
 ```
 
-It says which versions are in play, so a half-finished install (one binary updated, the other not) shows:
+It says which versions are in play, so an install where only one binary was updated can show. It compares version numbers only: two builds that report the same version (say, different fork commits of the same release) look alike here:
 
 - `space`: the version of the `space` on `PATH` (`space --version`), `null` if it can't be run.
-- `settings`: `space-settings`' own crate version.
-- `commit`: `{ sha, date }` of the fork commit it was built from, `dirty` whether the tree had uncommitted changes then, `upstream_tag` the nearest `v*` tag reachable from it and `ahead` the commits since that tag.
+- `settings`: the root package's version (the `space` crate's) as baked in at build time, not this crate's own.
+- `commit`: `{ sha, date }` of the fork commit it was built from, `dirty` whether the tree had uncommitted changes then, `upstream_tag` the nearest `v*` tag reachable from it and `ahead` the fork's own commits (merges left out) since `upstream/main` when that ref exists, else since that tag. The panel says "v0.4.0 + N fork commits".
 - `fork` and `upstream`: the two repositories' URLs.
-- `mismatch`: `true`, with a `mismatch_reason`, when `space`'s version differs from the one in the workspace's root `Cargo.toml` at build time. It is `false` when they agree, or when either is unknown (no `space` on `PATH`).
+- `mismatch`: `true`, with a `mismatch_reason`, when `space --version`'s version (its second word) differs from the one in the workspace's root `Cargo.toml` at build time. It is `false` when they agree, or when either is unknown (no `space` on `PATH`).
 
 The git facts are baked in at build time by `fork/settings/build.rs`, which runs `git`; with no git, no repository or no tags (a tarball build) they are `"unknown"` (`ahead` and `dirty` are `null`). It runs again when `HEAD`, the ref it points to, the tags, the code or `Cargo.toml` change, so `dirty` is the tree's state at the last such change: commit, then build, for a clean one.
 
-The Settings screen has an **About** tab after the settings' pages (its own page, not a setting: `Spaces.ABOUT_PAGE`, `Spaces.aboutRows`). It runs `space-settings about --json` when it is shown, lists the lines read-only, opens the two URLs on a click, and shows a mismatch as a warning line. Tests: `fork/settings/tests/cli.rs` (`about_*`) and `omarchy/tests/spaces.test.mjs`.
+The Settings screen has an **About** tab after the settings' pages (its own page, not a setting: `Spaces.ABOUT_PAGE`, `Spaces.aboutRows`). It runs `space-settings about --json` when it is shown, lists the lines read-only, opens the two repository URLs on a click (only those exact URLs are links), and shows a mismatch as a warning line. Tests: `fork/settings/tests/cli.rs` (`about_*`) and `omarchy/tests/spaces.test.mjs`.
 
 ### Adding a setting
 
