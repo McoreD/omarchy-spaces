@@ -59,8 +59,25 @@ bring_windows_home() {
   fi
 }
 
+# The script that puts Omarchy's browser entry back, found while the plugin's
+# folder is still there: `omarchy plugin remove` deletes it, and with it
+# `fork/bin/space-open-link`. One that is only there is copied out first.
+find_opener() {
+  local found
+  found=$(command -v space-open-link || true)
+  if [[ -z $found && -x $plugin/fork/bin/space-open-link ]]; then
+    found=$(mktemp "${TMPDIR:-/tmp}/space-open-link.XXXXXX") &&
+      cp "$plugin/fork/bin/space-open-link" "$found" && chmod +x "$found" || found=
+  fi
+  printf '%s' "$found"
+}
+
 # Read whole before it runs, as it deletes its own file.
+opener=
 main() {
+  opener=$(find_opener)
+  # A copy made above isn't left behind.
+  trap '[[ $opener == "${TMPDIR:-/tmp}"/space-open-link.* ]] && rm -f "$opener"' EXIT
   if ! removed; then
     if off; then restore_bar; fi
     return
@@ -85,9 +102,6 @@ main() {
   # If it can't, what it kept stays, for putting back by hand.
   local keep_state=0
   if [[ -f $state/omarchy-browser.desktop.orig || -f $state/omarchy-browser.desktop.none ]]; then
-    local opener
-    opener=$(command -v space-open-link || true)
-    [[ -n $opener ]] || { [[ -x $plugin/fork/bin/space-open-link ]] && opener=$plugin/fork/bin/space-open-link; }
     if [[ -z $opener ]] || ! "$opener" --unhook; then
       keep_state=1
     fi
