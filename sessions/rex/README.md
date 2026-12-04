@@ -1,8 +1,8 @@
 # `space-rex`
 
-Rex personal server companion for [Omarchy Spaces](../../README.md).
+Rex session provider for [Omarchy Spaces](../../README.md).
 
-`space-rex` runs outside core `space` and integrates purely through Spaces' public primitives (`config.toml`'s `[terminal] wrapper`, `space <name>` external subcommand dispatch, `space new`/`space tab new`/`space terminal --exec`, `--beside`, `space current --json`, `space meta`, `space events`, OSC 7577, and `windows/<pid>.json`). It connects to a local Rex personal server over Unix WebSockets (`rex.control.v1` + `rex.data.terminal.v1`) with zero native or async runtime dependencies.
+`space-rex` runs outside core `space` and integrates purely through Spaces' public primitives (`config.toml`'s `[terminal] wrapper`, `space <name>` external subcommand dispatch, `space new`/`space tab new`/`space terminal --exec`, `--beside`, `space current --json`, `space meta`, `space events`, OSC 7577, `windows/<pid>.json`, `groups/<id>.json`, and `providers/<id>.json`). It connects to a local Rex personal server over Unix WebSockets and to remote Rex servers over `ssh://` (or `tcp://`/`http://`) with zero native or async runtime dependencies.
 
 ## Install
 
@@ -44,8 +44,14 @@ In a clone of this repository, `just rex-install` builds `space-rex` with cargo 
 `space` forwards `space rex ...` to `space-rex ...`, so you can run it through `space`:
 
 ```sh
-space rex ls [--json]
-space rex attach [block:...|session:...|label]
-space rex shell [-- <cmd...>]
+space rex [--server NAME|ENDPOINT] ls [--json]
+space rex [--server NAME|ENDPOINT] attach [block:...|host:block:...|session:...|label]
+space rex [--server NAME|ENDPOINT] new [HOST] [--name NAME] [--silent]
+space rex [--server NAME|ENDPOINT] shell [-- <cmd...>]
+space rex host add <ENDPOINT> [--name NAME] [--label LABEL] [--icon GLYPH] [--no-adopt] [--no-close] [--check]
+space rex host rm <NAME>
+space rex host ls [--json]
 space rex daemon [--close-grace-ms MS] [--adopt-new-spaces] [--no-adopt] [--no-close]
 ```
+
+Remote hosts are stored in `~/.config/omarchy-spaces/rex.toml` and hot-reloaded by `space rex daemon`. Each configured host appears in the Spaces sidebar under its own collapsible group (`rex.<name>`, via `$XDG_RUNTIME_DIR/omarchy-spaces/groups/rex.<name>.json`), and new tabs or splits opened inside a remote space route automatically to that host's Rex server. While the daemon runs, it also offers discovering and adding hosts from the sidebar's **Add a host** dialog (`providers/rex.json`), which runs `host discover` and `host add --check`.

@@ -189,7 +189,7 @@ enum Cmd {
     /// List, go to, and move windows across spaces and tabs.
     #[command(subcommand)]
     Window(WindowCmd),
-    /// External companion command: `space <name> [args...]` runs `space-<name> [args...]`.
+    /// External provider command: `space <name> [args...]` runs `space-<name> [args...]`.
     #[command(external_subcommand)]
     External(Vec<OsString>),
 }
@@ -583,7 +583,7 @@ fn run_external(args: Vec<OsString>) -> ExitCode {
         return ExitCode::from(2);
     };
     let name = first.to_string_lossy();
-    let Some(bin) = shell::resolve_companion(&name) else {
+    let Some(bin) = shell::resolve_provider(&name) else {
         eprintln!(
             "error: unrecognized subcommand '{name}'\n\nUsage: space <COMMAND>\n\nFor more information, try '--help'."
         );

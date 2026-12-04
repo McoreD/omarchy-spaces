@@ -16,15 +16,15 @@ use crate::paths;
 
 /// How `Shell.folder` was learned, so `live::describe` knows whether it is a
 /// real local folder, a remote session's folder, or only the process's launch
-/// directory before a companion reports in.
+/// directory before a provider reports in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FolderSource {
-    /// A local shell, a direct-exec known agent, or an attached companion that
+    /// A local shell, a direct-exec known agent, or an attached provider that
     /// reported an existing local folder (such as a local multiplexer).
     Local,
-    /// An attached companion that reported a non-local `folder` or `checkout`.
+    /// An attached provider that reported a non-local `folder` or `checkout`.
     Remote,
-    /// An attached companion that hasn't reported `folder` or `checkout` yet,
+    /// An attached provider that hasn't reported `folder` or `checkout` yet,
     /// or a direct-exec command (not a shell or known agent) whose launch cwd
     /// may be unrelated to the session it is attaching to.
     Fallback,
@@ -36,7 +36,7 @@ pub enum FolderSource {
 pub struct Shell {
     /// Its process, to tell it from others of the same terminal app's.
     pub pid: u32,
-    /// The actual shell PID inside an attached companion, when different from
+    /// The actual shell PID inside an attached provider, when different from
     /// `pid`. Lets `context::from_ancestors` and PID-targeted status reports
     /// from inside an attached shell match its Hyprland window.
     pub inner_pid: Option<u32>,
@@ -106,10 +106,13 @@ impl Shell {
     }
 
     /// Local directory to inherit when opening another terminal from or beside
-    /// this one. Skips fallback launch cwds of attached companions that haven't
-    /// reported a folder yet, so the space's own local folder wins.
+    /// this one. Skips remote folders and fallback launch cwds of attached
+    /// providers that haven't reported a folder yet, so the space's own local
+    /// folder wins.
     pub fn launch_folder(&self) -> Option<&Path> {
-        if self.session.is_some() && self.folder_source == FolderSource::Fallback {
+        if self.folder_source == FolderSource::Remote
+            || (self.session.is_some() && self.folder_source == FolderSource::Fallback)
+        {
             return None;
         }
         let path = self.folder.path();
@@ -148,7 +151,7 @@ pub fn places(clients: &[hypr::Client]) -> HashMap<String, Place> {
 }
 
 /// The folder a terminal window's shell is in, or `None` when the window isn't
-/// a terminal or is an attached companion without a local folder.
+/// a terminal or is an attached provider without a local folder.
 pub fn shell_folder(place: Place) -> Option<Folder> {
     let shell = shell(place, None)?;
     shell.launch_folder().map(Folder::here)
@@ -191,6 +194,8 @@ struct FakeReport {
     checkout: Option<String>,
     #[serde(default)]
     program: Option<String>,
+    #[serde(default)]
+    remote: bool,
     #[serde(default, deserialize_with = "space_session::deserialize_restore")]
     restore: Option<Restore>,
 }
@@ -198,7 +203,7 @@ struct FakeReport {
 /// Combined fields from a window's reports (`windows/<pid>.json`), ordered
 /// outermost -> innermost:
 /// - `restore` comes from the outermost report that has one (so the adapter's
-///   accepted OSC 7577 record wins over an inner companion's file).
+///   accepted OSC 7577 record wins over an inner provider's file).
 /// - Every other field comes from the innermost report that sets it.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct CombinedReport {
@@ -208,6 +213,7 @@ pub struct CombinedReport {
     pub folder: Option<String>,
     pub checkout: Option<String>,
     pub program: Option<String>,
+    pub remote: bool,
     pub restore: Option<Restore>,
 }
 
@@ -235,6 +241,9 @@ pub fn combine_reports(reports: &[WindowReport]) -> CombinedReport {
         if let Some(program) = report.program.as_deref().filter(|p| !p.is_empty()) {
             combined.program = Some(program.to_string());
         }
+        if report.remote {
+            combined.remote = true;
+        }
     }
     combined
 }
@@ -251,6 +260,7 @@ pub fn window_report(place: Place) -> Option<WindowReport> {
         report.folder = parsed.folder;
         report.checkout = parsed.checkout;
         report.program = parsed.program;
+        report.remote = parsed.remote;
         report.restore = parsed.restore;
         return Some(report);
     }
@@ -293,7 +303,9 @@ pub fn shell(place: Place, before: Option<u32>) -> Option<Shell> {
             .filter(|c| !c.is_empty())
             .map(Folder::here);
         let folder_source = match &fake_report {
-            Some(_) => report_folder_source(reported_folder.as_deref(), checkout.as_ref()),
+            Some(rep) => {
+                report_folder_source(reported_folder.as_deref(), checkout.as_ref(), rep.remote)
+            }
             None => FolderSource::Local,
         };
         let cwd = reported_folder
@@ -410,7 +422,17 @@ pub fn shell(place: Place, before: Option<u32>) -> Option<Shell> {
     })
 }
 
-fn report_folder_source(folder: Option<&Path>, checkout: Option<&Folder>) -> FolderSource {
+fn report_folder_source(
+    folder: Option<&Path>,
+    checkout: Option<&Folder>,
+    remote: bool,
+) -> FolderSource {
+    if remote {
+        return match (folder, checkout) {
+            (Some(_), _) | (None, Some(_)) => FolderSource::Remote,
+            (None, None) => FolderSource::Fallback,
+        };
+    }
     match (folder, checkout) {
         (Some(dir), _) if dir.is_dir() => FolderSource::Local,
         (None, Some(c)) if c.path().is_dir() => FolderSource::Local,
@@ -428,17 +450,26 @@ fn reported_shell(shell_pid: u32, inner_pid: u32, reports: &[WindowReport]) -> S
     let folder_source = report_folder_source(
         reported_folder.as_ref().map(Folder::path),
         checkout.as_ref(),
+        combined.remote,
     );
     let folder = reported_folder
         .or_else(|| checkout.clone())
         .unwrap_or_else(|| proc_cwd_or_home(inner_pid));
-    let noted = combined.foreground_pid.and_then(agent::noted);
+    let noted = if combined.remote {
+        None
+    } else {
+        combined.foreground_pid.and_then(agent::noted)
+    };
     let agent = noted
         .as_ref()
         .map(|(process, noted)| Agent::new(&process.key(), noted.word));
     Shell {
         pid: shell_pid,
-        inner_pid: combined.child_pid,
+        inner_pid: if combined.remote {
+            None
+        } else {
+            combined.child_pid
+        },
         session: combined.session,
         folder,
         folder_source,
@@ -667,7 +698,7 @@ fn display_name<'a>(comm: &str, args: impl Iterator<Item = &'a str>) -> Option<S
 
 /// Existing local directory for spawning a desktop terminal window.
 ///
-/// When `attached` is true (e.g. a remote/companion command), a non-local path
+/// When `attached` is true (e.g. a remote/provider command), a non-local path
 /// falls back straight to `$HOME` without altering the space's stored folder.
 /// For local shells, a deleted subfolder walks up to its nearest existing
 /// non-root ancestor, else `$HOME` (preserving `/` when `/` itself was
@@ -949,9 +980,18 @@ mod tests {
         let mut local_state = inner.clone();
         local_state.folder = Some(local_dir.to_string_lossy().into_owned());
         local_state.checkout = None;
-        let shell = reported_shell(10, 42, &[local_state]);
+        let shell = reported_shell(10, 42, &[local_state.clone()]);
         assert_eq!(shell.folder_source, FolderSource::Local);
         assert_eq!(shell.launch_folder(), Some(local_dir.as_path()));
+
+        // A remote report keeps `FolderSource::Remote` even when the same path
+        // also exists locally, and ignores remote PIDs for local `/proc`.
+        let mut remote_same_path = local_state;
+        remote_same_path.remote = true;
+        let shell = reported_shell(10, 42, &[remote_same_path]);
+        assert_eq!(shell.folder_source, FolderSource::Remote);
+        assert_eq!(shell.launch_folder(), None);
+        assert_eq!(shell.inner_pid, None);
     }
 
     #[test]

@@ -2,7 +2,7 @@
 name = "space-rex"
 version = "0.4.0"
 edition = "2024"
-description = "Rex personal server companion for Omarchy Spaces"
+description = "Rex session provider for Omarchy Spaces"
 license = "MIT"
 repository = "https://github.com/t4t5/omarchy-spaces"
 publish = false
@@ -20,6 +20,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 signal-hook = { version = "0.4.6", default-features = false, features = ["iterator"] }
 space-session = { path = "../sdk" }
+toml = "1.2.2"
 
 [dev-dependencies]
 libc = "0.2"

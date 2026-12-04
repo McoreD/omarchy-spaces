@@ -46,7 +46,7 @@ Add this to `~/.config/omarchy-spaces/config.toml`:
 wrapper = ["space", "rex", "shell"]
 ```
 
-Then start the companion that keeps Spaces and Rex in sync:
+Then start the session provider that keeps Spaces and Rex in sync:
 
 ```sh
 systemctl --user enable --now space-rex
@@ -73,4 +73,26 @@ For the details of how Spaces and Rex keep in step, see [`space-rex`](../../sess
 mkdir -p ~/.config/systemd/user/rex.service.d
 printf '[Service]\nExecStart=\nExecStart=%s server run --log-format text --tailscale\n' "$(command -v rex)" > ~/.config/systemd/user/rex.service.d/tailscale.conf
 systemctl --user daemon-reload
+```
+
+## Remote hosts
+
+You can connect to Rex servers running on other computers over SSH (`ssh://`) and have them show up as collapsible host groups in the Spaces sidebar. A VPS, a Mac mini, a box at home: what runs there keeps going while your laptop sleeps.
+
+1. Make sure passwordless SSH works to the remote host (e.g. `ssh hal-1`) and that `rex` is installed and running there (`rex server install`).
+2. Expand the sidebar and click the globe at the right of its search, then **Add** one of the hosts Rex found in your `~/.ssh/config`, or type how ssh reaches it (such as `user@host`). If ssh needs something from you first, such as a password or accepting a new host key, the dialog says what to run in a terminal. Or add it from the command line:
+
+```sh
+space rex host add hal-1
+```
+
+You can also pass a full endpoint such as `user@hal-1:2222`, `ssh://hal-1/run/user/1000/rex/server.sock`, or `tcp://10.0.0.5:7297`. The host is named after the endpoint's host part (`hal-1` for `user@hal-1:2222`) unless you pass `--name`, and you can customize `--label`, `--icon`, `--no-adopt`, or `--no-close`. `--check` only adds it once ssh gets in without asking anything and Rex answers there, as the sidebar adds hosts. Hosts are saved in `~/.config/omarchy-spaces/rex.toml` and picked up live by `space-rex.service`.
+
+Once connected, existing Rex sessions on `hal-1` appear in the sidebar under a collapsible **hal-1** group with an online indicator and a `+` button to start a new space there (or run `space rex new hal-1`). Opening new tabs or splits inside a remote space (`Super+T`, `Super+Enter`) automatically creates them on that host.
+
+To remove one, right-click its group header and pick **Remove host**. To list or remove configured hosts from the command line:
+
+```sh
+space rex host ls
+space rex host rm hal-1
 ```

@@ -10,13 +10,27 @@ use serde::{Deserialize, Deserializer, Serialize};
 /// Version of the ephemeral `windows/<pid>.json` runtime report file.
 pub const WINDOW_REPORT_VERSION: u32 = 1;
 
+/// Version of the ephemeral `groups/<id>.json` sidebar group report file.
+pub const GROUP_REPORT_VERSION: u32 = 1;
+
+/// Version of the ephemeral `providers/<id>.json` provider report file.
+pub const PROVIDER_REPORT_VERSION: u32 = 1;
+
 fn default_window_report_version() -> u32 {
     WINDOW_REPORT_VERSION
 }
 
-/// Identifies one live session item inside a companion tool.
+fn default_group_report_version() -> u32 {
+    GROUP_REPORT_VERSION
+}
+
+fn default_provider_report_version() -> u32 {
+    PROVIDER_REPORT_VERSION
+}
+
+/// Identifies one live session item inside a session provider.
 ///
-/// `token` is completely opaque to Spaces: a companion might store a tmux pane
+/// `token` is completely opaque to Spaces: a provider might store a tmux pane
 /// ID, a remote daemon handle, or a host-qualified identifier. Spaces exposes
 /// `(provider, token)` as `session` in its JSON outputs without interpreting it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -35,7 +49,7 @@ pub struct WindowReport {
     /// Start time of `pid` from field 22 of `/proc/<pid>/stat`, preventing
     /// recycled PIDs from reading stale reports.
     pub started: String,
-    /// Opaque session handle for the window's item, if backed by a companion.
+    /// Opaque session handle for the window's item, if backed by a session provider.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<Handle>,
     /// Inner shell PID inside a local multiplexer (for `context::from_ancestors`
@@ -50,13 +64,18 @@ pub struct WindowReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
     /// Git checkout / repository root containing `folder`, if known (lets
-    /// remote companions keep the repo name on `cd src` without local `.git`
+    /// remote providers keep the repo name on `cd src` without local `.git`
     /// probes).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checkout: Option<String>,
     /// Foreground command name (`claude`, `nvim`), or `None` at the prompt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<String>,
+    /// Whether `folder`/`checkout` live on another computer (prevents Spaces
+    /// from treating a remote path like `/home/user` as local when the same
+    /// path also exists here, and ignores PID fields for local `/proc` probes).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub remote: bool,
     /// How `space restore` brings this window back.
     #[serde(
         default,
@@ -64,6 +83,165 @@ pub struct WindowReport {
         skip_serializing_if = "Option::is_none"
     )]
     pub restore: Option<Restore>,
+}
+
+/// Ephemeral sidebar group definition written atomically by a provider under
+/// `$XDG_RUNTIME_DIR/omarchy-spaces/groups/<id>.json`. Spaces whose `meta.group`
+/// matches `id` are grouped under it in the sidebar. The id starts with its
+/// provider's (`rex.hal-1`, see [`crate::group_id`]), so providers never
+/// share a group.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupReport {
+    #[serde(default = "default_group_report_version")]
+    pub version: u32,
+    /// Stable group identifier, `<provider>.<name>` (matched against
+    /// `space.meta["group"]`).
+    pub id: String,
+    /// Display name shown in the group header (defaults to the name in `id`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Optional Nerd Font glyph or icon for the group header.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// Optional reachability state (`true` = online dot, `false` = offline dot).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub online: Option<bool>,
+    /// Optional short status text shown when offline or connecting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    /// Sort order among groups (lower first, then label, then id).
+    #[serde(default, skip_serializing_if = "is_zero_i32")]
+    pub order: i32,
+    /// Command run when clicking `+` on the group header (or its empty row).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_command: Option<Vec<String>>,
+    /// Commands offered in the group header's right-click menu.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<GroupAction>,
+    /// Owning process PID, so Spaces prunes the group if its provider exits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    /// `/proc/<pid>/stat` start time matching `pid`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started: Option<String>,
+}
+
+/// One item of a group header's right-click menu: a label, and the command
+/// Spaces runs when it is picked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupAction {
+    pub label: String,
+    pub command: Vec<String>,
+    /// Optional Nerd Font glyph shown beside the label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+}
+
+fn is_zero_i32(value: &i32) -> bool {
+    *value == 0
+}
+
+impl GroupReport {
+    /// Provider `provider`'s group `name`, with the id
+    /// [`group_id`](crate::group_id) gives it.
+    pub fn new(provider: &str, name: &str) -> Self {
+        Self {
+            version: GROUP_REPORT_VERSION,
+            id: crate::group_id(provider, name),
+            label: None,
+            icon: None,
+            online: None,
+            status: None,
+            order: 0,
+            new_command: None,
+            actions: Vec::new(),
+            pid: None,
+            started: None,
+        }
+    }
+
+    /// Its label, else the name in its id (`hal-1` in `rex.hal-1`).
+    pub fn display_label(&self) -> &str {
+        self.label
+            .as_deref()
+            .filter(|l| !l.trim().is_empty())
+            .unwrap_or_else(|| self.id.split_once('.').map_or(&self.id, |(_, name)| name))
+    }
+}
+
+/// How a running session provider lets Spaces' "Add a host" dialog discover
+/// and add hosts without teaching Spaces about SSH or any specific transport.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderHosts {
+    /// Command that adds a host, run with the `<target>` (a discovered host's,
+    /// or what was typed) appended. The provider picks the host's name. It
+    /// must not prompt: it exits 0 once the host is added, printing its name
+    /// (its sidebar group's id is `<provider>.<name>`) as its last line of
+    /// stdout, or prints why not as its last line of stderr and exits
+    /// non-zero.
+    pub add: Vec<String>,
+    /// Optional command that prints discoverable hosts as a JSON array of
+    /// [`DiscoveredHost`] objects (`[{ name, target, detail }]`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discover: Option<Vec<String>>,
+}
+
+/// One candidate host printed as JSON by a provider's `hosts.discover` command.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiscoveredHost {
+    /// The name `add` gives the host: its sidebar group's id is
+    /// `<provider>.<name>`.
+    pub name: String,
+    /// Value passed to `hosts.add` as the target argument.
+    pub target: String,
+    /// Optional secondary detail shown beside `name` (such as `user@ip:port`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub detail: String,
+}
+
+/// Ephemeral report written atomically by a running session provider under
+/// `$XDG_RUNTIME_DIR/omarchy-spaces/providers/<id>.json`, offering what it can
+/// do from Spaces' own surfaces.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderReport {
+    #[serde(default = "default_provider_report_version")]
+    pub version: u32,
+    /// Stable provider identifier, also the file's stem (such as `rex`).
+    pub id: String,
+    /// Display name (defaults to `id`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Host discovery and add commands offered in the sidebar's "Add a host"
+    /// dialog.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hosts: Option<ProviderHosts>,
+    /// Owning process PID, so Spaces ignores (and prunes) the report once its
+    /// provider exits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    /// `/proc/<pid>/stat` start time matching `pid`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started: Option<String>,
+}
+
+impl ProviderReport {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self {
+            version: PROVIDER_REPORT_VERSION,
+            id: id.into(),
+            label: None,
+            hosts: None,
+            pid: None,
+            started: None,
+        }
+    }
+
+    pub fn display_label(&self) -> &str {
+        self.label
+            .as_deref()
+            .filter(|l| !l.trim().is_empty())
+            .unwrap_or(&self.id)
+    }
 }
 
 /// How `space restore` brings a window back: the `restore` of a window report,
@@ -145,6 +323,7 @@ impl WindowReport {
             folder: None,
             checkout: None,
             program: None,
+            remote: false,
             restore: None,
         }
     }
@@ -169,6 +348,7 @@ mod tests {
             folder: Some("/srv/app/src".into()),
             checkout: Some("/srv/app".into()),
             program: Some("claude".into()),
+            remote: true,
             restore: Some(Restore::new(vec![
                 "space-rex".into(),
                 "attach".into(),
