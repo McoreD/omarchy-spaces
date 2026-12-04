@@ -61,8 +61,17 @@ Item {
   property bool profilesStreamDone: true
   property int profilesExitCode: 0
   property string profilesStdout: ""
+  // Or, opened on a group's header in the sidebar, its id and the group its
+  // provider reports, whose menu items it gives (Spaces.groupActions).
+  property string menuGroupFor: ""
+  readonly property var menuGroup: root.menuGroupFor
+    ? (root.now.groups || []).find(function(g) { return g.id === root.menuGroupFor }) || null
+    : null
+  // Its provider stopped reporting it: the menu goes.
+  onMenuGroupChanged: if (!root.menuGroup && root.menuGroupFor) root.closeMenu()
   readonly property var menuActions: root.menuTabFor
     ? Spaces.tabActions(root.menuTab, root.menuTabAt ? root.menuTabAt.monitor : root.here, root.moveTargets.length > 0)
+    : root.menuGroupFor ? Spaces.groupActions(root.menuGroup)
     : !root.menuRow
       ? []
       : root.profileMenu
@@ -176,6 +185,12 @@ Item {
   function openTabMenu(id, x, y, screen) {
     root.placeMenu(x, y, screen)
     root.menuTabFor = id
+  }
+
+  // Opens a sidebar group's menu, as it does a space's.
+  function openGroupMenu(id, x, y, screen) {
+    root.placeMenu(x, y, screen)
+    root.menuGroupFor = id
   }
 
   function placeMenu(x, y, screen) {
@@ -414,6 +429,7 @@ Item {
     root.profileChoices = null
     root.menuFor = ""
     root.menuTabFor = ""
+    root.menuGroupFor = ""
     root.confirmingClose = false
     root.movingTab = false
     root.movingWindow = false
@@ -429,6 +445,7 @@ Item {
     else if (id === "move-tab") root.movingTab = true
     else if (id === "browser-profile") root.openProfileMenu()
     else if (id.indexOf("profile:") === 0) root.pickProfile(id.substring(8))
+    else if (root.menuGroupFor) root.runGroupAction(id)
     else root.act(id, root.menuTabFor ? root.menuTab : root.menuRow)
   }
 
@@ -566,6 +583,13 @@ Item {
     if (target) root.run(["space", "tab", "close", target])
   }
 
+  // Runs the command of an item of a group's menu.
+  function runGroupAction(id) {
+    var action = root.menuActions.find(function(a) { return a.id === id })
+    root.closeMenu()
+    if (action && action.command && action.command.length > 0) root.run(action.command)
+  }
+
   // An action from a space's menu (Spaces.rowActions), or a tab's
   // (Spaces.tabActions).
   function act(id, row) {
@@ -587,6 +611,27 @@ Item {
   function closeIconPicker() {
     root.iconFor = ""
     root.iconPreview = ""
+  }
+
+  // Whether the "Add a host" dialog (AddHost.qml), from the button at the
+  // sidebar's foot, is open, and the providers that offer adding hosts,
+  // without which there's no dialog.
+  property bool addHostOpen: false
+  // Off until remote hosts are released: with no providers there's neither
+  // the button nor the dialog.
+  readonly property bool addHostEnabled: false
+  readonly property var hostProviders: root.addHostEnabled ? Spaces.hostProviders(root.now) : []
+
+  function openAddHost() {
+    root.closeMenu()
+    root.closeIconPicker()
+    root.endNaming(false)
+    if (root.sidebar) root.sidebar.cancelSearch()
+    root.addHostOpen = true
+  }
+
+  function closeAddHost() {
+    root.addHostOpen = false
   }
 
   // Gives the space the icon picked in the picker.

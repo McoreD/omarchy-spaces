@@ -72,6 +72,18 @@ pub fn windows_dir() -> PathBuf {
     runtime_dir().join("windows")
 }
 
+/// `$XDG_RUNTIME_DIR/omarchy-spaces/groups/`: ephemeral sidebar group files
+/// written by session providers (`<id>.json`).
+pub fn groups_dir() -> PathBuf {
+    runtime_dir().join("groups")
+}
+
+/// `$XDG_RUNTIME_DIR/omarchy-spaces/providers/`: ephemeral files in which
+/// running session providers offer what they can do (`<id>.json`).
+pub fn providers_dir() -> PathBuf {
+    runtime_dir().join("providers")
+}
+
 /// `$XDG_RUNTIME_DIR/omarchy-spaces/restoring`: there while `space restore`
 /// opens a saved session, holding its process id and start time, so
 /// `space events` can say a restore is running.

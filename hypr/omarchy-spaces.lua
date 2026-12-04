@@ -531,6 +531,15 @@ local M = {
   internal = { sync = sync, show = show_tab, settings = settings },
 }
 
+-- The sidebar's "Add a host" dialog (omarchy/AddHost.qml) is a window rather
+-- than a layer above the windows, so what the provider asks meanwhile, such as
+-- a password manager approving a key, comes up on top of it.
+hl.window_rule({
+  match = { class = "^org\\.quickshell$", title = "^Add a host$" },
+  float = true,
+  center = true,
+})
+
 -- A glassy bar (double-click it to cycle opaque, glassy, clear) has Hyprland
 -- blur what is behind it. The sidebar follows the bar's look, so blur behind
 -- it too. `omarchy bar background` adds or removes this toggle file and

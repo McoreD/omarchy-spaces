@@ -1,5 +1,5 @@
 //! Runtime window report files, Hyprland hangup checks, and shell helpers
-//! shared by `space` and companion tools.
+//! shared by `space` and session providers.
 
 use std::env;
 use std::fs::{self, File};
@@ -11,18 +11,37 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 
-use crate::protocol::{WINDOW_REPORT_VERSION, WindowReport};
+use crate::protocol::{
+    GROUP_REPORT_VERSION, GroupReport, PROVIDER_REPORT_VERSION, ProviderReport,
+    WINDOW_REPORT_VERSION, WindowReport,
+};
 
 /// `$XDG_RUNTIME_DIR/omarchy-spaces/windows/`: ephemeral report files written
 /// by live window processes and the `space shell` adapter (`<pid>.json`).
 pub fn windows_dir() -> PathBuf {
+    runtime_dir().join("windows")
+}
+
+/// `$XDG_RUNTIME_DIR/omarchy-spaces/groups/`: ephemeral sidebar group files
+/// written by session providers (`<id>.json`).
+pub fn groups_dir() -> PathBuf {
+    runtime_dir().join("groups")
+}
+
+/// `$XDG_RUNTIME_DIR/omarchy-spaces/providers/`: ephemeral files in which
+/// running session providers offer what they can do (`<id>.json`).
+pub fn providers_dir() -> PathBuf {
+    runtime_dir().join("providers")
+}
+
+fn runtime_dir() -> PathBuf {
     env::var_os("XDG_RUNTIME_DIR")
         .filter(|d| !d.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(env::temp_dir)
-        .join("omarchy-spaces/windows")
+        .join("omarchy-spaces")
 }
 
 /// Reads a [`WindowReport`] file for `pid` if it exists and matches `started`.
@@ -119,6 +138,196 @@ impl Drop for ReportGuard {
     }
 }
 
+/// Whether `id` can name a session provider (`rex`): its
+/// `providers/<id>.json` and the prefix of its group ids. ASCII letters and
+/// digits, then `-` and `_` too, as `space <name>` finds `space-<name>`: no
+/// `.`, so a group id splits at its first.
+pub fn valid_provider_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 32
+        && id
+            .bytes()
+            .enumerate()
+            .all(|(i, b)| b.is_ascii_alphanumeric() || (i > 0 && matches!(b, b'-' | b'_')))
+}
+
+/// Whether `name` can name a group among its provider's (`hal-1`,
+/// `nas.local`): the part of its id after the provider.
+pub fn valid_group_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && !name.starts_with('.')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+/// The id of `provider`'s group `name`, `<provider>.<name>` (`rex.hal-1`), so
+/// two providers never share a group, nor its `groups/<id>.json`.
+pub fn group_id(provider: &str, name: &str) -> String {
+    format!("{provider}.{name}")
+}
+
+/// Whether `id` is a group id, `<provider>.<name>` (see [`group_id`]).
+pub fn valid_group_id(id: &str) -> bool {
+    id.split_once('.')
+        .is_some_and(|(provider, name)| valid_provider_id(provider) && valid_group_name(name))
+}
+
+/// Atomically writes a [`GroupReport`] JSON file under `dir` with mode `0600`.
+pub fn write_group_report(dir: &Path, report: &GroupReport) -> Result<PathBuf> {
+    if !valid_group_id(&report.id) {
+        bail!("invalid group id '{}'", report.id);
+    }
+    write_report_file(dir, &report.id, &serde_json::to_string(report)?)
+}
+
+/// Atomically writes a [`ProviderReport`] JSON file under `dir` with mode
+/// `0600`.
+pub fn write_provider_report(dir: &Path, report: &ProviderReport) -> Result<PathBuf> {
+    if !valid_provider_id(&report.id) {
+        bail!("invalid provider id '{}'", report.id);
+    }
+    write_report_file(dir, &report.id, &serde_json::to_string(report)?)
+}
+
+/// Writes `<id>.json` under `dir` through a temporary file, so readers never
+/// see half of it.
+fn write_report_file(dir: &Path, id: &str, json: &str) -> Result<PathBuf> {
+    fs::create_dir_all(dir).with_context(|| format!("can't create {}", dir.display()))?;
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let tmp = dir.join(format!(
+        ".report-tmp-{}-{}",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    let path = dir.join(format!("{id}.json"));
+    let mut file = File::options()
+        .create(true)
+        .truncate(true)
+        .write(true)
+        .mode(0o600)
+        .open(&tmp)
+        .with_context(|| format!("can't write {}", tmp.display()))?;
+    file.write_all(format!("{json}\n").as_bytes())
+        .with_context(|| format!("can't write {}", tmp.display()))?;
+    fs::rename(&tmp, &path).with_context(|| format!("can't replace {}", path.display()))?;
+    Ok(path)
+}
+
+/// Removes a [`GroupReport`] file for `id` from `dir`, ignoring missing files.
+pub fn remove_group_report(dir: &Path, id: &str) {
+    if valid_group_id(id) {
+        let _ = fs::remove_file(dir.join(format!("{id}.json")));
+    }
+}
+
+/// Removes a [`ProviderReport`] file for `id` from `dir`, ignoring missing
+/// files.
+pub fn remove_provider_report(dir: &Path, id: &str) {
+    if valid_provider_id(id) {
+        let _ = fs::remove_file(dir.join(format!("{id}.json")));
+    }
+}
+
+/// Reads live [`GroupReport`]s from `dir`, verifying any owning `pid`/`started`.
+/// When `prune` is `true`, files whose owning process has exited are removed.
+pub fn list_live_groups(dir: &Path, prune: bool) -> Vec<GroupReport> {
+    let mut out = list_live_files(
+        dir,
+        prune,
+        GROUP_REPORT_VERSION,
+        valid_group_id,
+        |r: &GroupReport| (r.id.as_str(), r.pid, r.started.as_deref()),
+    );
+    out.sort_by(|a, b| {
+        a.order
+            .cmp(&b.order)
+            .then_with(|| {
+                a.display_label()
+                    .to_ascii_lowercase()
+                    .cmp(&b.display_label().to_ascii_lowercase())
+            })
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    out
+}
+
+/// Reads live [`ProviderReport`]s from `dir` by id, verifying any owning
+/// `pid`/`started`. When `prune` is `true`, files whose owning process has
+/// exited are removed.
+pub fn list_live_providers(dir: &Path, prune: bool) -> Vec<ProviderReport> {
+    let mut out = list_live_files(
+        dir,
+        prune,
+        PROVIDER_REPORT_VERSION,
+        valid_provider_id,
+        |r: &ProviderReport| (r.id.as_str(), r.pid, r.started.as_deref()),
+    );
+    out.sort_by(|a, b| a.id.cmp(&b.id));
+    out
+}
+
+/// The `<id>.json` reports in `dir` that this version can read, whose `id`
+/// matches their file and whose owning process (`owner` gives its id, pid and
+/// start time) is still running.
+fn list_live_files<T: serde::de::DeserializeOwned>(
+    dir: &Path,
+    prune: bool,
+    max_version: u32,
+    valid_id: fn(&str) -> bool,
+    owner: impl Fn(&T) -> (&str, Option<u32>, Option<&str>),
+) -> Vec<T> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if !valid_id(stem) {
+            continue;
+        }
+        let Ok(text) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        if let Some(version) = value.get("version").and_then(serde_json::Value::as_u64)
+            && version > u64::from(max_version)
+        {
+            continue;
+        }
+        let Ok(report) = serde_json::from_value::<T>(value) else {
+            continue;
+        };
+        let (id, pid, started) = owner(&report);
+        if id != stem {
+            continue;
+        }
+        if let Some(pid) = pid {
+            let alive = match started {
+                Some(started) => process_started(pid).as_deref() == Some(started),
+                None => process_started(pid).is_some(),
+            };
+            if !alive {
+                if prune {
+                    let _ = fs::remove_file(&path);
+                }
+                continue;
+            }
+        }
+        out.push(report);
+    }
+    out
+}
+
 /// Returns the user's preferred shell (`$SHELL`, falling back to `/bin/sh`).
 pub fn user_shell() -> String {
     env::var("SHELL")
@@ -191,7 +400,7 @@ pub fn process_started(pid: u32) -> Option<String> {
 }
 
 /// Whether a terminal hangup (`Super+W` / window close) should close the
-/// companion's terminal rather than detaching. Returns `false` if Hyprland has
+/// provider's terminal rather than detaching. Returns `false` if Hyprland has
 /// exited/crashed or the machine is shutting down, so open terminals survive
 /// restarts.
 pub fn should_close_on_hangup() -> bool {
@@ -300,6 +509,7 @@ mod tests {
             folder: Some("/srv/app".into()),
             checkout: None,
             program: Some("claude".into()),
+            remote: true,
             restore: Some(Restore::new(vec![
                 "space-rex".into(),
                 "attach".into(),
@@ -341,6 +551,118 @@ mod tests {
         )
         .unwrap();
         assert_eq!(read_window_report(dir.path(), 42, "123"), None);
+    }
+
+    #[test]
+    fn writes_lists_and_prunes_group_reports() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid = std::process::id();
+        let started = process_started(pid).unwrap();
+
+        let mut live = GroupReport::new("rex", "hal-1");
+        assert_eq!(live.id, "rex.hal-1");
+        assert_eq!(live.display_label(), "hal-1");
+        live.label = Some("HAL-1".into());
+        live.online = Some(true);
+        live.new_command = Some(vec![
+            "/usr/bin/space-rex".into(),
+            "new".into(),
+            "hal-1".into(),
+        ]);
+        live.actions = vec![crate::protocol::GroupAction {
+            label: "Remove host".into(),
+            command: vec![
+                "/usr/bin/space-rex".into(),
+                "host".into(),
+                "rm".into(),
+                "hal-1".into(),
+            ],
+            icon: None,
+        }];
+        live.pid = Some(pid);
+        live.started = Some(started);
+        let live_path = write_group_report(dir.path(), &live).unwrap();
+        assert_eq!(
+            fs::metadata(&live_path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+
+        let mut stale = GroupReport::new("rex", "dead-box");
+        stale.pid = Some(u32::MAX);
+        stale.started = Some("999".into());
+        let stale_path = write_group_report(dir.path(), &stale).unwrap();
+
+        let groups = list_live_groups(dir.path(), true);
+        assert_eq!(groups, vec![live]);
+        assert!(!stale_path.exists());
+
+        assert!(write_group_report(dir.path(), &GroupReport::new("rex", "../bad")).is_err());
+        // A group id without its provider's isn't read.
+        fs::write(
+            dir.path().join("hal-1.json"),
+            r#"{"version":1,"id":"hal-1"}"#,
+        )
+        .unwrap();
+        remove_group_report(dir.path(), "rex.hal-1");
+        assert!(list_live_groups(dir.path(), false).is_empty());
+    }
+
+    #[test]
+    fn writes_lists_and_prunes_provider_reports() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid = std::process::id();
+
+        let mut live = ProviderReport::new("rex");
+        live.label = Some("Rex".into());
+        live.hosts = Some(crate::protocol::ProviderHosts {
+            add: vec![
+                "/usr/bin/space-rex".into(),
+                "host".into(),
+                "add".into(),
+                "--check".into(),
+            ],
+            discover: Some(vec![
+                "/usr/bin/space-rex".into(),
+                "host".into(),
+                "discover".into(),
+            ]),
+        });
+        live.pid = Some(pid);
+        live.started = process_started(pid);
+        write_provider_report(dir.path(), &live).unwrap();
+
+        assert!(!valid_provider_id("__local__"));
+        assert!(!valid_provider_id("rex.x"));
+
+        let mut stale = ProviderReport::new("gone");
+        stale.pid = Some(u32::MAX);
+        let stale_path = write_provider_report(dir.path(), &stale).unwrap();
+        // A newer report this version can't read is skipped, not pruned.
+        let newer = dir.path().join("future.json");
+        fs::write(&newer, r#"{"version": 99, "id": "future"}"#).unwrap();
+
+        assert_eq!(list_live_providers(dir.path(), true), vec![live]);
+        assert!(!stale_path.exists());
+        assert!(newer.exists());
+
+        assert!(write_provider_report(dir.path(), &ProviderReport::new("a/b")).is_err());
+        remove_provider_report(dir.path(), "rex");
+        assert!(list_live_providers(dir.path(), false).is_empty());
+    }
+
+    #[test]
+    fn group_ids_start_with_their_provider() {
+        assert_eq!(group_id("rex", "nas.local"), "rex.nas.local");
+        assert!(valid_group_id("rex.hal-1"));
+        assert!(valid_group_id("rex.nas.local"));
+        assert!(valid_group_id("my-tool_2.box"));
+        assert!(!valid_group_id("hal-1"));
+        assert!(!valid_group_id("rex."));
+        assert!(!valid_group_id(".hal-1"));
+        assert!(!valid_group_id("-rex.hal-1"));
+        assert!(!valid_group_id("rex..hal-1"));
+        assert!(!valid_group_id("rex.a/b"));
+        assert!(!valid_group_id("__local__"));
     }
 
     #[test]

@@ -5,7 +5,7 @@
 const VERSION = 2
 
 // Before there is any.
-export const EMPTY = { space: "", focused: "", monitors: [], spaces: [] }
+export const EMPTY = { space: "", focused: "", monitors: [], spaces: [], groups: [], providers: [] }
 const NO_MONITOR = { name: "", space: "", tab: "", style: "browser", refresh: 0, tiled: false, tabs: [] }
 
 // A line of `space watch`, or throws with a readable message:
@@ -56,6 +56,7 @@ export function parseState(text) {
             named: tab.named === true,
             status: status(tab.status),
             windows: number(tab.windows),
+            apps: apps(tab.apps),
             active: tab.active === true,
           })),
       })),
@@ -76,7 +77,118 @@ export function parseState(text) {
         status: status(row.status),
         terminals: parseTerminals(row.terminals),
       })),
+    groups: parseGroups(state.groups),
+    providers: parseProviders(state.providers),
   }
+}
+
+// The running providers that offer adding hosts, each needing at least a
+// program in `hosts.add`.
+function parseProviders(list) {
+  if (!Array.isArray(list)) return []
+  return list
+    .filter((p) => p && typeof p.id === "string" && p.id !== "" && p.hosts && typeof p.hosts === "object" && Array.isArray(p.hosts.add))
+    .map((p) => ({
+      id: p.id,
+      label: typeof p.label === "string" && p.label ? p.label : p.id,
+      hosts: {
+        add: p.hosts.add.map(String).filter(Boolean),
+        discover: Array.isArray(p.hosts.discover) ? p.hosts.discover.map(String).filter(Boolean) : [],
+      },
+    }))
+    .filter((p) => p.hosts.add.length > 0)
+}
+
+// The running providers that offer adding hosts, in id order.
+export function hostProviders(state) {
+  const providers = state && Array.isArray(state.providers) ? state.providers : []
+  return providers.filter((p) => p && p.hosts && Array.isArray(p.hosts.add) && p.hosts.add.length > 0)
+}
+
+// The candidate hosts printed by a provider's `hosts.discover` command:
+// `[{ name, target, detail }]`.
+export function parseDiscoveredHosts(text) {
+  let list
+  try {
+    list = JSON.parse(String(text || ""))
+  } catch (e) {
+    return []
+  }
+  if (!Array.isArray(list)) return []
+  return list
+    .filter((h) => h && typeof h.name === "string" && h.name !== "")
+    .map((h) => ({
+      name: h.name,
+      target: typeof h.target === "string" && h.target ? h.target : h.name,
+      detail: typeof h.detail === "string" ? h.detail : "",
+    }))
+}
+
+// The name a host was added under: the last line its provider's add command
+// printed, "" when it printed none. Its sidebar group is `groupId` of it.
+export function addedName(stdout) {
+  const lines = String(stdout || "").split("\n").map((l) => l.trim()).filter(Boolean)
+  return lines.length > 0 ? lines[lines.length - 1] : ""
+}
+
+// What adding a machine failed with, from the add command's stderr: its last
+// line, without the `<program>: ` errors start with.
+export function addFailure(stderr, command) {
+  const lines = String(stderr || "").split("\n").map((l) => l.trim()).filter(Boolean)
+  const last = lines.length > 0 ? lines[lines.length - 1] : ""
+  if (!last) return "Couldn't add it."
+  const program = String((command && command[0]) || "").split("/").pop()
+  return program && last.startsWith(program + ": ") ? last.slice(program.length + 2) : last
+}
+
+// The command a failure says to run (its first `code`), for its Copy button.
+// "" when it says none.
+export function suggestedCommand(message) {
+  const found = /`([^`]+)`/.exec(String(message || ""))
+  return found ? found[1] : ""
+}
+
+// The id of `provider`'s group `name`: `<provider>.<name>` (`rex.hal-1`), so
+// two providers never share a group.
+export function groupId(provider, name) {
+  return provider && name ? provider + "." + name : ""
+}
+
+// The name in a group's id, after its provider's (`hal-1` in `rex.hal-1`).
+export function groupName(id) {
+  const value = String(id || "")
+  const dot = value.indexOf(".")
+  return dot > 0 && dot < value.length - 1 ? value.slice(dot + 1) : value
+}
+
+function parseGroups(list) {
+  if (!Array.isArray(list)) return []
+  return list
+    .filter((g) => g && typeof g.id === "string" && g.id !== "")
+    .map((g) => ({
+      id: g.id,
+      label: typeof g.label === "string" && g.label ? g.label : groupName(g.id),
+      icon: typeof g.icon === "string" ? g.icon : "",
+      online: typeof g.online === "boolean" ? g.online : null,
+      status: typeof g.status === "string" ? g.status : "",
+      order: number(g.order),
+      newCommand: Array.isArray(g.new_command) ? g.new_command.map(String).filter(Boolean) : [],
+      actions: parseGroupActions(g.actions),
+    }))
+}
+
+// A group's own menu items: each a label and the command to run, which needs
+// at least a program.
+function parseGroupActions(list) {
+  if (!Array.isArray(list)) return []
+  return list
+    .filter((a) => a && typeof a.label === "string" && a.label !== "" && Array.isArray(a.command))
+    .map((a) => ({
+      label: a.label,
+      icon: typeof a.icon === "string" ? a.icon : "",
+      command: a.command.map(String).filter(Boolean),
+    }))
+    .filter((a) => a.command.length > 0)
 }
 
 function plainObject(value) {
@@ -195,6 +307,26 @@ export function needsUpdate(pluginVersion, spaceVersion) {
 
 function number(value) {
   return typeof value === "number" ? value : 0
+}
+
+// Turns a JS array or a Qt sequence (`QVariantList`, where `Array.isArray` is
+// false after crossing a QML `Repeater` `modelData`) into a plain JS array.
+function toArray(value) {
+  if (Array.isArray(value)) return value
+  if (!value || typeof value !== "object" || typeof value.length !== "number") return []
+  const out = []
+  for (let i = 0; i < value.length; i++) out.push(value[i])
+  return out
+}
+
+// A tab's apps: `{ class, program }`, "" for what isn't known.
+function apps(value) {
+  return toArray(value)
+    .filter((app) => app && typeof app.class === "string")
+    .map((app) => ({
+      class: app.class,
+      program: typeof app.program === "string" ? app.program : "",
+    }))
 }
 
 // A monitor by its name, one without tabs when there's none.
@@ -355,6 +487,12 @@ export function searchRows(rows, windows, query) {
   return out
 }
 
+// Rows of a search (spaces and windows, `searchRows`, `windowRows`) as the
+// sidebar's flat list of items, with no group headers.
+export function flatItems(rows) {
+  return rows.map((row) => ({ kind: "space", key: "space:" + row.id, group: spaceGroup(row), row }))
+}
+
 // Whether two lists of what the sidebar shows would look the same.
 export function sameRows(a, b) {
   return JSON.stringify(a) === JSON.stringify(b)
@@ -462,6 +600,22 @@ export function profileCommand(space, folder, browser) {
 // choices were of. Read it before the menu closes, which drops `choices`.
 export function pickedProfileCommand(choices, space, folder) {
   return profileCommand(space, folder, choices && typeof choices.browser === "string" ? choices.browser : "")
+}
+
+// A group header's right-click menu in the sidebar: the items its provider
+// reports, which run their command. Ids are `group:<index>`, for
+// Controller.pickAction. A group no provider reports has none.
+export function groupActions(group) {
+  if (!group || !Array.isArray(group.actions)) return []
+  return group.actions.map((a, i) => ({
+    id: "group:" + i,
+    icon: a.icon || "",
+    label: a.label,
+    enabled: true,
+    hint: "",
+    separatorBefore: false,
+    command: a.command,
+  }))
 }
 
 // A tab's right-click menu on the bar, of its monitor (`model`): name it, as
@@ -1032,17 +1186,39 @@ export function widgetWidths(widths, room, gap) {
   return widths.map((w) => Math.min(w, cap))
 }
 
-// The `tabs` slot as Spaces' `settings` set it: `{ shown, settings, widget,
-// misplaced }`. `shown` is whether Spaces' own tabs may show (`tabs !== false`),
-// `settings` are Spaces' own tabs' (`tabs`, when it's an object), and `widget`
-// is the entry in `tabsWidget`, or null. `tabsWidget` wins over `tabs: false`.
-// `misplaced` says `tabs` looks like a widget entry, which goes in `tabsWidget`.
-export function tabsSlot(settings) {
+// Total width of positive widget widths placed `gap` apart; zero widths take
+// no gap.
+export function sumWidths(widths, gap) {
+  let total = 0
+  let shown = 0
+  for (const w of toArray(widths)) {
+    if (w > 0) {
+      if (shown > 0) total += gap
+      total += w
+      shown++
+    }
+  }
+  return total
+}
+
+// The `tabs` slot as Spaces' `settings` set it: `{ shown, settings, tabWidgets,
+// widget, misplaced }`. `shown` is whether Spaces' own tabs may show
+// (`tabs !== false`), `settings` are Spaces' own tabs' (`tabs`, when it's an
+// object), `tabWidgets` are the bar widget entries in `tabs.widgets` (shown
+// inside each tab), and `widget` is the entry in `tabsWidget`, or null.
+// `tabsWidget` wins over `tabs: false`. Spaces' own id is left out of
+// `tabWidgets`, as it can't hold itself. `misplaced` says `tabs` looks like a
+// widget entry, which goes in `tabsWidget`.
+export function tabsSlot(settings, ownId) {
   const tabs = settings ? settings.tabs : undefined
-  const plain = !!tabs && typeof tabs === "object" && !Array.isArray(tabs)
+  const plain = isPlainObject(tabs)
+  const tabWidgets = (plain && Array.isArray(tabs.widgets) ? tabs.widgets : [])
+    .map(parseBarEntry)
+    .filter((entry) => entry && entry.id !== ownId)
   return {
     shown: tabs !== false,
     settings: plain ? tabs : {},
+    tabWidgets,
     widget: settings ? parseBarEntry(settings.tabsWidget) : null,
     misplaced: typeof tabs === "string" || (plain && ("id" in tabs || "source" in tabs || "type" in tabs)),
   }
@@ -1146,6 +1322,7 @@ export function publicTab(tab) {
     label: String(tab.label || ""),
     named: tab.named === true,
     status: status(tab.status),
+    apps: apps(tab.apps),
     active: tab.active === true,
   }
 }
@@ -1725,4 +1902,197 @@ export function optionAt(items, cursor) {
   if (!item) return null
   if (item.kind === "grid") return item.cells[cursor.cell] || null
   return item.kind === "option" ? item : null
+}
+
+// ---------------------------------------------------------------- groups
+//
+// When providers report groups (`groups/<id>.json`) or any space has
+// `meta.group`, the sidebar puts headers over the spaces: `This computer`
+// over ungrouped ones, and each group's over its own. Spaces lists them in
+// that order already, each group's together (`group_rank` in `live.rs`), and
+// `space next`, `space prev` and `space go --nth` follow it, so the sidebar
+// only adds headers where the group changes and never reorders the spaces.
+// Folding a group only hides its spaces here: keys still go to them.
+
+const LOCAL_GROUP_ICON = "\u{f0379}" // nf-md-monitor
+const REMOTE_GROUP_ICON = "\u{f048b}" // nf-md-server_outline
+
+// The group id a space belongs to (`meta.group`), or "" for local spaces.
+// `home` always stays on this computer.
+export function spaceGroup(row) {
+  if (!row || row.id === "home") return ""
+  const value = row.meta && typeof row.meta.group === "string" ? row.meta.group.trim() : ""
+  return value
+}
+
+// Whether the sidebar should show group headers.
+export function hasGroups(rows, groups) {
+  if (Array.isArray(groups) && groups.length > 0) return true
+  return Array.isArray(rows) && rows.some((row) => spaceGroup(row) !== "")
+}
+
+// The header for group `id`: this computer's, a reported group's, or a
+// plain one for a group no provider reports now (its provider stopped,
+// say), so its spaces don't look like this computer's.
+function groupSection(id, reported) {
+  if (id === "") {
+    return { id: "", label: "This computer", icon: LOCAL_GROUP_ICON, online: null, status: "", newCommand: ["space", "new"], local: true, at: -1 }
+  }
+  const at = reported.findIndex((g) => g.id === id)
+  if (at < 0) return { id, label: groupName(id), icon: REMOTE_GROUP_ICON, online: null, status: "", newCommand: [], local: false, at: Infinity }
+  const g = reported[at]
+  return {
+    id,
+    label: g.label || groupName(id),
+    icon: g.icon || REMOTE_GROUP_ICON,
+    online: g.online,
+    status: g.status || "",
+    newCommand: Array.isArray(g.newCommand) ? g.newCommand : [],
+    local: false,
+    at,
+  }
+}
+
+// Builds the flat display list for the sidebar, the spaces in `rows`' order:
+// - When searching: matching space items flat (across all groups, even folded).
+// - When ungrouped: plain space items.
+// - When grouped: a `{ kind: "group" }` header wherever the group changes,
+//   `{ kind: "space" }` rows, and `{ kind: "empty" }` rows for open groups
+//   with no spaces yet that have a `newCommand`. A folded group shows none
+//   of its spaces, not even the one you're in.
+export function sidebarItems(rows, groups, collapsedIds, filterText) {
+  const list = Array.isArray(rows) ? rows : []
+  const query = String(filterText || "").trim()
+  if (query) {
+    return filterRows(list, query).map((row) => ({
+      kind: "space",
+      key: "space:" + row.id,
+      group: spaceGroup(row),
+      row,
+    }))
+  }
+  const reported = Array.isArray(groups) ? groups : []
+  if (!hasGroups(list, reported)) {
+    return list.map((row) => ({
+      kind: "space",
+      key: "space:" + row.id,
+      group: "",
+      row,
+    }))
+  }
+  const collapsed = new Set(Array.isArray(collapsedIds) ? collapsedIds.map(String) : [])
+
+  // Runs of spaces in one group, as `rows` has them.
+  const runs = []
+  for (const row of list) {
+    const id = spaceGroup(row)
+    const last = runs[runs.length - 1]
+    if (last && last.section.id === id) last.rows.push(row)
+    else runs.push({ section: groupSection(id, reported), rows: [row] })
+  }
+  // A reported group with no spaces yet, for its `+`: after the groups
+  // reported before it, as Spaces would list its first space.
+  const present = new Set(runs.map((run) => run.section.id))
+  reported.forEach((g) => {
+    if (present.has(g.id)) return
+    present.add(g.id)
+    const section = groupSection(g.id, reported)
+    let at = 0
+    runs.forEach((run, i) => { if (run.section.at < section.at) at = i + 1 })
+    runs.splice(at, 0, { section, rows: [] })
+  })
+
+  const out = []
+  const keys = new Map()
+  runs.forEach(({ section, rows: mine }, i) => {
+    const base = "group:" + (section.id || "local")
+    const seen = keys.get(base) || 0
+    keys.set(base, seen + 1)
+    const isCollapsed = collapsed.has(section.id)
+    out.push({
+      kind: "group",
+      key: seen ? base + "#" + seen : base,
+      id: section.id,
+      label: section.label,
+      icon: section.icon,
+      online: section.online,
+      status: section.status,
+      newCommand: section.newCommand,
+      local: section.local,
+      first: i === 0,
+      collapsed: isCollapsed,
+      count: mine.length,
+    })
+    for (const row of isCollapsed ? [] : mine) {
+      out.push({ kind: "space", key: "space:" + row.id, group: section.id, row })
+    }
+    if (!isCollapsed && mine.length === 0 && section.newCommand.length > 0 && section.online !== false) {
+      out.push({
+        kind: "empty",
+        key: "empty:" + (section.id || "local"),
+        group: section.id,
+        label: section.local ? "New space" : "New space there",
+        newCommand: section.newCommand,
+      })
+    }
+  })
+  return out
+}
+
+// The space rows currently shown in `items`, in display order.
+export function sidebarSpaces(items) {
+  return (Array.isArray(items) ? items : [])
+    .filter((item) => item && item.kind === "space")
+    .map((item) => item.row)
+}
+
+// The index in `items` of space `spaceId`, or -1 when hidden/absent.
+export function itemIndexOfSpace(items, spaceId) {
+  if (!spaceId || !Array.isArray(items)) return -1
+  return items.findIndex((item) => item && item.kind === "space" && item.row && item.row.id === spaceId)
+}
+
+// The `[min, max]` contiguous range of draggable space items in the same group
+// as `items[from]`. `home` stays pinned and cannot be dragged or passed over.
+export function groupDragBounds(items, from) {
+  if (!Array.isArray(items) || from < 0 || from >= items.length) return null
+  const item = items[from]
+  if (!item || item.kind !== "space" || !item.row || item.row.id === "home") return null
+  const group = item.group
+  let min = from
+  while (min > 0) {
+    const prev = items[min - 1]
+    if (!prev || prev.kind !== "space" || prev.group !== group || prev.row.id === "home") break
+    min--
+  }
+  let max = from
+  while (max + 1 < items.length) {
+    const next = items[max + 1]
+    if (!next || next.kind !== "space" || next.group !== group) break
+    max++
+  }
+  return { min, max }
+}
+
+// Clamps a dragged item's target index within `[min, max]`.
+export function dropIndexInBounds(from, dy, pitch, min, max) {
+  const to = from + Math.round(dy / Math.max(1, pitch))
+  return Math.max(min, Math.min(max, to))
+}
+
+// Parses a newline-separated collapsed-groups state file.
+export function parseCollapsedGroups(text) {
+  return String(text || "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => (line === "__local__" ? "" : line))
+}
+
+// Formats collapsed group ids for the state file (empty string for local is
+// stored as `__local__`).
+export function formatCollapsedGroups(ids) {
+  return (Array.isArray(ids) ? ids : [])
+    .map((id) => (id === "" ? "__local__" : String(id)))
+    .join("\n")
 }

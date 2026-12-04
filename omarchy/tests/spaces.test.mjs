@@ -1,13 +1,13 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 
-import { FORK_URL, UPSTREAM_URL, ABOUT_PAGE, panelTabs, parseAbout, aboutRows, schemaPages, currentPage, pageAfter, atTop, LONG_CHOICE, readCounts, parseSchema, schemaValues, settingsItems, sameItems, isOn, nextFocus, firstFocus, leadIn, moveCursor, optionAt, cellLabel, gridColumns, toggled, settingArg, NONE, cursorIndex, EMPTY, fileUrl, filterIcons, gridMove, isGlyph, isImageIcon, isVersionError, needsUpdate, parseEmojis, parseGlyphs, parseManifestVersion, badgeColor, parseBarEntry, pluginSettings, sidebarSlot, isBuiltinSidebarBlock, sidebarBlockHeights, widgetWidths, tabsSlot, expandPath, customModuleUrl, headerOnBar, numeralFor, publicSpace, publicSpaceRow, publicTab, publicTerminal, closeTabWarning, fairCap, barLook, DEFAULT_PALETTE, monogram, themePalette, ease, filterRows, windowRows, searchRows, combinesSearch, windowDetail, parseFlag, sameRows, gapLeft, parseWindows, changesWindows, sameWindows, windowsOf, findTab, focusedMonitor, initialIndex, monitorNamed, nameInput, ordered, orderSettled, parseState, recessAlpha, renameCommand, rowActions, browserProfileChoices, profileChoicesError, profileActions, profileCommand, pickedProfileCommand, score, stepAction, statusColors, tabActions, windowMotion, startsDrag, dropIndex, dragShift, moveRow, tabDragOffset, tabDropIndex, reorderTabs, sameTabs, tabCells, tabGaps, tabShifts } from "../Spaces.mjs"
+import { FORK_URL, UPSTREAM_URL, ABOUT_PAGE, panelTabs, parseAbout, aboutRows, schemaPages, currentPage, pageAfter, atTop, LONG_CHOICE, readCounts, parseSchema, schemaValues, settingsItems, sameItems, isOn, nextFocus, firstFocus, leadIn, moveCursor, optionAt, cellLabel, gridColumns, toggled, settingArg, NONE, cursorIndex, EMPTY, fileUrl, filterIcons, gridMove, isGlyph, isImageIcon, isVersionError, needsUpdate, parseEmojis, parseGlyphs, parseManifestVersion, badgeColor, parseBarEntry, pluginSettings, sidebarSlot, isBuiltinSidebarBlock, sidebarBlockHeights, widgetWidths, tabsSlot, expandPath, customModuleUrl, headerOnBar, numeralFor, publicSpace, publicSpaceRow, publicTab, publicTerminal, closeTabWarning, fairCap, barLook, DEFAULT_PALETTE, monogram, themePalette, ease, filterRows, windowRows, searchRows, combinesSearch, windowDetail, parseFlag, sameRows, gapLeft, parseWindows, changesWindows, sameWindows, windowsOf, findTab, focusedMonitor, initialIndex, monitorNamed, nameInput, ordered, orderSettled, parseState, recessAlpha, renameCommand, rowActions, browserProfileChoices, profileChoicesError, profileActions, profileCommand, pickedProfileCommand, score, stepAction, statusColors, tabActions, windowMotion, startsDrag, dropIndex, dragShift, moveRow, tabDragOffset, tabDropIndex, reorderTabs, sameTabs, tabCells, tabGaps, tabShifts, groupId, groupName, sumWidths, groupActions, spaceGroup, hasGroups, sidebarItems, sidebarSpaces, itemIndexOfSpace, groupDragBounds, dropIndexInBounds, parseCollapsedGroups, formatCollapsedGroups, hostProviders, parseDiscoveredHosts, addedName, addFailure, suggestedCommand } from "../Spaces.mjs"
 
 // A line of `space watch`, with a tab on each of two monitors.
 const line = (spaces, more) => JSON.stringify({ version: 2, space: "0.1.0", focused: "eDP-1", monitors: [
   { name: "eDP-1", space: "s1", tab: "s1:2", refresh: 120, tiled: true, tabs: [
     { id: "s1:1", slot: 1, label: "server", named: true, status: "waiting", windows: 2, active: false },
-    { id: "s1:2", slot: 2, label: "claude", named: false, status: null, windows: 1, active: true },
+    { id: "s1:2", slot: 2, label: "claude", named: false, status: null, windows: 1, apps: [{ class: "kitty", program: "nvim" }, 7, { class: "firefox" }], active: true },
   ] },
   { name: "DP-1", space: "s1", tab: "s1:11", refresh: 60, tiled: false, tabs: [
     { id: "s1:11", slot: 1, label: "", named: false, status: null, windows: 0, active: true },
@@ -26,7 +26,7 @@ test("parses a line of space watch", () => {
   const state = parseState(line(JSON.parse(json)))
   assert.equal(state.space, "0.1.0")
   assert.equal(state.focused, "eDP-1")
-  assert.deepEqual(state.monitors[0].tabs[1], { id: "s1:2", slot: 2, label: "claude", named: false, status: "", windows: 1, active: true })
+  assert.deepEqual(state.monitors[0].tabs[1], { id: "s1:2", slot: 2, label: "claude", named: false, status: "", windows: 1, apps: [{ class: "kitty", program: "nvim" }, { class: "firefox", program: "" }], active: true })
   assert.deepEqual(state.monitors.map((m) => [m.name, m.space, m.tab, m.refresh, m.tiled]), [["eDP-1", "s1", "s1:2", 120, true], ["DP-1", "s1", "s1:11", 60, false]])
   const rows = state.spaces
   assert.equal(rows.length, 4)
@@ -441,7 +441,7 @@ test("reads a bar widget entry", () => {
 })
 
 test("reads the tabs slot from its two keys", () => {
-  const own = { shown: true, settings: {}, widget: null, misplaced: false }
+  const own = { shown: true, settings: {}, tabWidgets: [], widget: null, misplaced: false }
   assert.deepEqual(tabsSlot(null), own)
   assert.deepEqual(tabsSlot({}), own)
   assert.deepEqual(tabsSlot({ tabs: null }), own, "null is unset")
@@ -449,6 +449,15 @@ test("reads the tabs slot from its two keys", () => {
   assert.deepEqual(tabsSlot({ tabs: false, tabsWidget: "io.github.someone.tabs" }),
     { ...own, shown: false, widget: { id: "io.github.someone.tabs", settings: {} } }, "tabsWidget wins over tabs: false")
   assert.deepEqual(tabsSlot({ tabs: { numerals: ["一"], labels: false } }), { ...own, settings: { numerals: ["一"], labels: false } })
+  assert.deepEqual(
+    tabsSlot({ tabs: { widgets: [{ id: "tab-icons", type: "qml", max: 3 }, "io.github.someone.badge", { source: "~/Icons.qml" }, "com.t4t5.spaces", { nothing: true }] } }, "com.t4t5.spaces").tabWidgets,
+    [
+      { id: "tab-icons", settings: { type: "qml", max: 3 } },
+      { id: "io.github.someone.badge", settings: {} },
+      { id: "", settings: { source: "~/Icons.qml" } },
+    ]
+  )
+  assert.deepEqual(tabsSlot({ tabs: { widgets: "tab-icons" } }).tabWidgets, [], "widgets is a list")
   assert.deepEqual(tabsSlot({ tabsWidget: "io.github.someone.tabs" }), { ...own, widget: { id: "io.github.someone.tabs", settings: {} } })
   assert.deepEqual(tabsSlot({ tabsWidget: { source: "~/Tabs.qml", compact: true } }),
     { ...own, widget: { id: "", settings: { source: "~/Tabs.qml", compact: true } } })
@@ -499,9 +508,17 @@ test("hands widgets in a slot a space and tabs of their own", () => {
   assert.deepEqual(publicSpaceRow(state.spaces[0]), { id: "s1", label: "Tax 2026", named: true, icon: "🚀", folder: "/home/u/tax", meta: { git: { branch: "main" } }, status: "waiting", active: true, windows: 3, leftAt: 1000, terminals: [term] })
   assert.deepEqual(publicTerminal({ address: "0x1a", status: "bogus" }), { address: "0x1a", tab: "", folder: "", program: "", label: "", title: "", status: "", statusChangedAt: 0 })
 
-  const tab = publicTab({ id: "s1:2", slot: 2, label: "claude", named: false, status: "working", windows: 1, active: true, pid: 99 })
-  assert.deepEqual(tab, { id: "s1:2", slot: 2, label: "claude", named: false, status: "working", active: true })
-  assert.deepEqual(publicTab({ id: "s1:1", status: "bogus" }), { id: "s1:1", slot: 0, label: "", named: false, status: "", active: false })
+  const tab = publicTab({ id: "s1:2", slot: 2, label: "claude", named: false, status: "working", windows: 1, apps: [{ class: "kitty" }], active: true, pid: 99 })
+  assert.deepEqual(tab, { id: "s1:2", slot: 2, label: "claude", named: false, status: "working", apps: [{ class: "kitty", program: "" }], active: true })
+  assert.deepEqual(publicTab({ id: "s1:1", status: "bogus" }), { id: "s1:1", slot: 0, label: "", named: false, status: "", apps: [], active: false })
+  // QML Repeater passes arrays as Qt sequence objects where Array.isArray is false.
+  const qtApps = { 0: { class: "kitty", program: "nvim" }, 1: { class: "firefox" }, length: 2 }
+  assert.deepEqual(publicTab({ id: "s1:3", apps: qtApps }).apps, [
+    { class: "kitty", program: "nvim" },
+    { class: "firefox", program: "" },
+  ])
+  assert.equal(sumWidths([16, 0, 20, 12], 4), 56)
+  assert.equal(sumWidths([0, 0], 4), 0)
 })
 
 test("reads the sidebar's settings, blocks and space widgets from barConfig", () => {
@@ -1238,4 +1255,171 @@ test("a picked profile records the browser its choices were of", () => {
   assert.deepEqual(pickedProfileCommand(choices, "s1", "Profile 3"), profileCommand("s1", "Profile 3", "google-chrome"))
   // Without choices (still loading), no browser is recorded.
   assert.deepEqual(pickedProfileCommand(null, "s1", "Profile 3"), profileCommand("s1", "Profile 3", ""))
+})
+
+test("parses sidebar groups, collapses sections, flattens search, and bounds drag within a group", () => {
+  const state = parseState(line([
+    { id: "home", label: "home" },
+    { id: "s1", label: "app" },
+    { id: "s2", label: "api", meta: { group: "rex.hal-1" } },
+    { id: "s3", label: "worker", meta: { group: "rex.hal-1" } },
+    { id: "s4", label: "orphan", meta: { group: "rex.old-box" } },
+  ], {
+    groups: [
+      {
+        id: "rex.hal-1", label: "HAL-1", icon: "\u{f048b}", online: true, new_command: ["/bin/space-rex", "new", "hal-1"],
+        actions: [
+          { label: "Remove host", icon: "\u{f01b4}", command: ["/bin/space-rex", "host", "rm", "hal-1"] },
+          { label: "No command", command: [] },
+          { command: ["true"] },
+        ],
+      },
+      { id: "rex.vps", label: "VPS", online: true, new_command: ["/bin/space-rex", "new", "vps"] },
+      { id: "rex.sleepy", label: "Sleepy", online: false, status: "offline", new_command: ["/bin/space-rex", "new", "sleepy"] },
+    ],
+  }))
+  assert.equal(state.groups.length, 3)
+  assert.equal(hasGroups(state.spaces, state.groups), true)
+  assert.equal(hasGroups([{ id: "home", meta: {} }], []), false)
+  assert.equal(spaceGroup({ id: "home", meta: { group: "rex.hal-1" } }), "")
+  assert.equal(hasGroups([{ id: "home", meta: { group: "rex.hal-1" } }], []), false)
+  assert.equal(spaceGroup(state.spaces[2]), "rex.hal-1")
+  // A group's label defaults to the name in its id, without its provider's.
+  assert.equal(groupId("rex", "nas.local"), "rex.nas.local")
+  assert.equal(groupId("rex", ""), "")
+  assert.equal(groupName("rex.nas.local"), "nas.local")
+  assert.equal(groupName("work"), "work")
+  assert.equal(parseState(line([], { groups: [{ id: "rex.vps" }] })).groups[0].label, "vps")
+
+  // A group's menu: its valid reported items, run by index; none when it
+  // reports none, or no provider reports it.
+  assert.deepEqual(groupActions(state.groups[0]).map((a) => [a.id, a.label, a.icon, a.command]), [
+    ["group:0", "Remove host", "\u{f01b4}", ["/bin/space-rex", "host", "rm", "hal-1"]],
+  ])
+  assert.deepEqual(groupActions(state.groups[1]), [])
+  assert.deepEqual(groupActions(null), [])
+
+  // Ungrouped mode produces plain space items only.
+  const flat = sidebarItems([{ id: "home", label: "home", meta: {} }, { id: "s1", label: "app", meta: {} }], [], [], "")
+  assert.deepEqual(flat.map((x) => [x.kind, x.row.id]), [["space", "home"], ["space", "s1"]])
+
+  // Grouped mode adds headers, empty "+ New space there" for online empty groups, and fallback header for orphan group.
+  const items = sidebarItems(state.spaces, state.groups, [], "")
+  assert.deepEqual(items.map((x) => x.key), [
+    "group:local",
+    "space:home",
+    "space:s1",
+    "group:rex.hal-1",
+    "space:s2",
+    "space:s3",
+    "group:rex.vps",
+    "empty:rex.vps",
+    "group:rex.sleepy",
+    "group:rex.old-box",
+    "space:s4",
+  ])
+  assert.deepEqual(sidebarSpaces(items).map((r) => r.id), ["home", "s1", "s2", "s3", "s4"])
+  assert.equal(items.find((x) => x.key === "group:rex.old-box").label, "old-box")
+  assert.equal(itemIndexOfSpace(items, "s2"), 4)
+
+  // Drag bounds stay within each group and never include `home`.
+  assert.equal(groupDragBounds(items, 0), null, "header not draggable")
+  assert.equal(groupDragBounds(items, 1), null, "home not draggable")
+  assert.deepEqual(groupDragBounds(items, 2), { min: 2, max: 2 }, "only one non-home local space")
+  assert.deepEqual(groupDragBounds(items, 4), { min: 4, max: 5 }, "hal-1 spaces stay in hal-1")
+  assert.equal(dropIndexInBounds(4, -500, 30, 4, 5), 4)
+  assert.equal(dropIndexInBounds(4, 500, 30, 4, 5), 5)
+
+  // Collapsing a group hides its spaces; searching finds them anyway.
+  const folded = sidebarItems(state.spaces, state.groups, ["rex.hal-1"], "")
+  assert.deepEqual(sidebarSpaces(folded).map((r) => r.id), ["home", "s1", "s4"])
+  const searched = sidebarItems(state.spaces, state.groups, ["rex.hal-1"], "api")
+  assert.deepEqual(searched.map((x) => [x.kind, x.row.id]), [["space", "s2"]])
+
+  // Collapsed groups file round-trip handles local ("") via __local__.
+  const encoded = formatCollapsedGroups(["", "rex.hal-1"])
+  assert.deepEqual(parseCollapsedGroups(encoded), ["", "rex.hal-1"])
+})
+
+test("sidebar groups follow the spaces' order rather than reordering them", () => {
+  const row = (id, group, active) => ({ id, label: id, active: !!active, meta: group ? { group } : {} })
+  const groups = [
+    { id: "rex.vps", label: "VPS", online: true, newCommand: ["space-rex", "new", "vps"] },
+    { id: "rex.hal-1", label: "HAL-1", online: true, newCommand: ["space-rex", "new", "hal-1"] },
+  ]
+
+  // As Spaces lists them: this computer's, then hal-1's (vps has none yet).
+  const rows = [row("home"), row("a"), row("r1", "rex.hal-1"), row("r2", "rex.hal-1", true)]
+  const items = sidebarItems(rows, groups, [], "")
+  assert.deepEqual(items.map((x) => x.key), [
+    "group:local", "space:home", "space:a",
+    "group:rex.vps", "empty:rex.vps",
+    "group:rex.hal-1", "space:r1", "space:r2",
+  ])
+  // The spaces shown are exactly the spaces' own order, which keys follow.
+  assert.deepEqual(sidebarSpaces(items).map((r) => r.id), rows.map((r) => r.id))
+
+  // Should a list ever not keep a group together, the sidebar still shows it
+  // in its order, with a header each time the group changes.
+  const split = sidebarItems([row("home"), row("r1", "rex.hal-1"), row("a")], [groups[1]], [], "")
+  assert.deepEqual(split.map((x) => x.key), [
+    "group:local", "space:home", "group:rex.hal-1", "space:r1", "group:local#1", "space:a",
+  ])
+  assert.deepEqual(sidebarSpaces(split).map((r) => r.id), ["home", "r1", "a"])
+
+  // A folded group hides all its spaces, even the one you're in.
+  const folded = sidebarItems(rows, groups, ["rex.hal-1"], "")
+  assert.deepEqual(folded.slice(-1).map((x) => x.key), ["group:rex.hal-1"])
+  assert.equal(folded[folded.length - 1].count, 2)
+})
+
+test("adds hosts through the providers that offer it", () => {
+  const state = parseState(JSON.stringify({ version: 2, space: "0.1.0", monitors: [], spaces: [], providers: [
+    { id: "a", label: "", hosts: { add: [] } },
+    {
+      id: "rex",
+      label: "Rex",
+      hosts: {
+        add: ["/bin/space-rex", "host", "add", "--check"],
+        discover: ["/bin/space-rex", "host", "discover"],
+        // Unknown fields, such as interface text, are left out.
+        placeholder: "user@host",
+      },
+    },
+    { hosts: { add: ["x"] } },
+  ] }))
+  assert.deepEqual(state.providers, [{
+    id: "rex",
+    label: "Rex",
+    hosts: {
+      add: ["/bin/space-rex", "host", "add", "--check"],
+      discover: ["/bin/space-rex", "host", "discover"],
+    },
+  }])
+  assert.deepEqual(hostProviders(state).map((p) => p.id), ["rex"])
+  assert.deepEqual(hostProviders(EMPTY), [])
+  assert.deepEqual(parseState(JSON.stringify({ version: 2, monitors: [], spaces: [] })).providers, [])
+
+  assert.deepEqual(parseDiscoveredHosts(JSON.stringify([
+    { name: "example.com", target: "example.com", detail: "git@example.com" },
+    { name: "nas", detail: "nas.local:2222" },
+    { name: "vps" },
+    { detail: "nobody" },
+  ])), [
+    { name: "example.com", target: "example.com", detail: "git@example.com" },
+    { name: "nas", target: "nas", detail: "nas.local:2222" },
+    { name: "vps", target: "vps", detail: "" },
+  ])
+  assert.deepEqual(parseDiscoveredHosts("not json"), [])
+
+  assert.equal(addedName("vps\n"), "vps")
+  assert.equal(addedName("note\n nas.local \n\n"), "nas.local")
+  assert.equal(addedName(""), "")
+
+  const cmd = ["/usr/bin/space-rex", "host", "add", "--check"]
+  assert.equal(addFailure("warning\nspace-rex: Rex isn't running on vps. Run `rex server install` there.\n", cmd),
+    "Rex isn't running on vps. Run `rex server install` there.")
+  assert.equal(addFailure("", cmd), "Couldn't add it.")
+  assert.equal(suggestedCommand("Run `ssh -p 2222 me@nas` in a terminal, then `x`."), "ssh -p 2222 me@nas")
+  assert.equal(suggestedCommand("Couldn't reach vps."), "")
 })

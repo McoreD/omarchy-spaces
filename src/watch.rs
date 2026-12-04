@@ -76,6 +76,8 @@ pub fn watch(sounds: bool) -> Result<()> {
     });
     let state_dir = paths::state_dir();
     let status_dir = paths::status_dir();
+    let groups_dir = paths::groups_dir();
+    let providers_dir = paths::providers_dir();
 
     // What spaces.json held before the snapshot was taken.
     let mut known = Store::load(&state_dir)?.spaces;
@@ -302,7 +304,8 @@ pub fn watch(sounds: bool) -> Result<()> {
             read_all = true;
             continue;
         }
-        let rows = live::rows(&mut store, Some(&live), &last);
+        let groups = space_session::list_live_groups(&groups_dir, true);
+        let rows = live::rows(&mut store, Some(&live), &last, &groups);
         if let Err(e) = store.save() {
             eprintln!("space: warning: {e:#}");
         }
@@ -329,7 +332,14 @@ pub fn watch(sounds: bool) -> Result<()> {
         if let Some(hub) = &hub {
             hub.publish(events::State::of(&snapshot, &live, &rows, restoring));
         }
-        let json = serde_json::to_string(&view::state(&snapshot, &live, &rows, &status_changed))?;
+        let json = serde_json::to_string(&view::state(
+            &snapshot,
+            &live,
+            &rows,
+            &status_changed,
+            &groups,
+            &space_session::list_live_providers(&providers_dir, true),
+        ))?;
         if json != printed {
             // Nobody reading any more: done.
             if writeln!(out, "{json}").and_then(|()| out.flush()).is_err() {

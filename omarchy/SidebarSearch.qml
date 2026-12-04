@@ -1,16 +1,24 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import Quickshell
 import qs.Commons
+import qs.Ui
 
 // The built-in sidebar search block (`"search"` in `sidebar.widgets`). Click
 // it, or press the key for it, to search the spaces list. Its magnifier alone
 // until you point at it or search; then it is one input stretching to just
-// short of the sidebar's cut.
+// short of the sidebar's cut, or of the button at its right end: while the
+// sidebar is expanded and a provider offers adding machines, a globe opens
+// the "Add a host" dialog (AddHost.qml).
 Item {
   id: root
 
   property var sidebar: null
+  property var controller: null
+  // The screen it is drawn on, and how far the sidebar's text has faded in.
+  property var screen: null
+  property real textShown: 1
   property var settings: ({})
   property color foreground: Color.bar.text
   property color accent: Color.accent
@@ -27,6 +35,9 @@ Item {
   readonly property bool open: searchMouse.containsMouse || root.searching
   readonly property real boxInset: (root.slot - root.controlSize) / 2
   readonly property string fontFamily: Style.font.family
+  readonly property bool canAddHost: !!root.controller && root.controller.hostProviders.length > 0 && root.textShown > 0
+  // The search stops short of the button by a gap.
+  readonly property real addRoom: root.canAddHost ? root.controlSize + Style.spacing.sm : 0
   readonly property string placeholderText: root.settings && typeof root.settings.placeholder === "string"
     ? root.settings.placeholder
     : !root.sidebar ? "Search"
@@ -39,7 +50,7 @@ Item {
     id: searchField
     x: root.boxInset
     y: root.boxInset
-    width: Math.max(0, Math.min(parent.width, root.highlightWidth) - root.boxInset * 2)
+    width: Math.max(0, Math.min(parent.width, root.highlightWidth) - root.boxInset * 2 - root.addRoom)
     height: root.controlSize
     radius: root.badgeRadius
     color: root.searching ? root.selectedBackground
@@ -137,9 +148,81 @@ Item {
 
   MouseArea {
     id: searchMouse
-    anchors.fill: parent
+    x: 0
+    width: searchField.x + searchField.width
+    height: parent.height
     hoverEnabled: true
     cursorShape: Qt.IBeamCursor
     onClicked: if (root.sidebar) root.sidebar.search()
+  }
+
+  Rectangle {
+    id: addBox
+    visible: root.canAddHost
+    x: searchField.x + searchField.width + Style.spacing.sm
+    y: root.boxInset
+    width: root.controlSize
+    height: root.controlSize
+    radius: root.badgeRadius
+    opacity: root.textShown
+    color: addMouse.containsMouse ? root.hoverBackground : "transparent"
+
+    Text {
+      anchors.centerIn: parent
+      textFormat: Text.PlainText
+      // A globe with a plus (nf-md-earth_plus).
+      text: "\u{f1403}"
+      color: addMouse.containsMouse ? root.accent : root.foreground
+      opacity: addMouse.containsMouse ? 1 : 0.6
+      font.family: root.fontFamily
+      font.pixelSize: root.searchIconSize
+    }
+
+    MouseArea {
+      id: addMouse
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      onClicked: root.controller.openAddHost()
+    }
+  }
+
+  // Its name, above it. A popup of the sidebar's window, as the rail's
+  // tooltips are (SidebarList.qml), so the windows don't cover it.
+  PopupWindow {
+    visible: addMouse.containsMouse && root.canAddHost && !!root.QsWindow.window
+    color: "transparent"
+    implicitWidth: Math.ceil(addTip.implicitWidth)
+    implicitHeight: Math.ceil(addTip.implicitHeight)
+    anchor {
+      item: addBox
+      rect.x: addBox.width
+      rect.y: -6
+      rect.width: 1
+      rect.height: 1
+      edges: Edges.Top | Edges.Right
+      gravity: Edges.Top | Edges.Left
+      adjustment: PopupAdjustment.Slide
+    }
+
+    BorderSurface {
+      id: addTip
+      anchors.fill: parent
+      implicitWidth: addTipLabel.implicitWidth + 20
+      implicitHeight: addTipLabel.implicitHeight + 14
+      color: Color.tooltip.background
+      borderSpec: Border.surfaceSpec("tooltip", "border", Color.tooltip.border, 1)
+      radius: Style.cornerRadius
+
+      Text {
+        id: addTipLabel
+        anchors.centerIn: parent
+        textFormat: Text.PlainText
+        text: "Add a host"
+        color: Color.tooltip.text
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.body
+      }
+    }
   }
 }

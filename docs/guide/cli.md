@@ -25,6 +25,14 @@ A space left out is the one the command is run from (see [Where a command acts](
 
 Given no `-- <cmd...>` and not `--silent`, `space new` runs the `[new_space]` command from the [config](configuration.md#what-a-new-space-or-tab-opens-with) in place of the terminal, if you set one. `space tab new` does the same with `[new_tab]`. The command has `SPACE_ID`, `SPACE_DIR` and `SPACE_TAB` set.
 
+### Order
+
+Spaces keeps the spaces in one order, which the sidebar shows, `space ls` lists, and `space next`, `space prev`, `space go --nth` and `next`/`prev` in `space tab send` and `space window send` follow. `home` comes first, then the spaces in the places `space reorder` gives them, new ones last.
+
+A space whose `meta` has a `group` (`space meta set group rex.hal-1`) is kept with its group's spaces: this computer's come first, then each group a session provider reports (see [Sidebar groups](../internals/session-providers.md#sidebar-groups-groupsidjson-and-metagroup)), then any other groups, by name. `space reorder` moves a space only among its group's: past them, it stops at their end. A sidebar can fold a group, but the keys still go to its spaces.
+
+To order the spaces some other way, such as by name, run `space reorder` from a script over `space ls --json`.
+
 ## Tabs
 
 ```sh
@@ -59,7 +67,7 @@ Together, `ls --json` and `go` make a window finder: [`examples/space-find-windo
 
 ## Data of your own
 
-A space can hold data for your scripts and agents: any JSON, by key. It shows in `space ls --json` and `space events`, and comes back after a restart. Spaces itself never reads it.
+A space can hold data for your scripts and agents: any JSON, by key. It shows in `space ls --json` and `space events`, and comes back after a restart. Spaces itself reads only `group`, which puts the space in a group, such as a remote machine's (see [Order](#order)).
 
 ```sh
 space meta get [key]          # all of a space's data, or one key's
@@ -94,7 +102,7 @@ space terminal [-s <space> | --beside <window>] [--silent] [--json] [--exec] [--
 space watch [--sounds]       # what the plugin runs, and for it alone; --sounds also rings for agents
 ```
 
-Companion commands installed as `space-<name>` next to `space` or on `PATH` can be run as `space <name> ...` (for example `space rex ls`).
+Other commands installed as `space-<name>` next to `space` or on `PATH`, such as session providers, can be run as `space <name> ...` (for example `space rex ls`).
 
 ## Names and ids
 
@@ -118,7 +126,7 @@ A terminal that Spaces opens has `SPACE_ID` set to its space, for when there's n
 - A space has its `tabs`, each with its `id`, for commands, and its `slot`, the number it shows on its `monitor` (`null` for none). It has its `meta` too.
 - The browser profile its links open in, if you chose one for it, is in `meta` as `browser.profile` (and `browser.profile_browser`).
 - A space's `windows` are everything open in it, by tab and then address: `{ address, tab, class }`, with `tab` its tab's id (`null` on a workspace without a number). `windows` is `null` when Hyprland can't be reached. For live window titles, use `space window ls --json`.
-- A window that reports a companion session has `session` (`{ provider, token }`). A terminal Spaces follows has `terminal` (`{ folder, program, label, status }`): `program` is what runs in it (`null` at the prompt), `label` what its tab shows. Not every terminal app's window has one, so check for `terminal` rather than the `class`. To count a tab's windows, count the windows with its `tab`.
+- A window that reports a session has `session` (`{ provider, token }`). A terminal Spaces follows has `terminal` (`{ folder, program, label, status }`): `program` is what runs in it (`null` at the prompt), `label` what its tab shows. Not every terminal app's window has one, so check for `terminal` rather than the `class`. To count a tab's windows, count the windows with its `tab`.
 - `status` is `working`, `waiting` or `null`. Only `space watch`, which follows agents, can tell that one is done, so `space events` says so but `space ls` can't.
 - `version` goes up only when a change would break a script. New fields can come without.
 
