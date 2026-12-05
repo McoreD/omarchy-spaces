@@ -355,7 +355,7 @@ Item {
       id: aboutErrors
     }
     onRunningChanged: if (!aboutProc.running) Qt.callLater(function() {
-      if (root.aboutEnded) return
+      if (root.aboutEnded || aboutProc.running) return
       root.aboutEnded = true
       root.aboutInfo = null
       root.aboutError = "Couldn't run space-settings"
@@ -674,6 +674,7 @@ Item {
   }
 
   function startNaming(target, label, named) {
+    root.closeSettings()
     root.endNaming(false)
     root.closeIconPicker()
     if (root.sidebar) root.sidebar.cancelSearch()

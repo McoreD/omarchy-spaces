@@ -286,6 +286,7 @@ Item {
     if (root.controller) {
       // Picks up a hand edit of `search.windows`, for the next search.
       root.controller.readSearchSetting()
+      root.controller.closeSettings()
       root.controller.endNaming(false)
       root.controller.closeMenu()
       root.controller.closeIconPicker()
