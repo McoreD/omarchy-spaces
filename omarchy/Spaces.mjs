@@ -448,6 +448,15 @@ export function combinesSearch(searching, windowSearch, setting) {
   return searching === true && windowSearch !== true && setting === true
 }
 
+// Whether a search shows a flat list of windows (and spaces) rather than the
+// spaces under their group headers: a window search always, a combined one only
+// once something is typed, so an empty query leaves the list as it is.
+export function listsFlat(searching, windowSearch, setting, query) {
+  if (searching !== true) return false
+  if (windowSearch === true) return true
+  return combinesSearch(searching, windowSearch, setting) && String(query || "").trim() !== ""
+}
+
 // The second line of a window in the list: its app, the tab, and its space
 // unless the list shows that space just above it (`withSpace` false).
 export function windowDetail(item, withSpace) {

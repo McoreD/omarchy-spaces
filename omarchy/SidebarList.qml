@@ -49,7 +49,7 @@ Item {
   property real shownWidth: width
   // The screen it is drawn on.
   property var screen: null
-  readonly property bool grouped: !!root.sidebar && root.sidebar.grouped && root.sidebar.filterText === ""
+  readonly property bool grouped: !!root.sidebar && root.sidebar.grouped && !root.sidebar.flatList && String(root.sidebar.filterText).trim() === ""
   readonly property bool showNewSpace: !(root.settings && root.settings.newSpace === false) && !root.grouped
 
   // The collapsed rail shows only badges, so the space under the pointer is
@@ -179,7 +179,7 @@ Item {
     && root.sidebar.screen.name === root.screen.name
   // The rail of another screen while a search lists windows: it shows every
   // space, not the search's list, so its rows aren't the search's items.
-  readonly property bool otherRail: root.sidebar.listsWindows && !root.searchHere
+  readonly property bool otherRail: root.sidebar.flatList && !root.searchHere
   readonly property var listItems: root.otherRail
     ? Spaces.sidebarItems(root.sidebar.rows, root.sidebar.groups, root.sidebar.collapsedGroups, "")
     : root.sidebar.shownItems
@@ -405,7 +405,7 @@ Item {
           readonly property int groupTopGap: isGroup && !modelData.first ? Style.spacing.xs : 0
 
           readonly property bool selected: isSpace && !!row && row.id === root.sidebar.selectedSpaceId
-            && (!root.sidebar.listsWindows || root.searchHere)
+            && (!root.sidebar.flatList || root.searchHere)
           // A window the window search found.
           readonly property bool isWindow: isSpace && !!row && row.window === true
           // Its name is being typed.
@@ -922,7 +922,7 @@ Item {
                 if (!(rowMouse.pressedButtons & Qt.LeftButton) || !entryItem.row) return
                 var dy = rowMouse.mapToItem(list, mouse.x, mouse.y).y - rowMouse.pressY
                 if (root.dragFrom < 0) {
-                  if (entryItem.renaming || entryItem.isWindow || root.sidebar.filterText !== ""
+                  if (entryItem.renaming || entryItem.isWindow || root.otherRail || root.sidebar.filterText !== ""
                       || !Spaces.startsDrag(entryItem.row, dy, root.dragThreshold)) return
                   var bounds = Spaces.groupDragBounds(root.sidebar.shownItems, entryItem.index)
                   if (!bounds || bounds.min === bounds.max) return

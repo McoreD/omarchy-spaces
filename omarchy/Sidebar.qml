@@ -53,6 +53,9 @@ Item {
   // (`search.windows`, Spaces.searchRows). A window search always lists them.
   readonly property bool combinedSearch: Spaces.combinesSearch(root.searching, root.windowSearch, !!root.controller && root.controller.searchWindows)
   readonly property bool listsWindows: root.windowSearch || root.combinedSearch
+  // Whether the list is the search's flat one (windows in it), not the spaces
+  // under their group headers: not for a combined search until you type.
+  readonly property bool flatList: Spaces.listsFlat(root.searching, root.windowSearch, !!root.controller && root.controller.searchWindows, root.filterText)
   // Every window, as `space window ls --json` lists them (Spaces.parseWindows),
   // kept warm: read at start and again, after a short wait, whenever a window
   // opens, closes, moves or is retitled while a search is open (Hyprland's events) or `space watch`
@@ -385,7 +388,7 @@ Item {
 
   function refreshShown() {
     var found = root.windowSearch ? Spaces.windowRows(root.rows, root.windows, root.filterText)
-      : root.combinedSearch ? Spaces.searchRows(root.rows, root.windows, root.filterText)
+      : root.flatList ? Spaces.searchRows(root.rows, root.windows, root.filterText)
       : null
     var next = found ? Spaces.flatItems(found)
       : Spaces.sidebarItems(root.rows, root.groups, root.collapsedGroups, root.filterText)
@@ -399,6 +402,7 @@ Item {
   onFilterTextChanged: root.refreshShown()
   onWindowSearchChanged: root.refreshShown()
   onCombinedSearchChanged: root.refreshShown()
+  onFlatListChanged: root.refreshShown()
 
   // Reads the windows once more, or once this read is over if one is running.
   property bool windowsReadAgain: false
