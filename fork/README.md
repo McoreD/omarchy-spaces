@@ -37,6 +37,15 @@ Moving these out of the Rust core must not make them slower or staler than the v
 | `get` | Same code | 2–7 ms |
 | Profile menu: choosing a profile | One command | Two `space meta` commands, ~10 ms each |
 
+**Tab count after a space's name** ("ShareX Rust (3)", added 5 Dec 2026): new, so there is no old version to compare with.
+
+| | Now |
+|---|---|
+| Where the count comes from | A `tabs` number on each space in the `space watch` line (src/view.rs), from the same `tabs::on_monitor` the bar uses |
+| Extra processes or polling | None: it arrives with the watch line the sidebar already reads |
+| Cost per watch line | In-memory counting only; for 20 spaces, 2 screens and 100 windows, roughly 20k comparisons (reviewed, not timed) |
+| Updates | As soon as a tab opens or closes, with the next watch line |
+
 If a row ever gets worse than "Old", fix it in the fork first, by listening to events rather than polling. When the fix needs something `space` doesn't offer, propose the smallest missing primitive upstream.
 
 ## `space-settings`: the Settings screen's backend
