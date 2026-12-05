@@ -143,6 +143,9 @@ struct Space<'a> {
     meta: &'a BTreeMap<String, serde_json::Value>,
     active: bool,
     windows: Option<u32>,
+    /// How many tabs it has: the most on any one monitor, as that monitor's
+    /// bar shows them.
+    tabs: u32,
     left_at: u64,
     status: Option<Status>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -169,7 +172,7 @@ pub(crate) fn state<'a>(
             .collect(),
         spaces: rows
             .iter()
-            .map(|row| space(row, status_changed_at))
+            .map(|row| space(row, snapshot, live, status_changed_at))
             .collect(),
         groups: groups.iter().map(group).collect(),
         providers: providers
@@ -249,7 +252,18 @@ fn terminal<'a>(
     }
 }
 
-fn space<'a>(row: &'a Row, status_changed_at: &HashMap<String, u64>) -> Space<'a> {
+fn space<'a>(
+    row: &'a Row,
+    snapshot: &Snapshot,
+    live: &Live,
+    status_changed_at: &HashMap<String, u64>,
+) -> Space<'a> {
+    let tabs = snapshot
+        .screens
+        .iter()
+        .map(|screen| tabs::on_monitor(&row.id, &screen.name, snapshot, live, Some(row)).len())
+        .max()
+        .unwrap_or(0);
     Space {
         id: &row.id,
         label: &row.label,
@@ -259,6 +273,7 @@ fn space<'a>(row: &'a Row, status_changed_at: &HashMap<String, u64>) -> Space<'a
         meta: &row.meta,
         active: row.active,
         windows: row.windows,
+        tabs: tabs as u32,
         left_at: row.left_at,
         status: row.status,
         terminals: row

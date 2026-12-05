@@ -17,7 +17,8 @@ const NO_MONITOR = { name: "", space: "", tab: "", style: "browser", refresh: 0,
 //             as `tabs.style` says; "browser" if omitted), and the tabs its
 //             bar does: [{ id, slot, label, named,
 //             status, windows, active }], slot 0 for no number
-//   spaces:   the rows, in the sidebar's order. Their
+//   spaces:   the rows, in the sidebar's order, each with `tabs`, how many
+//             tabs it has (0 if omitted). Their
 //             windows are not in it: the searches read them from
 //             `space window ls --json` (`parseWindows`)
 export function parseState(text) {
@@ -73,6 +74,7 @@ export function parseState(text) {
         meta: plainObject(row.meta),
         active: row.active === true,
         windows: typeof row.windows === "number" ? row.windows : -1,
+        tabs: number(row.tabs),
         leftAt: number(row.left_at),
         status: status(row.status),
         terminals: parseTerminals(row.terminals),
@@ -303,6 +305,14 @@ export function parseManifestVersion(text) {
 // they differ.
 export function needsUpdate(pluginVersion, spaceVersion) {
   return !!pluginVersion && !!spaceVersion && pluginVersion !== spaceVersion
+}
+
+// What a space row shows after its name when it has more than one tab: "(3)".
+// Empty for one tab or none, for a row without a count, and for a window row.
+export function tabCountLabel(row) {
+  if (!row || row.window === true) return ""
+  const tabs = row.tabs
+  return typeof tabs === "number" && tabs > 1 ? "(" + Math.floor(tabs) + ")" : ""
 }
 
 function number(value) {
