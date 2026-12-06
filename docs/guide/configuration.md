@@ -8,6 +8,7 @@ Spaces works without a config. To change something, make `~/.config/omarchy-spac
 
 [restore]
 enabled = true    # open your spaces again after you log out or restart
+# skip = ["sharex"] # apps (not browsers or web apps) to leave closed then, by window class or desktop entry ID
 
 [tabs]
 style = "browser"  # "omarchy": tabs keep their numbers, 1-5 always shown, as Omarchy's workspaces do
@@ -32,7 +33,7 @@ enabled = false   # play a sound when an agent starts waiting for you, or finish
 
 Changes count at once. A setting Spaces doesn't know gets a warning, and the others still count.
 
-You don't have to edit the file: the sidebar's [Settings screen](sidebar.md#settings) and [`space-settings`](../../fork/README.md#space-settings-the-settings-screens-backend) change the settings below and leave the rest of the file, comments included, as it is. Every setting here is on the Settings screen except `sounds.done` and `sounds.waiting`, which are paths, and the `command` of `[new_space]` and `[new_tab]`, which are for the config file only.
+You don't have to edit the file: the sidebar's [Settings screen](sidebar.md#settings) and [`space-settings`](../../fork/README.md#space-settings-the-settings-screens-backend) change the settings below and leave the rest of the file, comments included, as it is. Every setting here is on the Settings screen except `restore.skip`, `sounds.done` and `sounds.waiting`, which are paths or lists, and the `command` of `[new_space]` and `[new_tab]`, which are for the config file only.
 
 See [Restoring your spaces](restore.md) and [Agent status](agent-status.md) for what these do.
 

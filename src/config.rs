@@ -179,8 +179,8 @@ fn deserialize_wrapper<'de, D: Deserializer<'de>>(
     Ok(argv)
 }
 
-/// `[restore]`: whether your spaces open again after a restart. What comes back
-/// isn't configurable: everything that can.
+/// `[restore]`: whether your spaces open again after a restart, and the apps to
+/// leave closed when they do. Everything else that can come back does.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Restore {
@@ -188,14 +188,27 @@ pub struct Restore {
     /// restore` does either way. 0.4.0 called it `auto`.
     #[serde(alias = "auto")]
     pub enabled: bool,
+    /// Apps not to open again, each by its window class or desktop entry ID,
+    /// whatever the case.
+    pub skip: Vec<String>,
     #[serde(flatten)]
     unknown: Unknown,
+}
+
+impl Restore {
+    /// Whether `skip` names this app.
+    pub fn skips(&self, class: &str, entry: Option<&str>) -> bool {
+        self.skip.iter().any(|name| {
+            name.eq_ignore_ascii_case(class) || entry.is_some_and(|e| name.eq_ignore_ascii_case(e))
+        })
+    }
 }
 
 impl Default for Restore {
     fn default() -> Self {
         Self {
             enabled: true,
+            skip: Vec::new(),
             unknown: Unknown::new(),
         }
     }
@@ -449,6 +462,17 @@ mod tests {
         assert!(read("[terminal]\nwrapper = []\n").is_err());
         assert!(read("[terminal]\nwrapper = [\"\"]\n").is_err());
         assert!(read("[terminal]\nwrapper = \"space-rex\"\n").is_err());
+    }
+
+    #[test]
+    fn skips_apps_by_class_or_entry() {
+        let config = read("[restore]\nskip = [\"sharex\"]\n").unwrap();
+        assert!(config.restore.enabled);
+        assert!(config.unknown().is_empty());
+        assert!(config.restore.skips("ShareX", None));
+        assert!(config.restore.skips("other", Some("ShareX")));
+        assert!(!config.restore.skips("sharex-rust", Some("sharex-rust")));
+        assert!(!config.restore.skips("", None));
     }
 
     #[test]

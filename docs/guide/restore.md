@@ -21,7 +21,7 @@ If a browser is set to continue where you left off, its windows are left to it. 
 
 An app you have Hyprland start when you log in (`~/.config/hypr/autostart.lua`) opens twice if Spaces opens it again too.
 
-It's all or nothing: `enabled = false` in the [config](configuration.md) turns it off.
+`enabled = false` in the [config](configuration.md) turns it all off. To leave only some apps closed (not terminals or browser windows, web apps included), name them by window class or desktop entry ID, in any case: `skip = ["sharex"]` under `[restore]`. This counts for `space restore` too.
 
 ## Giving an app its own resume command
 

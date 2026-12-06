@@ -75,6 +75,12 @@ pub fn restore(file: Option<PathBuf>, auto: bool) -> Result<()> {
     for saved in &session.spaces {
         let mut planned: Vec<Option<Planned>> = Vec::with_capacity(saved.windows.len());
         for window in &saved.windows {
+            if let Some(app) = window.app()
+                && config.restore.skips(&app.class, app.entry.as_deref())
+            {
+                planned.push(None);
+                continue;
+            }
             match plan(window, &plan_env) {
                 Ok(p) => planned.push(Some(p)),
                 Err(skip) => {
