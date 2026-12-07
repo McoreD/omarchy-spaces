@@ -49,6 +49,7 @@ space rex [--server NAME|ENDPOINT] attach [block:...|host:block:...|session:...|
 space rex [--server NAME|ENDPOINT] new [HOST] [--name NAME] [--silent]
 space rex [--server NAME|ENDPOINT] shell [-- <cmd...>]
 space rex host add <ENDPOINT> [--name NAME] [--label LABEL] [--icon GLYPH] [--no-adopt] [--no-close] [--check]
+space rex host login <NAME>
 space rex host rm <NAME>
 space rex host ls [--json]
 space rex daemon [--close-grace-ms MS] [--adopt-new-spaces] [--no-adopt] [--no-close]

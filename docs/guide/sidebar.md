@@ -155,6 +155,7 @@ Treat the `id`s as opaque: pass them back to `spaces`, but don't read anything i
 ```qml
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 
 Item {
   property var bar: null
@@ -176,7 +177,7 @@ Item {
         required property var modelData
         textFormat: Text.PlainText
         text: modelData.slot
-        color: modelData.active ? Color.accent : Color.bar.text
+        color: modelData.active ? Commons.Color.accent : Commons.Color.bar.text
         font.family: Style.font.family
         font.pixelSize: Style.font.body
 

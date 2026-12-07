@@ -10,7 +10,6 @@
 use std::collections::HashMap;
 use std::env;
 use std::io::Write;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -19,8 +18,8 @@ use anyhow::{Context, Result, bail};
 use rex_client::{self as client, ShellBlockOptions};
 use serde::Serialize;
 use space_session::{
-    build_interactive_argv, groups_dir, list_live_groups, remove_group_report, user_shell,
-    windows_dir,
+    build_interactive_argv, build_remote_interactive_argv, exec_local_shell, groups_dir,
+    list_live_groups, remove_group_report, user_shell, windows_dir,
 };
 
 use crate::attach::{self, AttachOptions, restore_argv};
@@ -85,6 +84,7 @@ pub fn shell(args: ShellArgs) -> Result<()> {
     } else {
         ServerTarget::local(args.default_socket, None)
     };
+    log_in_again(&server);
 
     let split_anchor = space_info
         .as_ref()
@@ -162,6 +162,7 @@ pub fn shell(args: ShellArgs) -> Result<()> {
 
 /// Opens a new Space backed by a new Rex session on `server` (local or remote).
 pub fn new_space(server: ServerTarget, name: Option<&str>, silent: bool) -> Result<()> {
+    log_in_again(&server);
     let local_dir = if server.is_remote() {
         None
     } else {
@@ -197,6 +198,15 @@ pub fn new_space(server: ServerTarget, name: Option<&str>, silent: bool) -> Resu
         let _ = spaces::set_meta(&created.id, GROUP_META_KEY, &spaces::host_group(host));
     }
     Ok(())
+}
+
+/// Someone opening a tab or space on a remote host asked for it, so log in
+/// again even if the last ssh login was refused: their agent asks once more.
+/// Connecting reports anything that still goes wrong.
+fn log_in_again(server: &ServerTarget) {
+    if server.is_remote() && client::ssh_refusal(&server.endpoint).is_some() {
+        let _ = client::ssh_login(&server.endpoint, Some(client::CONTROL_TIMEOUT));
+    }
 }
 
 /// Finds a sibling Rex block already open on the same Spaces tab as `place`
@@ -286,37 +296,6 @@ fn open_block_for_shell(
         });
     let (session_id, block_id) = client::create_session(&server.endpoint, label, &shell_opts)?;
     Ok((session_id, block_id, true))
-}
-
-/// Runs `command` on a remote host using that host's `$SHELL`, then leaves an
-/// interactive shell behind (avoids assuming the local `$SHELL` path exists
-/// on the remote computer).
-fn build_remote_interactive_argv(command: &[String]) -> Vec<String> {
-    let mut argv = Vec::with_capacity(command.len() + 4);
-    argv.extend([
-        "sh".into(),
-        "-c".into(),
-        "\"$@\"; exec \"${SHELL:-/bin/sh}\" -i".into(),
-        "sh".into(),
-    ]);
-    argv.extend(command.iter().cloned());
-    argv
-}
-
-fn exec_local_shell(run: &[String]) -> Result<()> {
-    let shell = user_shell();
-    let mut command = if !run.is_empty() {
-        let full = build_interactive_argv(&shell, run);
-        let mut cmd = Command::new(&full[0]);
-        cmd.args(&full[1..]);
-        cmd
-    } else {
-        let shell_name = shell.rsplit('/').next().unwrap_or("sh");
-        let mut cmd = Command::new(&shell);
-        cmd.arg0(format!("-{shell_name}"));
-        cmd
-    };
-    Err(command.exec()).context("can't start local shell")
 }
 
 #[derive(Debug, Serialize)]
@@ -543,10 +522,16 @@ fn check_host(name: &str, endpoint: &client::Endpoint) -> Result<()> {
             }
         }
     }
+    if client::ssh_refusal(endpoint).is_some() {
+        client::ssh_login(endpoint, Some(CHECK_TIMEOUT))?;
+    }
     match client::RexControl::connect(endpoint, Some(CHECK_TIMEOUT)) {
         Ok(ctrl) => {
             ctrl.close();
             Ok(())
+        }
+        Err(client::Error::SshRefused { reason, .. }) => {
+            bail!("Couldn't log in to {name}: {reason}.")
         }
         Err(_) if matches!(endpoint, client::Endpoint::Ssh { .. }) => {
             bail!("Rex isn't running on {name}. Run `rex server install` there, then add it again.")
@@ -574,6 +559,18 @@ fn ssh_failure(name: &str, ssh_line: &str, stderr: &str) -> String {
         Some(why) => format!("Couldn't reach {name}: {why}"),
         None => format!("Couldn't reach {name} over ssh."),
     }
+}
+
+/// Logs in to host `name` over ssh now, even after a refused login, so its
+/// terminals and the daemon reconnect through it.
+pub fn host_login(name: &str) -> Result<()> {
+    let cfg = RexConfig::load_or_default();
+    let Some(server) = cfg.host_target(name)? else {
+        bail!("no host named '{name}' in {}", config_path().display());
+    };
+    client::ssh_login(&server.endpoint, Some(CHECK_TIMEOUT))?;
+    println!("Logged in to '{name}'");
+    Ok(())
 }
 
 pub fn host_rm(name: &str) -> Result<()> {

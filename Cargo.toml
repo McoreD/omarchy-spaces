@@ -7,16 +7,7 @@ members = [
     "crates/rex-attach",
     "sessions/sdk",
     "sessions/rex",
-    "fork/settings",
-]
-default-members = [
-    ".",
-    "crates/osc7577",
-    "crates/rawtty",
-    "crates/rex-client",
-    "crates/rex-attach",
-    "sessions/sdk",
-    "sessions/rex",
+    "sessions/herdr",
     "fork/settings",
 ]
 resolver = "3"

@@ -131,6 +131,13 @@ enum HostCmd {
         #[arg(long)]
         check: bool,
     },
+    /// Log in to a remote Rex host over ssh again after a refused login,
+    /// which asks your ssh agent once more. Terminals and the daemon then
+    /// reconnect through this login.
+    Login {
+        /// Name of the host to log in to.
+        name: String,
+    },
     /// Remove a remote Rex host from rex.toml.
     Rm {
         /// Name of the host to remove.
@@ -252,6 +259,7 @@ fn main() -> ExitCode {
                 no_adopt,
                 no_close,
             }),
+            HostCmd::Login { name } => commands::host_login(&name),
             HostCmd::Rm { name } => commands::host_rm(&name),
             HostCmd::Ls { json } => commands::host_ls(json),
             HostCmd::Discover => commands::host_discover(),
