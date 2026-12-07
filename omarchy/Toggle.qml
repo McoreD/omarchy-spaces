@@ -77,6 +77,12 @@ Item {
     if (service) service.findWindow()
   }
 
+  // Open or close the centered browser profile picker (`spaces.open_browser_profile()`).
+  // Called through `omarchy-shell shell call com.t4t5.spaces openBrowserProfile`.
+  function openBrowserProfile(arg) {
+    if (service) service.openBrowserProfile()
+  }
+
   // What shows, for `just stress`. Called through `omarchy-shell shell call
   // com.t4t5.spaces shown`.
   function shown(arg) {

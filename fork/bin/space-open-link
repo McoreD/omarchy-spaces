@@ -5,10 +5,12 @@ A fork-only companion of Omarchy Spaces (not part of upstream), built on its
 primitives: `space current`, `space ls --json`, `space window ls --json`,
 `space window go` and `space meta get`. Python 3, standard library only.
 
-    space-open-link [--] [URL]   open URL (or a window) in the space you are in
-    space-open-link --hook       take the place of omarchy-browser.desktop
-    space-open-link --unhook     put the entry that was there back
-    space-open-link --profiles   the profiles of Omarchy's default browser, JSON
+    space-open-link [--] [URL]                   open URL (or a window) in the space you are in
+    space-open-link --hook                       take the place of omarchy-browser.desktop
+    space-open-link --unhook                     put the entry that was there back
+    space-open-link --profiles                   the profiles of Omarchy's default browser, JSON
+    space-open-link --open-profile FOLDER        open a new window of FOLDER in the current space
+    space-open-link --new-window-for-address ADDR  open a new window in the current space for ADDR's profile
 
 Which profile a link opens in: the space's (meta key `browser.profile`, with
 `browser.profile_browser` the browser it belongs to), else the one for all
@@ -218,6 +220,18 @@ def ancestors():
     return chain
 
 
+def current_space():
+    env = {k: v for k, v in os.environ.items() if k != "SPACE_ID"}
+    done = run_detached(["space", "current", "--json"], env)
+    try:
+        current = json.loads(done[1]) if done and done[0] == 0 else None
+    except ValueError:
+        current = None
+    if isinstance(current, dict) and isinstance(current.get("space"), str):
+        return current["space"]
+    return None
+
+
 def caller_space(clients, window_space):
     """The space of the app that asked: that of the nearest ancestor that owns
     a window. One with several windows (so which is unknown) ends the search,
@@ -233,15 +247,7 @@ def caller_space(clients, window_space):
         space = window_space.get(owned[0].get("address"))
         if space:
             return space
-    env = {k: v for k, v in os.environ.items() if k != "SPACE_ID"}
-    done = run_detached(["space", "current", "--json"], env)
-    try:
-        current = json.loads(done[1]) if done and done[0] == 0 else None
-    except ValueError:
-        current = None
-    if isinstance(current, dict) and isinstance(current.get("space"), str):
-        return current["space"]
-    return None
+    return current_space()
 
 
 def space_folder(space):
@@ -278,6 +284,41 @@ def web_app(cls):
         return None
     ok = family and all("a" <= ch <= "z" for ch in family)
     return (family, app) if ok and app else None
+
+
+def norm_addr(address):
+    s = str(address or "").strip().lower()
+    if not s:
+        return ""
+    return s if s.startswith("0x") else "0x" + s
+
+
+def page_title_any(cls, title):
+    """The page a regular window shows, including 'New Tab', matching cls case-insensitively."""
+    for brand in BRANDS.get((cls or "").lower(), []):
+        suffix = " - " + brand
+        if title.endswith(suffix):
+            page = title[: -len(suffix)]
+            if page:
+                return page
+    return None
+
+
+def profile_of_window(known, cls, title, same):
+    """Like profile_of, for identifying an existing window's profile (including a lone New Tab)."""
+    profiles, noted = known
+    if (cls or "").lower() not in BRANDS:
+        return None
+    page = page_title_any(cls, title)
+    candidates = [page] if page is not None else []
+    if title and title not in candidates:
+        candidates.append(title)
+    with_title = [key for key, t in noted if t and t in candidates]
+    if same > len(with_title) or not with_title:
+        return None
+    if any(key != with_title[0] for key in with_title):
+        return None
+    return with_title[0] if with_title[0] in profiles else None
 
 
 def page_title(cls, title):
@@ -1003,6 +1044,89 @@ def profiles_json():
     return 0
 
 
+def open_profile(folder, browser=None):
+    """Open a new window of `folder` in the current space."""
+    name = browser
+    if not name:
+        entry = default_entry()
+        name = entry[: -len(".desktop")] if entry and entry.endswith(".desktop") else None
+    state = local_state(name) if name else False
+    if state is False:
+        say(
+            "Couldn't open browser profile",
+            f"Browser '{name or ''}' isn't a Chromium-family browser with profiles.",
+        )
+        return 1
+    if state is None:
+        say(
+            "Couldn't read browser profiles",
+            f"Spaces couldn't read {name}'s profiles (Local State).",
+        )
+        return 1
+    folders = [p[0] for p in state]
+    if folder not in folders:
+        say(
+            "A browser profile is gone",
+            f"The profile '{folder}' of {name} isn't there any more.",
+        )
+        return 1
+    space = current_space()
+    directory = space_folder(space) if space else home()
+    command = browser_command(name, folder, url=None, tab=False)
+    if command is None:
+        say(
+            "Couldn't open browser profile",
+            f"Spaces couldn't find a launcher for {name}.",
+        )
+        return 1
+    launch(command, directory)
+    return 0
+
+
+def new_window_for_address(address, fallback_picker=False, dry_run=False):
+    """Resolve the profile of window `address` and open a new window of it in the current space."""
+    target_addr = norm_addr(address)
+    clients = run_json(["hyprctl", "clients", "-j"]) if target_addr else None
+    match = None
+    if isinstance(clients, list):
+        target = next((c for c in clients if norm_addr(c.get("address")) == target_addr), None)
+        if target is not None:
+            pid = target.get("pid")
+            cls = target.get("class", "")
+            title = target.get("title", "")
+            if isinstance(pid, int) and pid >= 0 and not web_app(cls):
+                known = process_profiles(pid)
+                same = sum(1 for c in clients if c.get("pid") == pid and c.get("title") == title)
+                match = profile_of_window(known, cls, title, same)
+    if match is not None:
+        browser, folder = match
+        if dry_run:
+            print(json.dumps({"browser": browser, "folder": folder}))
+            return 0
+        space = current_space()
+        directory = space_folder(space) if space else home()
+        command = browser_command(browser, folder, url=None, tab=False)
+        if command is not None:
+            launch(command, directory)
+            return 0
+    if dry_run:
+        print(json.dumps({"browser": None, "folder": None}))
+        return 1
+    if fallback_picker:
+        run(["omarchy-shell", "shell", "call", "com.t4t5.spaces", "openBrowserProfile", ""])
+        return 0
+    return 1
+
+
+def usage_error():
+    sys.stderr.write(
+        "usage: space-open-link [--hook | --unhook | --profiles | "
+        "--open-profile FOLDER [--browser NAME] | "
+        "--new-window-for-address ADDR [--fallback-picker] [--dry-run]] [--] [URL]\n"
+    )
+    return 2
+
+
 def main(argv):
     args = argv[1:]
     if args in (["--hook"], ["--unhook"], ["--profiles"]):
@@ -1010,11 +1134,36 @@ def main(argv):
     if args in (["-h"], ["--help"]):
         print(__doc__)
         return 0
+    if args[:1] == ["--open-profile"]:
+        if len(args) < 2 or not args[1]:
+            return usage_error()
+        folder = args[1]
+        browser = None
+        rest = args[2:]
+        if rest:
+            if len(rest) == 2 and rest[0] == "--browser" and rest[1]:
+                browser = rest[1]
+            else:
+                return usage_error()
+        return open_profile(folder, browser)
+    if args[:1] == ["--new-window-for-address"]:
+        if len(args) < 2 or not args[1]:
+            return usage_error()
+        address = args[1]
+        fallback_picker = False
+        dry_run = False
+        for flag in args[2:]:
+            if flag == "--fallback-picker":
+                fallback_picker = True
+            elif flag == "--dry-run":
+                dry_run = True
+            else:
+                return usage_error()
+        return new_window_for_address(address, fallback_picker=fallback_picker, dry_run=dry_run)
     if args[:1] == ["--"]:
         args = args[1:]
     if len(args) > 1:
-        sys.stderr.write("usage: space-open-link [--hook | --unhook | --profiles] [--] [URL]\n")
-        return 2
+        return usage_error()
     url = args[0] if args else None
     if url is not None and url.startswith("-"):
         say("Couldn't open a link", f"{url!r} isn't a link")

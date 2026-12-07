@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 
-import { FORK_URL, UPSTREAM_URL, ABOUT_PAGE, panelTabs, parseAbout, aboutRows, schemaPages, currentPage, pageAfter, atTop, LONG_CHOICE, readCounts, parseSchema, schemaValues, settingsItems, sameItems, isOn, nextFocus, firstFocus, leadIn, moveCursor, optionAt, cellLabel, gridColumns, toggled, settingArg, NONE, cursorIndex, EMPTY, fileUrl, filterIcons, gridMove, isGlyph, isImageIcon, isVersionError, needsUpdate, parseEmojis, parseGlyphs, parseManifestVersion, badgeColor, parseBarEntry, pluginSettings, sidebarSlot, isBuiltinSidebarBlock, sidebarBlockHeights, widgetWidths, tabsSlot, expandPath, customModuleUrl, headerOnBar, numeralFor, publicSpace, publicSpaceRow, publicTab, publicTerminal, closeTabWarning, fairCap, barLook, DEFAULT_PALETTE, monogram, themePalette, ease, filterRows, windowRows, searchRows, combinesSearch, windowDetail, tabCountLabel, parseFlag, sameRows, gapLeft, parseWindows, changesWindows, sameWindows, windowsOf, findTab, focusedMonitor, initialIndex, monitorNamed, nameInput, ordered, orderSettled, parseState, recessAlpha, renameCommand, rowActions, browserProfileChoices, profileChoicesError, profileActions, profileCommand, pickedProfileCommand, score, stepAction, statusColors, tabActions, windowMotion, startsDrag, dropIndex, dragShift, moveRow, tabDragOffset, tabDropIndex, reorderTabs, sameTabs, tabCells, tabGaps, tabShifts, groupId, groupName, sumWidths, groupActions, spaceGroup, hasGroups, sidebarItems, sidebarSpaces, itemIndexOfSpace, groupDragBounds, dropIndexInBounds, parseCollapsedGroups, formatCollapsedGroups, hostProviders, parseDiscoveredHosts, addedName, addFailure, suggestedCommand, flatItems, listsFlat } from "../Spaces.mjs"
+import { FORK_URL, UPSTREAM_URL, ABOUT_PAGE, panelTabs, parseAbout, aboutRows, schemaPages, currentPage, pageAfter, atTop, LONG_CHOICE, readCounts, parseSchema, schemaValues, settingsItems, sameItems, isOn, nextFocus, firstFocus, leadIn, moveCursor, optionAt, cellLabel, gridColumns, toggled, settingArg, NONE, cursorIndex, EMPTY, fileUrl, filterIcons, gridMove, isGlyph, isImageIcon, isVersionError, needsUpdate, parseEmojis, parseGlyphs, parseManifestVersion, badgeColor, parseBarEntry, pluginSettings, sidebarSlot, isBuiltinSidebarBlock, sidebarBlockHeights, widgetWidths, tabsSlot, expandPath, customModuleUrl, headerOnBar, numeralFor, publicSpace, publicSpaceRow, publicTab, publicTerminal, closeTabWarning, fairCap, barLook, DEFAULT_PALETTE, monogram, themePalette, ease, filterRows, windowRows, searchRows, combinesSearch, windowDetail, tabCountLabel, parseFlag, sameRows, gapLeft, parseWindows, changesWindows, sameWindows, windowsOf, findTab, focusedMonitor, initialIndex, monitorNamed, nameInput, ordered, orderSettled, parseState, recessAlpha, renameCommand, rowActions, browserProfileChoices, profileChoicesError, profileActions, profileCommand, pickedProfileCommand, score, stepAction, statusColors, tabActions, windowMotion, startsDrag, dropIndex, dragShift, moveRow, tabDragOffset, tabDropIndex, reorderTabs, sameTabs, tabCells, tabGaps, tabShifts, groupId, groupName, sumWidths, groupActions, spaceGroup, hasGroups, sidebarItems, sidebarSpaces, itemIndexOfSpace, groupDragBounds, dropIndexInBounds, parseCollapsedGroups, formatCollapsedGroups, hostProviders, parseDiscoveredHosts, addedName, addFailure, suggestedCommand, flatItems, listsFlat, parseBrowserProfiles, filterBrowserProfiles } from "../Spaces.mjs"
 
 // A line of `space watch`, with a tab on each of two monitors.
 const line = (spaces, more) => JSON.stringify({ version: 2, space: "0.1.0", focused: "eDP-1", monitors: [
@@ -1456,4 +1456,33 @@ test("parseState reads a space's tab count, 0 when the line has none", () => {
     { id: "s2", label: "b", named: true, active: false, windows: 0 },
   ]))
   assert.deepEqual(state.spaces.map((r) => r.tabs), [4, 0])
+})
+
+test("parseBrowserProfiles and filterBrowserProfiles handle valid, unreadable and bad JSON", () => {
+  const parsed = parseBrowserProfiles(JSON.stringify({
+    browser: "google-chrome",
+    readable: true,
+    profiles: [
+      { folder: "Default", label: "Jas" },
+      { folder: "Profile 2", label: "Mike" },
+      { folder: "", label: "Ignored" },
+    ],
+  }))
+  assert.deepEqual(parsed, {
+    browser: "google-chrome",
+    readable: true,
+    error: "",
+    profiles: [
+      { folder: "Default", label: "Jas" },
+      { folder: "Profile 2", label: "Mike" },
+    ],
+  })
+  assert.deepEqual(filterBrowserProfiles(parsed.profiles, ""), parsed.profiles)
+  assert.deepEqual(filterBrowserProfiles(parsed.profiles, "mi"), [{ folder: "Profile 2", label: "Mike" }])
+  assert.deepEqual(filterBrowserProfiles(parsed.profiles, "default"), [{ folder: "Default", label: "Jas" }])
+  assert.deepEqual(filterBrowserProfiles(parsed.profiles, "zzz"), [])
+
+  assert.equal(parseBrowserProfiles("not json").error, "Couldn't read browser profiles")
+  assert.equal(parseBrowserProfiles(JSON.stringify({ browser: "google-chrome", readable: false, profiles: [] })).error, "Couldn't read browser profiles")
+  assert.equal(parseBrowserProfiles(JSON.stringify({ browser: null, readable: true, profiles: [] })).error, "No Chromium browser profiles")
 })

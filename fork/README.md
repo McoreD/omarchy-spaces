@@ -3,7 +3,8 @@
 Things this fork keeps outside the Rust core, built on `space`'s public primitives (`space current`, `space ls --json`, `space window ls --json`, `space window go`, `space meta`). They are not meant for upstream.
 
 - `settings/`: `space-settings`, the Settings screen's backend (below). Rust.
-- `bin/space-open-link`: links from other apps open in the space you are in, with a browser profile per space (meta `browser.profile`, `browser.profile_browser`) or for all (`[browser] profile` in `config.toml`). Python 3, standard library only. See [docs/guide/browser.md](../docs/guide/browser.md).
+- `bin/space-open-link`: links from other apps open in the space you are in, with a browser profile per space (meta `browser.profile`, `browser.profile_browser`) or for all (`[browser] profile` in `config.toml`), plus `--open-profile` and `--new-window-for-address` for opening or intercepting profile switches in the current space. Python 3, standard library only. See [docs/guide/browser.md](../docs/guide/browser.md).
+- Profile picker (`omarchy/ProfilePicker.qml`, `spaces.open_browser_profile()`) and Hyprland cross-space Chrome activation interceptor (`hypr/omarchy-spaces.lua` `window.urgent` + `focus_on_activate = false`).
 
 Tests: `python3 -I -m unittest discover -s fork/tests` (a fake `space`, `hyprctl` and browser on PATH, all in a temp folder).
 

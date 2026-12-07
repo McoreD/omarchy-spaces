@@ -2115,3 +2115,43 @@ export function formatCollapsedGroups(ids) {
     .map((id) => (id === "" ? "__local__" : String(id)))
     .join("\n")
 }
+
+// Parses `space-open-link --profiles` JSON into { browser, profiles, readable, error }.
+export function parseBrowserProfiles(text) {
+  let data = null
+  try {
+    data = JSON.parse(String(text || ""))
+  } catch (e) {
+    return { browser: "", profiles: [], readable: false, error: "Couldn't read browser profiles" }
+  }
+  if (!data || typeof data !== "object") {
+    return { browser: "", profiles: [], readable: false, error: "Couldn't read browser profiles" }
+  }
+  const browser = typeof data.browser === "string" ? data.browser : ""
+  const readable = data.readable !== false
+  const profiles = []
+  if (Array.isArray(data.profiles)) {
+    data.profiles.forEach((p) => {
+      if (p && typeof p.folder === "string" && p.folder !== "") {
+        const label = typeof p.label === "string" && p.label !== "" ? p.label : p.folder
+        profiles.push({ folder: p.folder, label: label })
+      }
+    })
+  }
+  let error = ""
+  if (!readable) error = "Couldn't read browser profiles"
+  else if (!browser) error = "No Chromium browser profiles"
+  return { browser: browser, profiles: profiles, readable: readable, error: error }
+}
+
+// Filters browser profiles by case-insensitive substring on label or folder.
+export function filterBrowserProfiles(profiles, query) {
+  const list = Array.isArray(profiles) ? profiles : []
+  const q = String(query || "").trim().toLowerCase()
+  if (!q) return list
+  return list.filter((p) => {
+    const label = String((p && p.label) || "").toLowerCase()
+    const folder = String((p && p.folder) || "").toLowerCase()
+    return label.indexOf(q) >= 0 || folder.indexOf(q) >= 0
+  })
+}

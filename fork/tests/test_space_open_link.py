@@ -484,6 +484,81 @@ class Profiles(Base):
         labels = {p["folder"]: p["label"] for p in out["profiles"]}
         self.assertEqual(labels["Profile 3"], "Work (Profile 3)")
 
+    def test_open_profile_launches_new_window_in_current_space_folder(self):
+        e = self.env
+        e.local_state({"Default": "Jas", "Profile 2": "Mike"})
+        space_dir = os.path.join(e.tmp.name, "openbot")
+        os.makedirs(space_dir)
+        e.json("ls", {"spaces": [{"id": "s1", "folder": space_dir}]})
+        pwd_chrome = e.script("pwd-chrome", f'printf "%s\\n" "$PWD|$*" >> {e.chrome_log}')
+        e.write(
+            os.path.join(e.data, "applications/google-chrome.desktop"),
+            f"[Desktop Entry]\nExec={pwd_chrome} %U\n",
+        )
+        r = e.run("--open-profile", "Profile 2")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(
+            e.chrome_args(),
+            [f"{space_dir}|--profile-directory=Profile 2 --new-window"],
+        )
+
+    def test_open_profile_rejects_unknown_folder(self):
+        e = self.env
+        e.local_state({"Default": "Jas"})
+        r = e.run("--open-profile", "Profile 99")
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(e.read("chrome-args"), "")
+        self.assertIn("Profile 99", e.read("notes"))
+
+    def test_new_window_for_address_resolves_profile_including_unique_new_tab(self):
+        e = self.env
+        e.local_state({"Default": "Jas", "Profile 2": "Mike"})
+        e.chrome_process(
+            4242,
+            {
+                "Default": session((1, ["OpenBot"])),
+                "Profile 2": session((2, ["New Tab"])),
+            },
+        )
+        e.set_windows(
+            e.window("0x11", 4242, "OpenBot - Google Chrome", workspace={"name": "s1:1"}),
+            e.window("0x22", 4242, "New Tab - Google Chrome", cls="Google-Chrome", workspace={"name": "s2:1"}),
+            mine=False,
+        )
+        dry = e.run("--new-window-for-address", "0X22", "--dry-run")
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertEqual(json.loads(dry.stdout), {"browser": "google-chrome", "folder": "Profile 2"})
+        r = e.run("--new-window-for-address", "22")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(e.chrome_args(), ["--profile-directory=Profile 2 --new-window"])
+
+    def test_new_window_for_address_falls_back_to_picker_when_ambiguous(self):
+        e = self.env
+        e.local_state({"Default": "Jas", "Profile 2": "Mike"})
+        e.chrome_process(
+            4242,
+            {
+                "Default": session((1, ["New Tab"])),
+                "Profile 2": session((2, ["New Tab"])),
+            },
+        )
+        e.set_windows(
+            e.window("0x11", 4242, "New Tab - Google Chrome", workspace={"name": "s1:1"}),
+            e.window("0x22", 4242, "New Tab - Google Chrome", workspace={"name": "s2:1"}),
+            mine=False,
+        )
+        e.script("omarchy-shell", f'echo "$*" >> {e.tmp.name}/shell-calls', bin=True)
+        dry = e.run("--new-window-for-address", "0x22", "--dry-run")
+        self.assertEqual(dry.returncode, 1)
+        self.assertEqual(json.loads(dry.stdout), {"browser": None, "folder": None})
+        r = e.run("--new-window-for-address", "0x22", "--fallback-picker")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(e.read("chrome-args"), "")
+        self.assertEqual(
+            e.read("shell-calls").strip(),
+            "shell call com.t4t5.spaces openBrowserProfile",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

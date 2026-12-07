@@ -70,5 +70,6 @@ end
 | `spaces.move_window_to_tab(n)` | Move the window to tab N, or past the last tab, to a new one after it (with `tabs.style = "omarchy"`, exactly tab N); with `false` after it, staying where you are |
 | `spaces.send_window()` | Move the focused window to another space (the one that had focus when the picker opened, even if focus moves to another meanwhile): type to filter, press `1`–`0` for instant pick, Enter to send (Shift+Enter silently), Escape to stop. Pass `(nil, false)` to send silently by default |
 | `spaces.send_window("next")` / `spaces.send_window("prev")` | Send the window to the next / previous space, or to one by name, and go with it; with `false` after it, staying where you are |
+| `spaces.open_browser_profile()` | Open a new window of a browser profile in the space you are in: type to filter, press `1`–`0` or Enter to open, Escape to stop |
 
 In `home`, `go_to_tab` and `move_window_to_tab` behave exactly as Omarchy's workspace keys, so a new tab there opens empty.

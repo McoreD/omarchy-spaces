@@ -94,6 +94,7 @@ Item {
     else controllerItem.openSettings(null)
   }
   function sendWindow(mode) { controllerItem.sendWindow(mode === "silent") }
+  function openBrowserProfile() { controllerItem.openBrowserProfile() }
 
   // What the sidebar and the bars show, for `just stress` to check.
   function shown() {
@@ -118,6 +119,10 @@ Item {
   }
 
   MovePicker {
+    controller: controllerItem
+  }
+
+  ProfilePicker {
     controller: controllerItem
   }
 

@@ -525,6 +525,7 @@ local M = {
   move_window_to_tab = move_window,
 
   terminal = terminal,
+  open_browser_profile = shell_call("openBrowserProfile"),
 
   -- For `space` alone (src/hypr.rs).
   -- `settings.file` is where the tests put the style.
@@ -556,5 +557,70 @@ if glassy then
     ignore_alpha = 0.3,
   })
 end
+
+-- Keep Chrome profile switches in the current space instead of jumping to
+-- whichever space already holds a window of that profile. Chromium's profile
+-- menu requests activation on an existing window via xdg_activation_v1;
+-- suppressing `focus_on_activate` turns that into `window.urgent`, where we
+-- open a new window of that profile here when another Chrome window triggered
+-- it, and still focus normally for non-Chrome or same-space activations.
+local CHROMIUM_BROWSERS = (o and o.chromium_browsers)
+  or "((google-)?[cC]hrom(e|ium)|[bB]rave-(browser|origin)|[mM]icrosoft-edge|Vivaldi-stable|helium)"
+local CHROMIUM_CLASSES = {
+  ["google-chrome"] = true,
+  ["chromium"] = true,
+  ["brave-browser"] = true,
+  ["brave-origin"] = true,
+  ["microsoft-edge"] = true,
+}
+
+local function is_chromium_window(win)
+  local cls = win and win.class
+  return type(cls) == "string" and CHROMIUM_CLASSES[cls:lower()] == true
+end
+
+hl.window_rule({
+  match = { class = CHROMIUM_BROWSERS },
+  focus_on_activate = false,
+})
+
+local urgent_busy = {}
+hl.on("window.urgent", function(window)
+  if not is_chromium_window(window) then
+    return
+  end
+  local target_space = locate(window.workspace)
+  local active_space_name = locate(hl.get_active_workspace())
+  local active_win = hl.get_active_window()
+  if not target_space or not active_space_name then
+    return
+  end
+  if target_space == active_space_name
+    or not active_win
+    or not is_chromium_window(active_win)
+    or active_win.pid ~= window.pid
+    or active_win.address == window.address
+  then
+    if window.address and window.address ~= "" then
+      hl.dispatch(hl.dsp.focus({ window = "address:" .. window.address }))
+    end
+    return
+  end
+  local addr = tostring(window.address or "")
+  if addr == "" or urgent_busy[addr] then
+    return
+  end
+  urgent_busy[addr] = true
+  if hl.timer then
+    hl.timer(function()
+      urgent_busy[addr] = nil
+    end, { timeout = 500, type = "oneshot" })
+  else
+    urgent_busy[addr] = nil
+  end
+  hl.dispatch(hl.dsp.exec_cmd(
+    "space-open-link --new-window-for-address " .. o.shell_quote(addr) .. " --fallback-picker"
+  ))
+end)
 
 return M

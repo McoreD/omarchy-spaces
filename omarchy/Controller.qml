@@ -195,6 +195,7 @@ Item {
 
   function placeMenu(x, y, screen) {
     root.closeSettings()
+    root.closeBrowserProfile()
     root.closeMenu()
     root.endNaming(false)
     root.closeIconPicker()
@@ -206,6 +207,7 @@ Item {
 
   // Opens the Settings screen on `screen`, beside the sidebar.
   function openSettings(screen) {
+    root.closeBrowserProfile()
     root.closeMenu()
     root.endNaming(false)
     root.closeIconPicker()
@@ -564,6 +566,98 @@ Item {
     return address.indexOf("0x") === 0 ? address : "0x" + address
   }
 
+  property bool profilePickerOpen: false
+  property var profilePickerScreen: null
+  property bool profilePickerLoading: false
+  property string profilePickerBrowser: ""
+  property var profilePickerList: []
+  property string profilePickerError: ""
+  property bool profilePickerEnded: true
+  property bool profilePickerStreamDone: true
+  property int profilePickerExitCode: 0
+  property string profilePickerStdout: ""
+
+  function openBrowserProfile() {
+    if (root.profilePickerOpen) {
+      root.closeBrowserProfile()
+      return
+    }
+    root.closeSettings()
+    root.closeMenu()
+    root.endNaming(false)
+    root.closeIconPicker()
+    root.closeAddHost()
+    if (root.sidebar) root.sidebar.cancelSearch()
+    root.profilePickerScreen = root.focusedScreen()
+    root.profilePickerError = ""
+    root.profilePickerList = []
+    root.profilePickerBrowser = ""
+    root.profilePickerLoading = true
+    root.profilePickerOpen = true
+    if (browserProfilesProc.running) return
+    root.profilePickerEnded = false
+    root.profilePickerStreamDone = false
+    root.profilePickerExitCode = -1
+    root.profilePickerStdout = ""
+    browserProfilesProc.running = true
+  }
+
+  function closeBrowserProfile() {
+    root.profilePickerOpen = false
+  }
+
+  function finishBrowserProfiles() {
+    if (!root.profilePickerOpen || !root.profilePickerEnded) return
+    if (root.profilePickerExitCode !== 0) {
+      root.profilePickerLoading = false
+      root.profilePickerList = []
+      root.profilePickerBrowser = ""
+      root.profilePickerError = root.profilePickerExitCode === -1
+        ? "Couldn't run space-open-link"
+        : "Couldn't read browser profiles"
+      return
+    }
+    if (!root.profilePickerStreamDone) return
+    var parsed = Spaces.parseBrowserProfiles(root.profilePickerStdout)
+    root.profilePickerLoading = false
+    root.profilePickerBrowser = parsed.browser
+    root.profilePickerList = parsed.profiles
+    root.profilePickerError = parsed.error
+  }
+
+  function launchBrowserProfile(folder) {
+    var browser = root.profilePickerBrowser
+    root.closeBrowserProfile()
+    if (!folder) return
+    var args = ["space-open-link", "--open-profile", folder]
+    if (browser) args.push("--browser", browser)
+    root.run(args)
+  }
+
+  Process {
+    id: browserProfilesProc
+    command: ["space-open-link", "--profiles"]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        root.profilePickerStdout = text
+        root.profilePickerStreamDone = true
+        root.finishBrowserProfiles()
+      }
+    }
+    onRunningChanged: if (!browserProfilesProc.running) Qt.callLater(function() {
+      if (root.profilePickerEnded) return
+      root.profilePickerEnded = true
+      root.profilePickerStreamDone = true
+      root.profilePickerExitCode = -1
+      root.finishBrowserProfiles()
+    })
+    onExited: function(code) {
+      root.profilePickerEnded = true
+      root.profilePickerExitCode = code
+      root.finishBrowserProfiles()
+    }
+  }
+
   // Sends the window the picker opened on to a space, following unless
   // `silent`.
   function sendWindowTo(id, silent) {
@@ -623,6 +717,7 @@ Item {
   readonly property var hostProviders: root.addHostEnabled ? Spaces.hostProviders(root.now) : []
 
   function openAddHost() {
+    root.closeBrowserProfile()
     root.closeMenu()
     root.closeIconPicker()
     root.endNaming(false)
@@ -675,6 +770,7 @@ Item {
 
   function startNaming(target, label, named) {
     root.closeSettings()
+    root.closeBrowserProfile()
     root.endNaming(false)
     root.closeIconPicker()
     if (root.sidebar) root.sidebar.cancelSearch()

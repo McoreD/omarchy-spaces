@@ -1,8 +1,9 @@
 -- The helpers for your keys, against stubs of Hyprland and Omarchy:
 --   lua hypr/tests/keys.lua
 
-local dispatched, omarchy = {}, {}
+local dispatched, omarchy, events, rules = {}, {}, {}, {}
 local active = { name = "1" }
+local active_window = { address = "0x1" }
 
 -- `hl.dsp.window.move({ ... })` and the like, as { "window.move", { ... } }.
 local function dispatcher(path)
@@ -25,8 +26,13 @@ local function tabs(space, count)
   end
 end
 hl = {
-  on = function() end,
-  window_rule = function() end,
+  on = function(name, fn)
+    events[name] = events[name] or {}
+    events[name][#events[name] + 1] = fn
+  end,
+  window_rule = function(rule)
+    rules[#rules + 1] = rule
+  end,
   dsp = dispatcher(),
   dispatch = function(action)
     dispatched[#dispatched + 1] = action
@@ -38,7 +44,7 @@ hl = {
     return monitor
   end,
   get_active_window = function()
-    return { address = "0x1" }
+    return active_window
   end,
   get_monitors = function()
     return { monitor }
@@ -118,6 +124,7 @@ equal(spaces.send_tab("next"), "space tab send 'next'")
 -- The plugin's.
 local call = "omarchy-shell shell call com.t4t5.spaces "
 equal(spaces.send_window(), call .. "sendWindow ''")
+equal(spaces.open_browser_profile(), call .. "openBrowserProfile ''")
 equal(spaces.send_window(nil, false), call .. "sendWindow 'silent'")
 equal(spaces.send_tab(), call .. "sendTab ''")
 equal(spaces.toggle_sidebar(), call .. "toggleSidebar ''")
@@ -291,6 +298,53 @@ os.remove(noted)
 spaces.internal.settings.file = none
 spaces.go_to_tab(5)()
 equal(dispatched[#dispatched][2].workspace, "name:s1:3", "no state file: a browser's")
+
+-- Chromium focus_on_activate rule and cross-space profile-switch handler.
+local has_chrome_rule = false
+for _, rule in ipairs(rules) do
+  if rule.focus_on_activate == false and rule.match and type(rule.match.class) == "string" and rule.match.class:lower():find("hrom", 1, true) then
+    has_chrome_rule = true
+  end
+end
+assert(has_chrome_rule, "expected focus_on_activate = false rule for Chromium browsers")
+
+local urgent_handlers = events["window.urgent"] or {}
+assert(#urgent_handlers >= 1, "expected window.urgent handler")
+local function fire_urgent(win)
+  for _, fn in ipairs(urgent_handlers) do
+    fn(win)
+  end
+end
+
+-- Cross-space same-PID Chromium -> Chromium opens a new window in the current space without focusing away.
+active = { name = "s1:1" }
+active_window = { address = "0x10", class = "google-chrome", pid = 1880 }
+local before_urgent = #dispatched
+fire_urgent({ address = "0x20", class = "google-chrome", pid = 1880, workspace = { name = "s2:1" } })
+equal(#dispatched, before_urgent + 1)
+equal(dispatched[#dispatched][1], "exec_cmd")
+equal(dispatched[#dispatched][2], "space-open-link --new-window-for-address '0x20' --fallback-picker")
+
+-- Same-space Chromium activation restores focus to the urgent window.
+before_urgent = #dispatched
+fire_urgent({ address = "0x21", class = "google-chrome", pid = 1880, workspace = { name = "s1:2" } })
+equal(#dispatched, before_urgent + 1)
+equal(dispatched[#dispatched][1], "focus")
+equal(dispatched[#dispatched][2].window, "address:0x21")
+
+-- Cross-space non-Chrome active window (e.g. clicking a notification from foot) restores normal focus.
+active_window = { address = "0x30", class = "foot", pid = 999 }
+before_urgent = #dispatched
+fire_urgent({ address = "0x22", class = "google-chrome", pid = 1880, workspace = { name = "s2:1" } })
+equal(#dispatched, before_urgent + 1)
+equal(dispatched[#dispatched][1], "focus")
+equal(dispatched[#dispatched][2].window, "address:0x22")
+
+-- Chrome web apps are ignored.
+active_window = { address = "0x10", class = "google-chrome", pid = 1880 }
+before_urgent = #dispatched
+fire_urgent({ address = "0x40", class = "chrome-discord.com__channels_@me-Default", pid = 1880, workspace = { name = "s2:1" } })
+equal(#dispatched, before_urgent)
 
 -- What `space` itself calls (src/hypr.rs).
 equal(type(spaces.internal.sync), "function")
