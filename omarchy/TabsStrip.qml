@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
 import qs.Commons
+import qs.Commons as Commons
 import "Spaces.mjs" as Spaces
 
 // The active space's tabs, Spaces' own in the `tabs` slot: clicks switch
@@ -20,9 +21,9 @@ Item {
   property point origin: Qt.point(0, 0)
   property real tabsX: 0
   property real maxWidth: Infinity
-  property color foreground: Color.bar.text
-  property color accent: Color.accent
-  property color hover: Color.menu.selectedBackground
+  property color foreground: Commons.Color.bar.text
+  property color accent: Commons.Color.accent
+  property color hover: Commons.Color.menu.selectedBackground
   property string fontFamily: Style.font.family
   property int fontSize: Style.font.body
   property real cornerRadius: Style.cornerRadius

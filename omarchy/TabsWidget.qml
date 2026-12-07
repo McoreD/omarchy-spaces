@@ -54,8 +54,9 @@ BarWidget {
   // The service, which runs the one `space watch` and holds the sidebar.
   readonly property var service: {
     var shell = root.bar ? root.bar.shell : null
-    if (shell && shell.services !== undefined) shell.services
-    return shell && typeof shell.serviceFor === "function" ? shell.serviceFor("com.t4t5.spaces") : null
+    if (!shell || typeof shell.serviceFor !== "function") return null
+    var services = shell.services
+    return shell.serviceFor("com.t4t5.spaces")
   }
   readonly property var sidebar: root.service && root.service.sidebar ? root.service.sidebar : null
   readonly property var controller: root.service && root.service.controller ? root.service.controller : null

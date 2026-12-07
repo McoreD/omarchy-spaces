@@ -3,7 +3,6 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
 import Quickshell.Wayland
-import qs.Commons
 
 // The spaces sidebar, drawn on the base the workspaces sit on: down the left
 // edge of every screen, below the bar, on the layer under the windows. It
