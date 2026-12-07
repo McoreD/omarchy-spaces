@@ -90,6 +90,10 @@ You can also pass a full endpoint such as `user@hal-1:2222`, `ssh://hal-1/run/us
 
 Once connected, existing Rex sessions on `hal-1` appear in the sidebar under a collapsible **hal-1** group with an online indicator and a `+` button to start a new space there (or run `space rex new hal-1`). Opening new tabs or splits inside a remote space (`Super+T`, `Super+Enter`) automatically creates them on that host.
 
+Everything that connects to a host over ssh shares one login: the daemon and every terminal on it reuse a single background ssh connection. When several connect at once, after your laptop wakes for example, only the first one logs in and the rest wait for it. If your ssh agent asks before each use of a key, as 1Password does, that's one prompt rather than one per terminal.
+
+If you deny that prompt, or ssh needs a passphrase or a new host key, the host shows **can't log in** and nothing asks again by itself. Its terminals say so and wait. To try again, press Enter in one of them, open a new tab or space on the host, right-click its group header and pick **Log in**, or run `space rex host login hal-1`. Everything then reconnects through that login. Set `REX_SSH_MULTIPLEX=0` to have every connection log in on its own instead.
+
 To remove one, right-click its group header and pick **Remove host**. To list or remove configured hosts from the command line:
 
 ```sh

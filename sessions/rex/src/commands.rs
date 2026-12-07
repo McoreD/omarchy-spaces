@@ -85,6 +85,7 @@ pub fn shell(args: ShellArgs) -> Result<()> {
     } else {
         ServerTarget::local(args.default_socket, None)
     };
+    log_in_again(&server);
 
     let split_anchor = space_info
         .as_ref()
@@ -162,6 +163,7 @@ pub fn shell(args: ShellArgs) -> Result<()> {
 
 /// Opens a new Space backed by a new Rex session on `server` (local or remote).
 pub fn new_space(server: ServerTarget, name: Option<&str>, silent: bool) -> Result<()> {
+    log_in_again(&server);
     let local_dir = if server.is_remote() {
         None
     } else {
@@ -197,6 +199,15 @@ pub fn new_space(server: ServerTarget, name: Option<&str>, silent: bool) -> Resu
         let _ = spaces::set_meta(&created.id, GROUP_META_KEY, &spaces::host_group(host));
     }
     Ok(())
+}
+
+/// Someone opening a tab or space on a remote host asked for it, so log in
+/// again even if the last ssh login was refused: their agent asks once more.
+/// Connecting reports anything that still goes wrong.
+fn log_in_again(server: &ServerTarget) {
+    if server.is_remote() && client::ssh_refusal(&server.endpoint).is_some() {
+        let _ = client::ssh_login(&server.endpoint, Some(client::CONTROL_TIMEOUT));
+    }
 }
 
 /// Finds a sibling Rex block already open on the same Spaces tab as `place`
@@ -543,10 +554,16 @@ fn check_host(name: &str, endpoint: &client::Endpoint) -> Result<()> {
             }
         }
     }
+    if client::ssh_refusal(endpoint).is_some() {
+        client::ssh_login(endpoint, Some(CHECK_TIMEOUT))?;
+    }
     match client::RexControl::connect(endpoint, Some(CHECK_TIMEOUT)) {
         Ok(ctrl) => {
             ctrl.close();
             Ok(())
+        }
+        Err(client::Error::SshRefused { reason, .. }) => {
+            bail!("Couldn't log in to {name}: {reason}.")
         }
         Err(_) if matches!(endpoint, client::Endpoint::Ssh { .. }) => {
             bail!("Rex isn't running on {name}. Run `rex server install` there, then add it again.")
@@ -574,6 +591,18 @@ fn ssh_failure(name: &str, ssh_line: &str, stderr: &str) -> String {
         Some(why) => format!("Couldn't reach {name}: {why}"),
         None => format!("Couldn't reach {name} over ssh."),
     }
+}
+
+/// Logs in to host `name` over ssh now, even after a refused login, so its
+/// terminals and the daemon reconnect through it.
+pub fn host_login(name: &str) -> Result<()> {
+    let cfg = RexConfig::load_or_default();
+    let Some(server) = cfg.host_target(name)? else {
+        bail!("no host named '{name}' in {}", config_path().display());
+    };
+    client::ssh_login(&server.endpoint, Some(CHECK_TIMEOUT))?;
+    println!("Logged in to '{name}'");
+    Ok(())
 }
 
 pub fn host_rm(name: &str) -> Result<()> {

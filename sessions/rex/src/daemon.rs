@@ -66,6 +66,11 @@ const LABEL_ECHO_TTL: Duration = Duration::from_secs(5);
 const RENAME_TTL: Duration = Duration::from_secs(5);
 const RECONNECT_MIN: Duration = Duration::from_secs(1);
 const RECONNECT_MAX: Duration = Duration::from_secs(15);
+/// How often a watcher whose ssh login was refused checks whether a login
+/// has succeeded since (a new tab there, or `space-rex host login`).
+const REFUSED_CHECK: Duration = Duration::from_secs(2);
+/// A host's status while ssh can't log in to it without someone answering.
+const STATUS_CANT_LOG_IN: &str = "can't log in";
 const TICK_MAX: Duration = Duration::from_millis(500);
 
 pub struct DaemonOptions {
@@ -105,6 +110,10 @@ enum DaemonMsg {
     RexDisconnected {
         host: Option<String>,
         generation: u64,
+        /// ssh can't log in until someone answers it (see
+        /// [`rex_client::Error::SshRefused`]), so the watcher waits for a
+        /// login rather than retrying.
+        refused: bool,
     },
     Shutdown,
 }
@@ -1390,10 +1399,12 @@ fn spawn_rex_watcher(
             if stop.load(Ordering::Relaxed) {
                 return;
             }
+            let refused = res.as_ref().is_err_and(is_ssh_refused);
             if tx
                 .send(DaemonMsg::RexDisconnected {
                     host: host.clone(),
                     generation,
+                    refused,
                 })
                 .is_err()
             {
@@ -1402,6 +1413,16 @@ fn spawn_rex_watcher(
             if let Err(err) = res {
                 let who = host.as_deref().unwrap_or("local");
                 eprintln!("space-rex: {who} Rex watch disconnected: {err:#}");
+            }
+            if refused {
+                // Retrying would only bring the key agent's prompt back.
+                // Wait until something logs in on purpose, then reconnect
+                // through that login.
+                if !wait_while_refused(&endpoint, &stop) {
+                    return;
+                }
+                backoff = RECONNECT_MIN;
+                continue;
             }
             let deadline = Instant::now() + backoff;
             while Instant::now() < deadline {
@@ -1416,6 +1437,33 @@ fn spawn_rex_watcher(
             backoff = (backoff * 2).min(RECONNECT_MAX);
         }
     });
+}
+
+/// Whether `err` says ssh can't log in until someone answers it.
+fn is_ssh_refused(err: &anyhow::Error) -> bool {
+    err.chain().any(|e| {
+        matches!(
+            e.downcast_ref::<rex_client::Error>(),
+            Some(rex_client::Error::SshRefused { .. })
+        )
+    })
+}
+
+/// Waits until ssh logins to `endpoint` stop being refused. Returns `false`
+/// if the watcher was stopped first.
+fn wait_while_refused(endpoint: &rex_client::Endpoint, stop: &AtomicBool) -> bool {
+    loop {
+        let deadline = Instant::now() + REFUSED_CHECK;
+        while Instant::now() < deadline {
+            if stop.load(Ordering::Relaxed) {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(200));
+        }
+        if rex_client::ssh_refusal(endpoint).is_none() {
+            return true;
+        }
+    }
 }
 
 /// Offers discovering and adding hosts from the sidebar while the daemon runs;
@@ -1451,7 +1499,21 @@ fn publish_remote_group(
     report.online = Some(worker.online);
     report.status = (!worker.online).then(|| worker.status.to_string());
     report.new_command = Some(vec![current_exe_string(), "new".into(), name.to_string()]);
-    report.actions = vec![GroupAction {
+    report.actions = Vec::new();
+    if worker.status == STATUS_CANT_LOG_IN {
+        report.actions.push(GroupAction {
+            label: "Log in".into(),
+            command: vec![
+                current_exe_string(),
+                "host".into(),
+                "login".into(),
+                name.to_string(),
+            ],
+            // nf-md-key.
+            icon: Some("\u{f0306}".into()),
+        });
+    }
+    report.actions.push(GroupAction {
         label: "Remove host".into(),
         command: vec![
             current_exe_string(),
@@ -1461,7 +1523,7 @@ fn publish_remote_group(
         ],
         // nf-md-delete.
         icon: Some("\u{f01b4}".into()),
-    }];
+    });
     report.pid = Some(pid);
     report.started = started.map(String::from);
     if let Err(err) = write_group_report(dir, &report) {
@@ -1856,16 +1918,25 @@ fn apply_msg(
                 }
             }
         }
-        DaemonMsg::RexDisconnected { host, generation } => {
+        DaemonMsg::RexDisconnected {
+            host,
+            generation,
+            refused,
+        } => {
             let worker = match host.as_deref() {
                 None => Some(local),
                 Some(name) => host_workers.get_mut(name),
             };
             if let Some(worker) = worker.filter(|w| w.generation == generation) {
                 worker.reconciler.on_rex_disconnected();
-                let changed = worker.online || worker.status != "offline";
+                let status = if refused {
+                    STATUS_CANT_LOG_IN
+                } else {
+                    "offline"
+                };
+                let changed = worker.online || worker.status != status;
                 worker.online = false;
-                worker.status = "offline";
+                worker.status = status;
                 if changed && let Some(name) = host.as_deref() {
                     publish_remote_group(group_dir, name, worker, daemon_pid, daemon_started);
                 }

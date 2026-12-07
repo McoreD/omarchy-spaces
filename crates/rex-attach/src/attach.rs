@@ -514,6 +514,19 @@ fn initial_connect(
             } => return Ok(Some((*ctrl, session_id, block_id))),
             AttachLookup::NotFound(msg) => return Err(Error::NotFound(msg)),
             AttachLookup::Unreachable(err) if !wait_when_offline => return Err(err.into()),
+            AttachLookup::Unreachable(rex_client::Error::SshRefused { reason, .. }) => {
+                if wait_while_refused(
+                    endpoint,
+                    &reason,
+                    is_tty,
+                    close_on_hangup,
+                    client_label,
+                    hup,
+                ) {
+                    return Ok(None);
+                }
+                attempt = 0;
+            }
             AttachLookup::Unreachable(_) => {
                 if !announced && is_tty {
                     let msg =
@@ -559,16 +572,31 @@ fn reconnect_loop(
             }
             return ReconnectResult::Done;
         }
-        let Ok(mut next_ctrl) = RexControl::connect(endpoint, Some(CONTROL_TIMEOUT)) else {
-            if !announced && is_tty && attempt >= 2 {
-                let msg = format!(
-                    "\r\n[{}] connection lost, reconnecting...\r\n",
-                    hooks.client_label()
-                );
-                let _ = write_all_fd(io::stdout(), msg.as_bytes());
-                announced = true;
+        let mut next_ctrl = match RexControl::connect(endpoint, Some(CONTROL_TIMEOUT)) {
+            Ok(ctrl) => ctrl,
+            Err(rex_client::Error::SshRefused { reason, .. }) => {
+                let label = hooks.client_label().to_string();
+                if wait_while_refused(endpoint, &reason, is_tty, close_on_hangup, &label, hup) {
+                    if close_on_hangup && hooks.should_close_on_hangup() {
+                        let _ =
+                            close_block(endpoint, Some(session_id), block_id, keep_empty_session);
+                    }
+                    return ReconnectResult::Done;
+                }
+                attempt = 0;
+                continue;
             }
-            continue;
+            Err(_) => {
+                if !announced && is_tty && attempt >= 2 {
+                    let msg = format!(
+                        "\r\n[{}] connection lost, reconnecting...\r\n",
+                        hooks.client_label()
+                    );
+                    let _ = write_all_fd(io::stdout(), msg.as_bytes());
+                    announced = true;
+                }
+                continue;
+            }
         };
         match next_ctrl.attach_session(session_id) {
             Ok(view) if view.contains_block(block_id) => {
@@ -690,6 +718,65 @@ fn wait_for_retry_or_exit(
     close_on_hangup: bool,
     duration: Duration,
 ) -> bool {
+    wait_between_attempts(hup, is_tty, close_on_hangup, duration) == Waited::Exit
+}
+
+/// How a wait between attempts ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Waited {
+    Elapsed,
+    /// The user pressed Enter.
+    Enter,
+    /// The window closed, stdin reached EOF, or the user pressed `Ctrl+\`
+    /// (when not `--close-on-hangup`).
+    Exit,
+}
+
+/// How often a terminal waiting on a refused ssh login checks whether another
+/// process has logged in since.
+const REFUSED_CHECK: Duration = Duration::from_secs(2);
+
+/// Waits while ssh logins to `endpoint` stay refused, so that reconnecting
+/// doesn't bring the key agent's prompt back by itself: until a login
+/// elsewhere succeeds, or the user presses Enter to log in again. Returns
+/// `true` if the window closed instead.
+fn wait_while_refused(
+    endpoint: &Endpoint,
+    reason: &str,
+    is_tty: bool,
+    close_on_hangup: bool,
+    client_label: &str,
+    hup: &HupPipe,
+) -> bool {
+    if is_tty {
+        let msg = format!(
+            "\r\n[{client_label}] Can't log in to {endpoint}: {reason}. Press Enter to try again.\r\n"
+        );
+        let _ = write_all_fd(io::stdout(), msg.as_bytes());
+    }
+    loop {
+        match wait_between_attempts(hup, is_tty, close_on_hangup, REFUSED_CHECK) {
+            Waited::Exit => return true,
+            Waited::Enter => {
+                // Whatever it says, the next connection attempt reports it.
+                let _ = rex_client::ssh_login(endpoint, Some(CONTROL_TIMEOUT));
+                return false;
+            }
+            Waited::Elapsed => {
+                if rex_client::ssh_refusal(endpoint).is_none() {
+                    return false;
+                }
+            }
+        }
+    }
+}
+
+fn wait_between_attempts(
+    hup: &HupPipe,
+    is_tty: bool,
+    close_on_hangup: bool,
+    duration: Duration,
+) -> Waited {
     let stdin = io::stdin();
     let timeout = Timespec::try_from(duration).ok();
     let (hup_ready, stdin_ready) = if is_tty {
@@ -698,7 +785,7 @@ fn wait_for_retry_or_exit(
             PollFd::new(&stdin, PollFlags::IN),
         ];
         if !matches!(event::poll(&mut fds, timeout.as_ref()), Ok(1..)) {
-            return false;
+            return Waited::Elapsed;
         }
         (
             fds[0].revents().contains(PollFlags::IN),
@@ -709,23 +796,26 @@ fn wait_for_retry_or_exit(
     } else {
         let mut fds = [PollFd::new(hup, PollFlags::IN)];
         if !matches!(event::poll(&mut fds, timeout.as_ref()), Ok(1..)) {
-            return false;
+            return Waited::Elapsed;
         }
         (fds[0].revents().contains(PollFlags::IN), false)
     };
     if hup_ready {
-        return true;
+        return Waited::Exit;
     }
     if stdin_ready {
         let mut buf = [0u8; 64];
         let Ok(n @ 1..) = rustix::io::read(&stdin, &mut buf[..]) else {
-            return true;
+            return Waited::Exit;
         };
         if !close_on_hangup && buf[..n].contains(&0x1c) {
-            return true;
+            return Waited::Exit;
+        }
+        if buf[..n].iter().any(|b| matches!(b, b'\r' | b'\n')) {
+            return Waited::Enter;
         }
     }
-    false
+    Waited::Elapsed
 }
 
 fn forward_data(
