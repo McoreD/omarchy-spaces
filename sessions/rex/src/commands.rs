@@ -10,7 +10,6 @@
 use std::collections::HashMap;
 use std::env;
 use std::io::Write;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -19,8 +18,8 @@ use anyhow::{Context, Result, bail};
 use rex_client::{self as client, ShellBlockOptions};
 use serde::Serialize;
 use space_session::{
-    build_interactive_argv, groups_dir, list_live_groups, remove_group_report, user_shell,
-    windows_dir,
+    build_interactive_argv, build_remote_interactive_argv, exec_local_shell, groups_dir,
+    list_live_groups, remove_group_report, user_shell, windows_dir,
 };
 
 use crate::attach::{self, AttachOptions, restore_argv};
@@ -297,37 +296,6 @@ fn open_block_for_shell(
         });
     let (session_id, block_id) = client::create_session(&server.endpoint, label, &shell_opts)?;
     Ok((session_id, block_id, true))
-}
-
-/// Runs `command` on a remote host using that host's `$SHELL`, then leaves an
-/// interactive shell behind (avoids assuming the local `$SHELL` path exists
-/// on the remote computer).
-fn build_remote_interactive_argv(command: &[String]) -> Vec<String> {
-    let mut argv = Vec::with_capacity(command.len() + 4);
-    argv.extend([
-        "sh".into(),
-        "-c".into(),
-        "\"$@\"; exec \"${SHELL:-/bin/sh}\" -i".into(),
-        "sh".into(),
-    ]);
-    argv.extend(command.iter().cloned());
-    argv
-}
-
-fn exec_local_shell(run: &[String]) -> Result<()> {
-    let shell = user_shell();
-    let mut command = if !run.is_empty() {
-        let full = build_interactive_argv(&shell, run);
-        let mut cmd = Command::new(&full[0]);
-        cmd.args(&full[1..]);
-        cmd
-    } else {
-        let shell_name = shell.rsplit('/').next().unwrap_or("sh");
-        let mut cmd = Command::new(&shell);
-        cmd.arg0(format!("-{shell_name}"));
-        cmd
-    };
-    Err(command.exec()).context("can't start local shell")
 }
 
 #[derive(Debug, Serialize)]

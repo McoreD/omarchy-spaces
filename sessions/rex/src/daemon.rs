@@ -27,10 +27,13 @@ use anyhow::Result;
 use rex_client as client;
 use signal_hook::consts::{SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
+#[cfg(test)]
+use space_session::RENAME_TTL;
 use space_session::{
-    GroupAction, GroupReport, Handle, ProviderHosts, ProviderReport, WindowReport, groups_dir,
-    hyprland_alive, list_live_reports, process_started, providers_dir, remove_group_report,
-    remove_provider_report, shutting_down, windows_dir, write_group_report, write_provider_report,
+    GroupAction, GroupReport, Handle, LabelEchoes, PendingRename, ProviderHosts, ProviderReport,
+    WindowReport, groups_dir, hyprland_alive, list_live_reports, process_started, providers_dir,
+    remove_group_report, remove_provider_report, shutting_down, windows_dir, write_group_report,
+    write_provider_report,
 };
 
 use crate::attach::{current_exe_string, restore_argv};
@@ -58,12 +61,6 @@ const REMOTE_NEW_BLOCK_GRACE: Duration = Duration::from_millis(1500);
 const MOVE_SETTLE: Duration = Duration::from_millis(250);
 const TRANSFER_COOLDOWN: Duration = Duration::from_secs(5);
 const ADOPT_IN_FLIGHT_TTL: Duration = Duration::from_secs(15);
-/// How long a Rex session or window label the daemon set is expected back as
-/// Rex's `*_label_changed` echo, rather than taken for a rename made in Rex.
-const LABEL_ECHO_TTL: Duration = Duration::from_secs(5);
-/// How long a space or tab renamed in Rex has to show its new name in
-/// `space events` before Spaces' name is pushed back to Rex.
-const RENAME_TTL: Duration = Duration::from_secs(5);
 const RECONNECT_MIN: Duration = Duration::from_secs(1);
 const RECONNECT_MAX: Duration = Duration::from_secs(15);
 /// How often a watcher whose ssh login was refused checks whether a login
@@ -271,67 +268,6 @@ struct Reconciler {
     meta_pushed: HashMap<String, String>,
 }
 
-/// Labels the daemon set on Rex sessions or windows, awaiting Rex's echo
-/// (`id -> [(label, until)]`).
-type LabelEchoes = HashMap<String, Vec<(String, Instant)>>;
-
-/// Notes that we set `label` on Rex session or window `id`, so Rex's echo of
-/// it isn't taken for a rename made in Rex.
-fn expect_echo(echoes: &mut LabelEchoes, id: &str, label: &str, now: Instant) {
-    echoes
-        .entry(id.to_string())
-        .or_default()
-        .push((label.to_string(), now + LABEL_ECHO_TTL));
-}
-
-/// Whether `label` on Rex session or window `id` is Rex echoing a label we
-/// set, rather than a rename made in Rex. Consumes that echo and any older.
-fn take_echo(echoes: &mut LabelEchoes, id: &str, label: &str, now: Instant) -> bool {
-    let Some(pending) = echoes.get_mut(id) else {
-        return false;
-    };
-    pending.retain(|(_, until)| *until > now);
-    let found = pending.iter().position(|(l, _)| l == label);
-    if let Some(i) = found {
-        pending.drain(..=i);
-    }
-    if pending.is_empty() {
-        echoes.remove(id);
-    }
-    found.is_some()
-}
-
-/// A Rex session or window renamed in Rex, waiting for its space or tab to
-/// follow.
-#[derive(Debug)]
-struct PendingRename {
-    /// The new name, or `None` when the label was cleared.
-    label: Option<String>,
-    /// Whether the `Action::RenameSpace` or `Action::RenameTab` was planned.
-    issued: bool,
-    until: Instant,
-}
-
-impl PendingRename {
-    fn new(label: Option<String>, now: Instant) -> Self {
-        Self {
-            label,
-            issued: false,
-            until: now + RENAME_TTL,
-        }
-    }
-
-    /// Whether a space or tab called `label` (`named` when someone named it)
-    /// already shows this rename. One that's called the new name after its
-    /// folder or window does, so it isn't named needlessly.
-    fn shown_by(&self, label: &str, named: bool) -> bool {
-        match self.label.as_deref() {
-            Some(l) => label == l,
-            None => !named,
-        }
-    }
-}
-
 impl Reconciler {
     #[cfg(test)]
     fn new(
@@ -383,8 +319,8 @@ impl Reconciler {
             transfer_cooldown: HashMap::new(),
             synced_labels: HashMap::new(),
             synced_window_labels: HashMap::new(),
-            session_label_echoes: HashMap::new(),
-            window_label_echoes: HashMap::new(),
+            session_label_echoes: LabelEchoes::default(),
+            window_label_echoes: LabelEchoes::default(),
             space_renames: HashMap::new(),
             tab_renames: HashMap::new(),
             meta_pushed: HashMap::new(),
@@ -498,9 +434,9 @@ impl Reconciler {
                         block.session_label = label.clone();
                     }
                 }
-                let echo = label.as_deref().is_some_and(|l| {
-                    take_echo(&mut self.session_label_echoes, &session_id, l, now)
-                });
+                let echo = label
+                    .as_deref()
+                    .is_some_and(|l| self.session_label_echoes.take(&session_id, l, now));
                 if !echo {
                     self.space_renames
                         .insert(session_id.clone(), PendingRename::new(label.clone(), now));
@@ -525,7 +461,7 @@ impl Reconciler {
                 }
                 let echo = label
                     .as_deref()
-                    .is_some_and(|l| take_echo(&mut self.window_label_echoes, &window_id, l, now));
+                    .is_some_and(|l| self.window_label_echoes.take(&window_id, l, now));
                 if !echo {
                     self.tab_renames
                         .insert(window_id.clone(), PendingRename::new(label.clone(), now));
@@ -817,12 +753,8 @@ impl Reconciler {
             {
                 self.synced_labels
                     .insert(session_id.to_string(), space.label.clone());
-                expect_echo(
-                    &mut self.session_label_echoes,
-                    session_id,
-                    &space.label,
-                    now,
-                );
+                self.session_label_echoes
+                    .expect(session_id, &space.label, now);
                 actions.push(Action::SyncLabel {
                     session_id: session_id.to_string(),
                     label: space.label.clone(),
@@ -915,7 +847,7 @@ impl Reconciler {
             {
                 self.synced_window_labels
                     .insert(window_id.clone(), label.to_string());
-                expect_echo(&mut self.window_label_echoes, &window_id, label, now);
+                self.window_label_echoes.expect(&window_id, label, now);
                 actions.push(Action::SyncWindowLabel {
                     session_id,
                     window_id,
@@ -1650,36 +1582,8 @@ pub fn run(opts: DaemonOptions) -> Result<()> {
     }
 
     let space_tx = tx.clone();
-    thread::spawn(move || {
-        let mut backoff = RECONNECT_MIN;
-        loop {
-            match spaces::spawn_events() {
-                Ok((mut child, events)) => {
-                    backoff = RECONNECT_MIN;
-                    for item in events {
-                        match item {
-                            Ok(ev) => {
-                                if space_tx.send(DaemonMsg::Space(ev)).is_err() {
-                                    let _ = child.kill();
-                                    let _ = child.wait();
-                                    return;
-                                }
-                            }
-                            Err(err) => {
-                                eprintln!("space-rex: space events error: {err:#}");
-                                break;
-                            }
-                        }
-                    }
-                    let _ = child.wait();
-                }
-                Err(err) => {
-                    eprintln!("space-rex: can't start `space events`: {err:#}");
-                }
-            }
-            thread::sleep(backoff);
-            backoff = (backoff * 2).min(RECONNECT_MAX);
-        }
+    spaces::watch_events("space-rex", move |ev| {
+        space_tx.send(DaemonMsg::Space(ev)).is_ok()
     });
 
     let reports_dir = windows_dir();
