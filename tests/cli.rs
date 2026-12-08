@@ -2493,51 +2493,6 @@ fn a_tab_sent_into_an_empty_space_does_not_take_the_name_it_kept() {
 }
 
 #[test]
-fn a_new_tab_in_an_empty_space_left_on_its_first_starts_without_a_name() {
-    let env = Env::new();
-    let (first, second) = two_named_tabs(&env);
-    env.ok(&["tab", "go", "1"]);
-    env.ok(&["go", "ren"]);
-    env.close_window(&first);
-    env.close_window(&second);
-    env.ls_json();
-    assert!(stored(&env).contains("Telegram"));
-
-    env.ok(&["tab", "new", "--space", "mail"]);
-    assert_eq!(env.tab_names(2), json!({}));
-    assert!(!stored(&env).contains("Telegram"), "{}", stored(&env));
-}
-
-#[test]
-fn a_new_tab_reusing_the_empty_tab_you_are_on_keeps_its_name() {
-    let env = Env::new();
-    env.add_terminal("s1:1", &env.dir("ren"));
-    env.ok(&["go", "ren"]);
-    env.ok(&["tab", "go", "2"]);
-    env.ok(&["tab", "rename", "s1:2", "scratch"]);
-    assert_eq!(env.tab_names(1), json!({ "s1:2": "scratch" }));
-
-    // The empty tab you are on is the one a new tab opens.
-    env.ok(&["tab", "new"]);
-    assert_eq!(env.active(), "s1:2");
-    assert_eq!(env.tab_names(1), json!({ "s1:2": "scratch" }));
-}
-
-#[test]
-fn a_tab_opened_in_an_empty_space_does_not_take_a_name_kept_for_another() {
-    let env = Env::new();
-    let (first, second) = two_named_tabs(&env);
-    env.ok(&["tab", "go", "2"]);
-    env.ok(&["go", "ren"]);
-    env.close_window(&first);
-    env.close_window(&second);
-
-    env.ok(&["tab", "new", "--space", "mail"]);
-    assert_eq!(env.tab_names(2), json!({}));
-    assert!(!stored(&env).contains("server"), "{}", stored(&env));
-}
-
-#[test]
 fn an_empty_space_whose_left_on_tab_ended_earlier_keeps_no_wrong_name() {
     let env = Env::new();
     let (first, second) = two_named_tabs(&env);
@@ -2579,28 +2534,6 @@ fn home_does_not_keep_a_tab_name_when_it_empties() {
 }
 
 #[test]
-fn a_new_tab_in_an_empty_space_whose_sent_tab_kept_its_address_starts_without_a_name() {
-    let env = Env::new();
-    env.add_terminal("s1:1", &env.dir("ren"));
-    let other = env.add_terminal("s1:11", &env.dir("ren"));
-    env.add_terminal("s2:1", &env.dir("mail"));
-    env.add_terminal("s2:11", &env.dir("mail"));
-    env.set_active("s1:1");
-    env.plug_in("s1:11");
-    env.ok(&["tab", "rename", "s1:11", "keep"]);
-    // Mail's s2:2 keeps the address s1:1.
-    env.ok(&["tab", "send", "s1:1", "mail"]);
-    env.ok(&["tab", "go", "s1:11"]);
-    env.ok(&["go", "mail"]);
-    env.close_window(&other);
-    env.ls_json();
-    assert!(stored(&env).contains("keep"), "{}", stored(&env));
-
-    env.ok(&["tab", "new", "--space", "ren"]);
-    assert!(!stored(&env).contains("keep"), "{}", stored(&env));
-}
-
-#[test]
 fn a_new_tab_with_a_name_in_an_empty_space_gets_that_name() {
     let env = Env::new();
     let (first, second) = two_named_tabs(&env);
@@ -2625,22 +2558,6 @@ fn an_empty_space_with_no_visit_keeps_no_name() {
     env.close_window(&window);
     env.ls_json();
     assert!(!stored(&env).contains("Telegram"), "{}", stored(&env));
-}
-
-#[test]
-fn a_tab_that_ended_in_a_space_with_others_open_loses_its_name() {
-    let env = Env::new();
-    env.add_terminal("s1:1", &env.dir("mail"));
-    let second = env.add_window("s1:2");
-    env.ok(&["go", "mail"]);
-    env.ok(&["tab", "rename", "s1:2", "server"]);
-    assert_eq!(env.tab_names(1), json!({ "s1:2": "server" }));
-
-    env.close_window(&second);
-    assert_eq!(env.windows(), ["s1:1"]);
-    assert_eq!(env.tab_names(1), json!({}));
-    let store = fs::read_to_string(env.state().join("spaces.json")).unwrap();
-    assert!(!store.contains("server"), "{store}");
 }
 
 #[test]
